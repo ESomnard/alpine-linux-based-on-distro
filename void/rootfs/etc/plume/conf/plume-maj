@@ -20,8 +20,10 @@ compter() { lister | grep -c . ; }
 if [ "${1:-}" = --verifier ]; then
 	[ "$(id -u)" -eq 0 ] || { echo "plume-maj --verifier : à lancer en root (sudo)" >&2; exit 1; }
 	mkdir -p /var/lib/plume
-	# un dépôt injoignable n'empêche pas de compter avec les autres
-	xbps-install -S >/dev/null 2>&1 || true
+	# un dépôt injoignable n'empêche pas de compter avec les autres.
+	# </dev/null : si la clé d'un dépôt est inconnue (clé changée, ISO construite ailleurs), xbps
+	# demanderait « importer cette clé ? » et attendrait une réponse pour toujours ; là il échoue.
+	xbps-install -S </dev/null >/dev/null 2>&1 || true
 	n=$(compter)
 	printf '%s\n' "${n:-0}" > "$ETAT.tmp" && chmod 644 "$ETAT.tmp" && mv "$ETAT.tmp" "$ETAT"
 	rm -f /var/lib/plume/version-dispo
@@ -76,8 +78,9 @@ fi
 
 titre "Mises à jour de Plume"
 echo "Lecture des dépôts Void…"
-if ! $SUDO xbps-install -S >/dev/null 2>&1; then
-	printf '%sUn ou plusieurs dépôts sont injoignables (connexion internet ?) : on continue avec les autres.%s\n' "$J" "$N"
+# </dev/null : une question cachée par >/dev/null figerait l'écran (clé de dépôt inconnue)
+if ! $SUDO xbps-install -S </dev/null >/dev/null 2>&1; then
+	printf '%sUn ou plusieurs dépôts sont injoignables ou ont une clé inconnue (connexion internet ?) : on continue avec les autres.%s\n' "$J" "$N"
 fi
 
 LISTE=$(lister)
