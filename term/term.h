@@ -74,6 +74,7 @@ struct tab {
 	char label[64];          /* titre affiché sur l'onglet */
 	double bell_t;
 	bool dirty;
+	unsigned long long rx;   /* octets reçus du programme (activité de Claude) */
 };
 
 /* ----------------------------- sélection ----------------------------- */
@@ -198,6 +199,7 @@ bool open_tab_cmd(char **cmd, const char *dir);
 void spawn_argv(char *const argv[]);
 void send_to_terminal(uint32_t c, VTermModifier mod);
 void send_key_to_terminal(VTermKey k, VTermModifier mod);
+void focus_tab(int i);
 
 /* tab.c */
 bool tab_open(int slot, int rows, int cols, char **cmd, const char *dir);

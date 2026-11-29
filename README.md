@@ -87,7 +87,7 @@ traits cyan lumineux `#4fb8e0`, équerres dans les coins, police **JetBrains Mon
 | Gestionnaire de fenêtres | **sway** (mosaïque, marges, bordures cyan lumineuses) |
 | Barre du haut + dock | **plume-shell** (maison, ~80 Ko) : bureaux, fenêtre active, CPU en graphe, RAM, réseau, son, batterie, heure ; dock avec applis ouvertes et info-bulles |
 | Fond d'écran | **plume-wall** (maison) : grille, anneaux HUD, logo PLUME ; **plume-fonds** (maison, ~80 Ko) pour en changer : 6 autres fonds Plume, couleurs unies ou tes photos |
-| Poste de pilotage | **plume-term --hud** : le terminal en plein écran, entouré des performances (CPU, cœurs, RAM, swap, réseau, disques, processus), d'un explorateur de fichiers avec recherche et d'un clavier à l'écran — `Super + x` ou `◈` dans le dock |
+| Poste de pilotage | **plume-term --hud** : le terminal en plein écran, entouré des performances (CPU, cœurs, RAM, swap, réseau, disques, processus), d'un **orbe CLAUDE façon JARVIS** qui s'anime quand tu parles à Claude Code, d'un explorateur de fichiers avec recherche et d'un clavier à l'écran — `Super + x` ou `◈` dans le dock |
 | Mises à jour | **plume-maj** : la barre vérifie toute seule (2 min après l'ouverture de session, puis toutes les 6 h) et affiche **⬆ N MAJ** + une notification ; un clic ouvre la liste (ancienne → nouvelle version), puis met à jour les paquets Alpine **et** les applis Flathub ; prévient s'il faut redémarrer (nouveau noyau). En terminal : `plume-maj`, `plume-maj --liste`, `plume-maj -y` |
 | Son | **plume-son** (maison) : clic sur SON dans la barre → sortie et micro par défaut, volume de chaque appareil et de chaque application, muet ; clic du milieu = muet, molette = volume |
 | Bluetooth | **plume-bluetooth** (maison) : clic sur ᛒ BT dans la barre (si la machine a le Bluetooth) → appareils associés (connecter, déconnecter, oublier, batterie) et à proximité (associer en un clic : association, confiance, connexion) |
@@ -155,6 +155,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | `plume-wifi` (panneau wifi) | 🟡 Testé dans un sway virtuel avec un faux iwd (`tests/wifi-preview.sh`) : liste, mauvais puis bon mot de passe, réseau connu, déconnexion, wifi désactivé ; pas encore sur une vraie carte wifi |
 | `plume-fonds` (fond d'écran) | 🟡 Testé dans un sway virtuel (`tests/fonds-preview.sh`) : fonds Plume, mode Ajuster, photo JPEG, choix gardé après rechargement de sway, image supprimée sans erreur ; testé en VM (fonds générés, fenêtre, réapplication au démarrage) |
 | Logithèque Plume | 🟡 Testé dans un sway virtuel (`tests/logitheque-preview.sh`) : catalogue, recherche Alpine + Flathub, mauvais puis bon mot de passe, installation et suppression d'un paquet Alpine, protection des paquets vitaux, mises à jour, activation de Flathub — installation d'une appli Flathub pas encore testée (plusieurs centaines de Mo) ; test VM en cours |
+| Orbe CLAUDE du poste de pilotage | ✅ Testé dans un sway virtuel (`tests/claude-preview.sh`) avec un faux Claude Code qui appelle les vrais hooks : clic sur l'orbe → `plume-claude` dans un nouvel onglet, veille, écoute, analyse, outil, autorisation (ambre), réponse, retour en veille quand Claude quitte. Pas encore essayé avec le vrai Claude Code |
 | `plume-term` (terminal) | ✅ Testé en VM (compilé sur la machine, lancé depuis sway) et dans un sway virtuel (`tests/term-preview.sh`) : couleurs 16/256/24 bits, styles, accents et touches mortes, chinois, cadres, htop, historique, onglets, copier/coller, sélection à la souris, zoom |
 | `plume-term --hud` (poste de pilotage) | ✅ Testé en VM (mesures réelles de la machine) et dans un sway virtuel avec souris et clavier virtuels : raccourcis, recherche, ouverture de fichier, « cd ici », fil d'Ariane, fichiers cachés, clavier à l'écran ; touches qui s'allument vérifiées à la main avec un vrai clavier (Mac, via VNC) ; ~35 Mo de RAM, ~1 à 2 % d'un cœur au repos |
 | Wifi, veille, luminosité, touches multimédia | ⚪ Codé, à tester sur un vrai PC |
@@ -332,6 +333,7 @@ Puis sur un vrai PC : copie l'ISO sur une clé USB → démarre dessus → `sh /
 │   ├── vm-gui.sh                 # VM graphique accessible en VNC
 │   ├── hud-preview.sh            # teste plume-hud dans un sway virtuel (captures)
 │   ├── term-preview.sh           # teste plume-term dans un sway virtuel (captures, mémoire, clics)
+│   ├── claude-preview.sh         # teste l'orbe CLAUDE avec un faux Claude Code qui appelle les vrais hooks
 │   ├── vpointer.c                # souris virtuelle pour les tests de clics
 │   ├── logitheque-preview.sh     # teste la Logithèque (mot de passe, installation, Flathub)
 │   ├── fonds-preview.sh          # teste le choix du fond d'écran (clics, photos, mémorisation)
@@ -638,6 +640,7 @@ et le dessin sont écrits pour Plume ; le décodage des séquences du terminal (
 | Clic milieu | Coller la dernière sélection |
 | Molette, `Maj + Page↑/↓`, `Maj + Début/Fin` | Remonter dans l'historique (5 000 lignes par onglet) |
 | `Ctrl + plus` / `Ctrl + moins` / `Ctrl + 0` | Taille du texte |
+| `Ctrl + Maj + A` | Parler à Claude : rejoint l'onglet où tourne Claude Code, ou le lance (`plume-claude`) dans un nouvel onglet |
 | `Maj` + souris | Sélectionner même dans `htop`, `micro`… (qui captent la souris) |
 
 Options : `plume-term -e commande`, `-D dossier`, `-f taille`, `-a app_id`, `-T titre`, `--hud` (voir `plume-term --help`).
@@ -651,9 +654,35 @@ plein écran à la façon d'eDEX-UI, mais en C natif.
 |---|---|
 | **Centre** | le terminal, avec ses onglets |
 | **SYSTÈME** (gauche) | OS, noyau, temps de marche, batterie ; CPU (graphe + chaque cœur, température, charge) ; mémoire et swap ; processus les plus gourmands |
+| **CLAUDE** (en haut à droite) | un orbe façon JARVIS qui suit Claude Code (voir ci-dessous) ; clic dessus = lui parler |
 | **RÉSEAU** (droite) | interface, IPv4, passerelle, signal wifi, connexions TCP, débit ↓↑ en graphe, totaux ; **STOCKAGE** (`/`, `/home`, clés USB) ; infos du terminal |
 | **FICHIERS** (bas) | explorateur qui **suit le dossier du terminal** : raccourcis (Perso, Bureau, Documents, Téléchargements, Images, Musique, Vidéos, Racine), fil d'Ariane cliquable, tailles (et dates sur grand écran), fichiers cachés ; **recherche** : clic dans le champ (ou `Ctrl + Maj + F`), tape pour filtrer, `Entrée` ouvre, ou va à un chemin tapé (`~/Images`, `/etc`) ; double-clic ouvre (texte → nouvel onglet avec micro, PDF → zathura, image → imv, vidéo/son → mpv) ; **cd ici** envoie le terminal dans le dossier affiché |
 | **CLAVIER** (bas) | ta disposition réelle (AZERTY/QWERTY), les touches s'allument quand tu tapes, dernière touche et compteur de frappes ; cliquer une touche écrit dans le terminal (`⇧` et `CTRL` restent enfoncées pour la touche suivante, ex. `CTRL` puis `C`) |
+
+#### L'orbe CLAUDE
+
+Clic sur l'orbe ou `Ctrl + Maj + A` : Claude Code s'ouvre dans un nouvel onglet (ou l'orbe te ramène
+à son onglet s'il tourne déjà). L'orbe montre alors ce qu'il fait :
+
+| Ce que tu vois | Quand |
+|---|---|
+| **EN VEILLE** — orbe éteint | Claude n'est pas lancé |
+| **À TON ÉCOUTE** — le cœur respire, les anneaux tournent lentement | Claude attend ta demande (nombre de demandes et d'outils utilisés, ta dernière demande) |
+| **JE T'ÉCOUTE** — le spectre réagit à chaque touche | tu écris ta demande |
+| **ANALYSE** — balayage radar, satellites, anneaux rapides | il réfléchit (depuis combien de temps) |
+| **EXÉCUTION** — anneaux encore plus rapides | il utilise un outil : lequel (`Bash · commande`, `Edit · modification`…) et sur quoi (la commande, le fichier) |
+| **RÉPONSE** — le spectre danse avec le texte qui arrive | il écrit sa réponse |
+| **AUTORISATION ?** — tout passe à l'ambre et clignote | il attend ton accord pour un outil : réponds dans son onglet |
+
+`plume-claude` lance Claude Code avec des **hooks** (`claude --settings
+/usr/share/plume-term/claude-hud.json`) : à chaque étape, Claude Code appelle `plume-claude-etat`,
+qui écrit son état dans `$XDG_RUNTIME_DIR/plume-claude-<pid>-<onglet>` ; rien ne part sur Internet
+et ton `~/.claude/settings.json` n'est pas modifié. Un simple `claude` tapé dans un onglet est
+aussi reconnu, en **suivi simple** : l'orbe déduit l'écoute, l'analyse et la réponse de ce que tu
+tapes et de ce que Claude affiche, mais ne voit ni les outils ni les autorisations. Si Claude Code
+n'est pas installé, `plume-claude` explique comment faire (`plume-dev` sur Plume Void, ou
+`npm install -g @anthropic-ai/claude-code`). Au repos, l'orbe respire à ~8 images/s seulement quand
+la fenêtre a le focus (~3 % d'un cœur), et s'arrête sinon.
 
 Quand l'explorateur a le clavier : `↑ ↓` choisir · `Entrée` ouvrir · `⌫` (recherche vide) ou `←`
 dossier parent · `Ctrl + H` fichiers cachés · `Échap` vider la recherche, puis rendre le clavier au

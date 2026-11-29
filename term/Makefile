@@ -25,6 +25,9 @@ xdg-shell-protocol.c:
 
 install: all
 	install -Dm755 plume-term $(DESTDIR)$(PREFIX)/bin/plume-term
+	install -Dm755 plume-claude $(DESTDIR)$(PREFIX)/bin/plume-claude
+	install -Dm755 plume-claude-etat $(DESTDIR)$(PREFIX)/bin/plume-claude-etat
+	install -Dm644 claude-hud.json $(DESTDIR)$(PREFIX)/share/plume-term/claude-hud.json
 
 clean:
 	rm -f plume-term *.o *-protocol.c *-client-protocol.h

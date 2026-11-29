@@ -1,0 +1,43 @@
+#!/bin/sh
+# plume-claude-etat ÉTAT : appelé par les hooks de Claude Code (voir claude-hud.json, chargé
+# par plume-claude). Écrit ce que fait Claude pour l'orbe du poste de pilotage (plume-term --hud) :
+#   $XDG_RUNTIME_DIR/plume-claude-<pid de plume-term>-<onglet>          état, outil, détail
+#   $XDG_RUNTIME_DIR/plume-claude-<pid de plume-term>-<onglet>.demande  ta dernière demande
+# Ne doit rien afficher (la sortie d'un hook UserPromptSubmit irait dans la conversation)
+# et ne jamais bloquer Claude : toujours « exit 0 ».
+entree=$(cat 2>/dev/null)
+[ -n "${PLUME_TERM_ID:-}" ] || exit 0          # pas dans un onglet de plume-term
+f="${XDG_RUNTIME_DIR:-/tmp}/plume-claude-$PLUME_TERM_ID"
+
+# valeur texte d'un champ JSON (encore échappée : plume-term la décode), 1000 octets au plus
+champ() {
+	printf '%s' "$entree" | sed -nE 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p' |
+		head -n 1 | head -c 1000
+}
+ecrire() { # fichier contenu
+	printf '%s\n' "$2" > "$1.$$" 2>/dev/null && mv -f "$1.$$" "$1" 2>/dev/null
+}
+
+etat=${1:-pret} outil="" detail=""
+case $etat in
+analyse)
+	d=$(champ prompt)
+	[ -n "$d" ] && ecrire "$f.demande" "$d" ;;
+outil)
+	outil=$(champ tool_name)
+	for k in command file_path pattern url query description; do
+		detail=$(champ "$k")
+		[ -n "$detail" ] && break
+	done ;;
+notif)
+	# « Claude needs your permission to use Bash » : on attend ton accord ; le reste
+	# (« waiting for your input ») ne change rien
+	case $entree in
+	*ermission*) etat=attend outil=$(printf '%s' "$entree" | sed -nE 's/.*permission to use ([A-Za-z0-9_]+).*/\1/p' | head -n 1) ;;
+	*) exit 0 ;;
+	esac ;;
+esac
+ecrire "$f" "$etat
+$outil
+$detail"
+exit 0

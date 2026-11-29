@@ -1,0 +1,32 @@
+#!/bin/sh
+# plume-claude [arguments de claude…] : lance Claude Code relié au poste de pilotage.
+# Dans plume-term --hud (Win+X), l'orbe CLAUDE suit alors ce qu'il fait : il t'écoute,
+# analyse, utilise un outil (lequel, sur quoi), répond, ou attend ton accord.
+# Ctrl+Maj+A ou un clic sur l'orbe l'ouvre dans un nouvel onglet.
+# Tes propres réglages (~/.claude/settings.json) ne sont pas modifiés : les hooks de
+# Plume sont ajoutés seulement pour cette session (claude --settings).
+ici=$(dirname "$(readlink -f "$0")")
+reglages=""
+for r in "$ici/../share/plume-term/claude-hud.json" /usr/share/plume-term/claude-hud.json \
+	/usr/local/share/plume-term/claude-hud.json "$ici/claude-hud.json"; do
+	[ -f "$r" ] && { reglages=$r; break; }
+done
+
+for c in "$(command -v claude 2>/dev/null)" "$HOME/.local/bin/claude" "$HOME/.npm-global/bin/claude" \
+	"$HOME/.claude/local/claude"; do
+	[ -n "$c" ] && [ -x "$c" ] || continue
+	if [ -n "$reglages" ]; then
+		exec "$c" --settings "$reglages" "$@"
+	fi
+	exec "$c" "$@"
+done
+
+printf '\n  \033[1;36m◈ Claude Code n'"'"'est pas encore installé.\033[0m\n\n'
+if command -v plume-dev >/dev/null 2>&1; then
+	printf '  Installe-le avec le pack développeur :  \033[1mplume-dev\033[0m\n'
+fi
+printf '  Ou directement :  \033[1mnpm install -g @anthropic-ai/claude-code\033[0m\n'
+printf '  Puis relance :    \033[1mplume-claude\033[0m  (ou Ctrl+Maj+A dans le poste de pilotage)\n\n'
+printf '  Entrée pour fermer… '
+read -r _
+exit 1
