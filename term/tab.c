@@ -289,6 +289,10 @@ bool tab_open(int slot, int rows, int cols, char **cmd, const char *dir)
 		setenv("TERM", "xterm-256color", 1);
 		setenv("COLORTERM", "truecolor", 1);
 		setenv("TERM_PROGRAM", "plume-term", 1);
+		/* onglet reconnu par les hooks de Claude (plume-claude-etat → orbe du poste de pilotage) */
+		char id[32];
+		snprintf(id, sizeof id, "%d-%d", (int)getppid(), slot);
+		setenv("PLUME_TERM_ID", id, 1);
 		unsetenv("COLUMNS");
 		unsetenv("LINES");
 		if (cmd && cmd[0]) {
@@ -402,6 +406,7 @@ void tab_read(struct tab *t)
 		if (n > 0) {
 			vterm_input_write(t->vt, buf, n);
 			total += n;
+			t->rx += n;
 			continue;
 		}
 		if (n < 0 && errno == EINTR)

@@ -4,6 +4,7 @@
  *
  *   gauche : SYSTÈME (machine, CPU et cœurs, RAM, swap, température, processus)
  *   droite : RÉSEAU (interface, IP, passerelle, wifi, connexions, débit) et STOCKAGE
+ *   droite : CLAUDE (orbe animé façon JARVIS : écoute, analyse, outils, réponse)
  *   bas    : FICHIERS (explorateur : raccourcis, fil d'Ariane, recherche ; suit le
  *            dossier du terminal) et CLAVIER (s'allume, cliquable)
  */
@@ -98,6 +99,33 @@ struct key {
 	bool down;
 };
 
+/* ------------------------------- claude ------------------------------ */
+
+/* ce que fait Claude Code dans un onglet (hooks de plume-claude, sinon déduit) */
+enum { CL_ABSENT, CL_PRET, CL_ECOUTE, CL_ANALYSE, CL_OUTIL, CL_REPONSE, CL_ATTEND };
+
+struct claude_hud {
+	int tab;                 /* onglet où tourne Claude Code, -1 sinon */
+	bool hooks;              /* état reçu des hooks (lancé avec plume-claude) */
+	char etat[16], outil[48], detail[200], demande[400];
+	ino_t ino_etat, ino_demande;
+	double m_etat, m_demande;  /* date des fichiers d'état (à la ns) */
+	double demande_t;        /* dernière demande envoyée */
+	int state;               /* CL_… affiché */
+	bool busy;               /* sans hooks : Entrée tapée, Claude travaille */
+	bool talking;            /* sortie forte (hystérésis) */
+	double busy_t, quiet_t;
+	double state_t;          /* depuis quand cet état */
+	double since;            /* début de la session */
+	int ndemandes, noutils;
+	unsigned long long last_rx;
+	double rate;             /* octets/s reçus, lissés */
+	double out, in;          /* énergie : sortie de Claude, frappe 0..1 */
+	double level, spin, warn;
+	double a1, a2, a3, t;    /* phases de l'animation */
+	struct rect r_panel;
+};
+
 /* ------------------------------- état -------------------------------- */
 
 struct hud {
@@ -136,6 +164,8 @@ struct hud {
 	int keystrokes;
 	char last_key[16];
 
+	struct claude_hud cl;
+
 	/* cache des panneaux (redessinés une fois par seconde) */
 	cairo_surface_t *cache;
 	int cache_w, cache_h;
@@ -163,6 +193,7 @@ void hud_key_light(uint32_t code, bool down);
 void hud_decay(double dt);
 void hud_key(xkb_keysym_t sym, const char *text, bool ctrl);
 void hud_focus_files(bool on);
-bool hud_animating(void);
+int hud_animating(void);   /* 0 non, 1 fluide (30 i/s), 2 lent (orbe au repos) */
+void hud_claude(void);     /* Ctrl+Maj+A ou clic sur l'orbe : ouvre ou rejoint Claude */
 
 #endif

@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <locale.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -299,6 +300,11 @@ static void switch_tab(int i)
 	A.active = i;
 	A.sel.active = false;
 	A.dirty = true;
+}
+
+void focus_tab(int i)
+{
+	switch_tab(i);
 }
 
 static void cycle_tab(int dir)
@@ -658,6 +664,7 @@ static bool shortcut(uint32_t key, xkb_keysym_t sym)
 		case XKB_KEY_c: copy_selection(); return true;
 		case XKB_KEY_v: clipboard_paste(); return true;
 		case XKB_KEY_h: set_hud(!A.hud); return true;
+		case XKB_KEY_a: hud_claude(); return true; /* parler à Claude (orbe du poste de pilotage) */
 		case XKB_KEY_f: /* mode HUD : clavier vers la recherche de fichiers, ou retour */
 			if (A.hud)
 				hud_focus_files(!H.focus);
@@ -1188,11 +1195,12 @@ static void usage(const char *argv0)
 	       "  -f, --font-size PX  taille de la police (défaut %.0f)\n"
 	       "  -a, --app-id ID     identifiant de fenêtre (règles sway)\n"
 	       "  -T, --title TITRE\n"
-	       "  --hud               plein écran avec panneaux : système, réseau, fichiers, clavier\n"
+	       "  --hud               plein écran avec panneaux : système, réseau, Claude, fichiers, clavier\n"
 	       "  -v, --version\n\n"
 	       "  Ctrl+Maj+T nouvel onglet · Ctrl+Maj+W fermer · Ctrl+Tab / Alt+1…9 changer\n"
 	       "  Ctrl+Maj+C copier · Ctrl+Maj+V coller · Maj+Page↑/↓ historique\n"
 	       "  Ctrl+plus / Ctrl+moins / Ctrl+0 taille du texte · Ctrl+Maj+H mode HUD\n"
+	       "  Ctrl+Maj+A parler à Claude (Claude Code, suivi par l'orbe du mode HUD)\n"
 	       "  Mode HUD : Ctrl+Maj+F (ou clic) = clavier vers l'explorateur, Échap = retour\n",
 	       argv0, DEFAULT_FONT_PX);
 }
@@ -1330,10 +1338,19 @@ int main(int argc, char **argv)
 		if (A.hud && last_t > 0)
 			hud_decay(tn - last_t);
 		last_t = tn;
-		bool anim = (at && tn - at->bell_t < 0.4) || tn - A.resized_t < 1.6 || (A.hud && hud_animating());
+		int ha = A.hud ? hud_animating() : 0;
+		bool anim = (at && tn - at->bell_t < 0.4) || tn - A.resized_t < 1.6 || ha == 1;
 		if (anim)
 			A.dirty = true;
+		/* orbe de Claude au repos : il respire lentement, ~8 images/s suffisent */
+		static double slow_t;
+		if (ha == 2 && !anim && tn - slow_t >= 0.12) {
+			A.dirty = true;
+			slow_t = tn;
+		}
 		int timeout = anim || (A.dirty && !A.frame_cb) ? 30 : -1;
+		if (timeout < 0 && ha == 2)
+			timeout = (int)fmax(10, (slow_t + 0.12 - tn) * 1000);
 
 		if (poll(fds, nf, timeout) < 0) {
 			wl_display_cancel_read(A.display);

@@ -1,9 +1,11 @@
-/* plume-term — mode HUD : panneaux SYSTÈME, RÉSEAU, FICHIERS, CLAVIER autour du terminal. */
+/* plume-term — mode HUD : panneaux SYSTÈME, CLAUDE, RÉSEAU, FICHIERS, CLAVIER autour du terminal. */
 #include "term.h"
 #include "theme.h"
 
 #include <ctype.h>
 #include <dirent.h>
+#include <fcntl.h>
+#include <glib.h>
 #include <limits.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -16,6 +18,7 @@
 
 struct hud H;
 static bool static_dirty; /* couche fixe à refaire (disposition du clavier changée) */
+static void cl_update(double dt);
 
 #define C_BG      0x02060b
 #define C_TEXT    0xcdeefc
@@ -223,7 +226,7 @@ static double kv(cairo_t *cr, double x, double y, double w, double fs, const cha
 /* ----------------------------- disposition --------------------------- */
 
 struct layout {
-	struct rect head, left, right, term, files, kbd;
+	struct rect head, left, right, claude, term, files, kbd;
 	double vh, m;
 };
 
@@ -238,6 +241,11 @@ static struct layout lay(int W, int H_)
 	double sw = round(clampd(W * 0.2, 220, 440));
 	L.left = (struct rect){ m, top, sw, H_ - top - m };
 	L.right = (struct rect){ W - m - sw, top, sw, H_ - top - m };
+	/* CLAUDE en haut à droite, RÉSEAU et STOCKAGE en dessous */
+	double clh = round(fmin(L.right.h * 0.44, sw * 1.2));
+	L.claude = (struct rect){ L.right.x, top, sw, clh };
+	L.right.y += clh + m;
+	L.right.h -= clh + m;
 	double cx = m + sw + m, cw = W - 2 * sw - 4 * m;
 	double bh = round(H_ * 0.29);
 	L.term = (struct rect){ cx, top, cw, H_ - top - m - bh - m };
@@ -851,6 +859,15 @@ void hud_key_light(uint32_t code, bool down)
 {
 	if (down)
 		H.keystrokes++;
+	/* tu écris à Claude : l'orbe t'écoute ; Entrée : il se met au travail */
+	if (down && H.cl.tab >= 0 && H.cl.tab == A.active && term_focused()) {
+		H.cl.in = fmin(1, H.cl.in + 0.45);
+		if (code == KEY_ENTER || code == KEY_KPENTER) {
+			H.cl.busy = true;
+			H.cl.busy_t = H.cl.quiet_t = now_s();
+			H.cl.in = 0;
+		}
+	}
 	for (int i = 0; i < H.nkeys; i++)
 		if (H.keys[i].code == code) {
 			H.keys[i].down = down;
@@ -871,16 +888,317 @@ void hud_decay(double dt)
 		else if (k->heat > 0)
 			k->heat = fmax(0, k->heat - dt / 0.9);
 	}
+	cl_update(dt);
 }
 
-bool hud_animating(void)
+/* ------------------------------- claude ------------------------------ */
+/* Orbe façon JARVIS qui suit Claude Code dans un onglet. Lancé avec plume-claude, Claude
+ * Code appelle plume-claude-etat (ses hooks) qui écrit ce qu'il fait dans
+ * $XDG_RUNTIME_DIR/plume-claude-<pid de plume-term>-<onglet> (« analyse », « outil »…) et
+ * la dernière demande dans …/plume-claude-…​.demande. Lancé avec un simple « claude »,
+ * l'état est déduit : frappe dans l'onglet, Entrée, puis ce que Claude affiche. */
+
+static const double CL_LVL[] = { 0.10, 0.32, 0.50, 0.62, 0.78, 0.62, 0.72 };
+static const double CL_SPIN[] = { 0.0, 0.18, 0.40, 1.50, 2.40, 0.90, 0.60 };
+
+static void cl_path(char *out, size_t cap, int slot, const char *suffix)
+{
+	const char *rt = getenv("XDG_RUNTIME_DIR");
+	snprintf(out, cap, "%s/plume-claude-%d-%d%s", rt && *rt ? rt : "/tmp", (int)getpid(), slot, suffix);
+}
+
+static bool read_small(const char *path, char *buf, size_t cap, size_t *len)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	ssize_t n = read(fd, buf, cap - 1);
+	close(fd);
+	if (n < 0)
+		return false;
+	buf[n] = '\0';
+	if (len)
+		*len = (size_t)n;
+	return true;
+}
+
+/* le programme au premier plan est-il Claude Code ? (binaire « claude », ou node + cli.js) */
+static bool is_claude(pid_t pid)
+{
+	char p[64], b[4096];
+	size_t n;
+	snprintf(p, sizeof p, "/proc/%d/comm", (int)pid);
+	if (read_small(p, b, sizeof b, NULL)) {
+		b[strcspn(b, "\n")] = '\0';
+		if (!strcmp(b, "claude"))
+			return true;
+	}
+	snprintf(p, sizeof p, "/proc/%d/cmdline", (int)pid);
+	if (!read_small(p, b, sizeof b, &n))
+		return false;
+	size_t i = 0;
+	for (int k = 0; k < 3 && i < n; k++) {
+		const char *arg = b + i, *base = strrchr(arg, '/');
+		base = base ? base + 1 : arg;
+		if (!strcmp(base, "claude") || strstr(arg, "claude-code"))
+			return true;
+		i += strlen(arg) + 1;
+	}
+	return false;
+}
+
+static void cl_unlink(int slot)
+{
+	char p[512];
+	cl_path(p, sizeof p, slot, "");
+	unlink(p);
+	cl_path(p, sizeof p, slot, ".demande");
+	unlink(p);
+}
+
+/* quel onglet suivre : l'actif s'il fait tourner Claude, sinon celui d'avant, sinon le premier */
+static void cl_detect(void)
+{
+	struct claude_hud *c = &H.cl;
+	bool isc[MAX_TABS] = { 0 };
+	int first = -1;
+	for (int k = 0; k < MAX_TABS; k++) {
+		struct tab *t = &A.tabs[k];
+		if (!t->used || t->fd < 0)
+			continue;
+		pid_t pg = tcgetpgrp(t->fd);
+		isc[k] = pg > 0 && is_claude(pg);
+		if (isc[k] && first < 0)
+			first = k;
+	}
+	int found = A.active >= 0 && A.active < MAX_TABS && isc[A.active] ? A.active
+		    : c->tab >= 0 && isc[c->tab] ? c->tab : first;
+	/* plume-claude vient d'ouvrir l'onglet : Claude démarre encore */
+	if (found < 0 && c->tab >= 0 && A.tabs[c->tab].used && now_s() - c->since < 4)
+		return;
+	if (found == c->tab)
+		return;
+	if (c->tab >= 0 && !isc[c->tab])
+		cl_unlink(c->tab);
+	c->tab = found;
+	c->hooks = false;
+	c->etat[0] = c->outil[0] = c->detail[0] = c->demande[0] = '\0';
+	c->ino_etat = c->ino_demande = 0;
+	c->m_etat = c->m_demande = 0;
+	c->busy = c->talking = false;
+	c->ndemandes = c->noutils = 0;
+	c->since = now_s();
+	c->last_rx = found >= 0 ? A.tabs[found].rx : 0;
+	A.dirty = true;
+}
+
+/* JSON → texte d'une ligne (\n, \", é…) */
+static void json_unescape(char *s)
+{
+	char *w = s;
+	for (char *r = s; *r; r++) {
+		if (*r != '\\' || !r[1]) {
+			*w++ = (*r == '\n' || *r == '\t' || *r == '\r') ? ' ' : *r;
+			continue;
+		}
+		r++;
+		if (*r == 'n' || *r == 't' || *r == 'r') {
+			*w++ = ' ';
+		} else if (*r == 'u') {
+			unsigned v = 0;
+			int i = 1;
+			for (; i <= 4 && isxdigit((unsigned char)r[i]); i++)
+				v = v * 16 + (isdigit((unsigned char)r[i]) ? r[i] - '0' : tolower((unsigned char)r[i]) - 'a' + 10);
+			if (i == 5) {
+				r += 4;
+				if (v >= 0x20 && (v < 0xd800 || v > 0xdfff))
+					w += g_unichar_to_utf8(v, w); /* ≤ 3 octets pour 6 lus */
+				else
+					*w++ = ' ';
+			}
+		} else {
+			*w++ = *r;
+		}
+	}
+	*w = '\0';
+	/* espaces multiples → un seul */
+	w = s;
+	for (char *r = s; *r; r++)
+		if (!(*r == ' ' && (w == s || w[-1] == ' ')))
+			*w++ = *r;
+	while (w > s && w[-1] == ' ')
+		w--;
+	*w = '\0';
+}
+
+/* pango refuse l'UTF-8 invalide : on coupe au premier octet fautif */
+static void utf8_clean(char *s)
+{
+	const gchar *end;
+	if (!g_utf8_validate(s, -1, &end))
+		*(char *)end = '\0';
+}
+
+/* relit un fichier d'état s'il a été remplacé (plume-claude-etat écrit puis renomme) */
+static bool read_if_new(const char *path, ino_t *ino, double *mt, char *buf, size_t cap)
+{
+	struct stat st;
+	if (stat(path, &st) != 0)
+		return false;
+	double m = st.st_mtim.tv_sec + st.st_mtim.tv_nsec * 1e-9;
+	if (st.st_ino == *ino && m == *mt)
+		return false;
+	*ino = st.st_ino;
+	*mt = m;
+	return read_small(path, buf, cap, NULL);
+}
+
+static void cl_poll(void)
+{
+	struct claude_hud *c = &H.cl;
+	if (c->tab < 0)
+		return;
+	char p[512], b[2048];
+	cl_path(p, sizeof p, c->tab, ".demande");
+	if (read_if_new(p, &c->ino_demande, &c->m_demande, b, sizeof b)) {
+		json_unescape(b);
+		utf8_clean(b);
+		snprintf(c->demande, sizeof c->demande, "%s", b);
+		utf8_clean(c->demande);
+		c->ndemandes++;
+		c->demande_t = now_s();
+		c->hooks = true;
+	}
+	cl_path(p, sizeof p, c->tab, "");
+	if (read_if_new(p, &c->ino_etat, &c->m_etat, b, sizeof b)) {
+		/* 3 lignes : état, outil, détail (commande, fichier…) */
+		char *l[3] = { b, b + strlen(b), b + strlen(b) };
+		for (int i = 1; i < 3; i++) {
+			char *nl = strchr(l[i - 1], '\n');
+			if (!nl)
+				break;
+			*nl = '\0';
+			l[i] = nl + 1;
+		}
+		l[2][strcspn(l[2], "\n")] = '\0';
+		snprintf(c->etat, sizeof c->etat, "%s", l[0]);
+		snprintf(c->outil, sizeof c->outil, "%s", l[1]);
+		json_unescape(l[2]);
+		snprintf(c->detail, sizeof c->detail, "%s", l[2]);
+		utf8_clean(c->outil);
+		utf8_clean(c->detail);
+		if (!strcmp(c->etat, "outil"))
+			c->noutils++;
+		c->hooks = true;
+	}
+}
+
+/* à chaque tour de boucle : état, énergie, phases de l'animation */
+static void cl_update(double dt_real)
+{
+	struct claude_hud *c = &H.cl;
+	double tn = now_s(), dt = fmin(dt_real, 0.1);
+	cl_poll();
+	/* débit mesuré par fenêtres de 50 ms (la boucle se réveille à chaque bout de sortie) */
+	static double win;
+	win += dt_real;
+	if (c->tab >= 0 && A.tabs[c->tab].used) {
+		if (win >= 0.05) {
+			unsigned long long rx = A.tabs[c->tab].rx;
+			double inst = (double)(rx - c->last_rx) / win;
+			c->last_rx = rx;
+			c->rate += (inst - c->rate) * fmin(1, win / 0.4);
+			win = 0;
+		}
+	} else {
+		c->rate = 0;
+	}
+	/* 400 o/s → 0 ; 16 Ko/s → 1 : ce que Claude affiche fait danser les barres */
+	double out_t = clampd((log10(c->rate + 1) - 2.6) / 1.6, 0, 1);
+	c->out += (out_t - c->out) * fmin(1, dt / (out_t > c->out ? 0.08 : 0.5));
+	c->in = fmax(0, c->in - dt / 1.1);
+	if (c->out > 0.45)
+		c->talking = true;
+	else if (c->out < 0.25)
+		c->talking = false;
+	if (c->rate > 150)
+		c->quiet_t = tn;
+	if (c->busy && tn - c->busy_t > 1.5 && tn - c->quiet_t > 2.5)
+		c->busy = false; /* sans hooks : plus rien ne s'affiche, Claude a fini */
+
+	int st;
+	if (c->tab < 0)
+		st = CL_ABSENT;
+	else if (c->hooks && !strcmp(c->etat, "attend"))
+		st = CL_ATTEND;
+	else if (c->hooks && !strcmp(c->etat, "outil"))
+		st = CL_OUTIL;
+	else if (c->hooks ? !strcmp(c->etat, "analyse") : c->busy)
+		st = c->talking ? CL_REPONSE : CL_ANALYSE;
+	else if (c->in > 0.02)
+		st = CL_ECOUTE;
+	else
+		st = CL_PRET;
+	if (st != c->state) {
+		c->state = st;
+		c->state_t = tn;
+	}
+	double target = CL_LVL[st] + (st == CL_ECOUTE ? 0.4 * c->in
+				      : st == CL_ANALYSE || st == CL_REPONSE ? 0.35 * c->out : 0);
+	c->level += (target - c->level) * fmin(1, dt / 0.35);
+	c->spin += (CL_SPIN[st] - c->spin) * fmin(1, dt / 0.6);
+	c->warn += ((st == CL_ATTEND) - c->warn) * fmin(1, dt / 0.3);
+	c->a1 += c->spin * dt * 0.35;
+	c->a2 -= c->spin * dt;
+	c->a3 += c->spin * dt * 2.1;
+	c->t += dt * (0.6 + c->level);
+}
+
+static int cl_animating(void)
+{
+	struct claude_hud *c = &H.cl;
+	if (c->state >= CL_ECOUTE || c->out > 0.01 || c->in > 0.01)
+		return 1;
+	if (fabs(c->level - CL_LVL[c->state]) > 0.01 || c->warn > 0.01)
+		return 1; /* fondu vers le repos */
+	if (c->state == CL_PRET && A.focused)
+		return 2; /* respire lentement */
+	return 0;
+}
+
+/* Ctrl+Maj+A, clic sur l'orbe : rejoint l'onglet de Claude, ou le lance (plume-claude) */
+void hud_claude(void)
+{
+	cl_detect();
+	if (H.cl.tab >= 0) {
+		focus_tab(H.cl.tab);
+	} else {
+		char *argv[] = { have("plume-claude") ? "plume-claude" : "claude", NULL };
+		if (!open_tab_cmd(argv, NULL)) {
+			files_status("%s", "Plus de place pour un onglet");
+			return;
+		}
+		H.cl.tab = A.active;
+		H.cl.since = now_s();
+		H.cl.last_rx = 0;
+		H.cl.hooks = false;
+		H.cl.ndemandes = H.cl.noutils = 0;
+		H.cl.demande[0] = H.cl.etat[0] = '\0';
+		H.cl.ino_etat = H.cl.ino_demande = 0;
+	}
+	if (A.hud)
+		hud_focus_files(false);
+	A.dirty = true;
+}
+
+int hud_animating(void)
 {
 	if (now_s() - H.intro_t < 1.1)
-		return true;
+		return 1;
 	for (int i = 0; i < H.nkeys; i++)
 		if (H.keys[i].heat > 0)
-			return true;
-	return false;
+			return 1;
+	return cl_animating();
 }
 
 /* touche cliquée : envoyée au terminal (Maj et Ctrl « collants ») */
@@ -1515,6 +1833,7 @@ void hud_draw_back(cairo_t *cr, int W, int H_)
 		background(c, W, H_);
 		panel(c, L.left);
 		panel(c, L.right);
+		panel(c, L.claude);
 		panel(c, L.files);
 		panel(c, L.kbd);
 		struct rect ta = hud_term_area(W, H_);
@@ -1549,8 +1868,8 @@ void hud_draw_back(cairo_t *cr, int W, int H_)
 	double dt = now_s() - H.intro_t;
 	if (dt < 1.1) {
 		struct layout L = lay(W, H_);
-		struct rect rs[4] = { L.left, L.right, L.files, L.kbd };
-		for (int i = 0; i < 4; i++) {
+		struct rect rs[5] = { L.left, L.claude, L.right, L.files, L.kbd };
+		for (int i = 0; i < 5; i++) {
 			double k = clampd((dt - 0.1 * i) / 0.6, 0, 1);
 			if (k >= 1)
 				continue;
@@ -1566,10 +1885,276 @@ void hud_draw_back(cairo_t *cr, int W, int H_)
 	}
 }
 
-/* par-dessus : seulement les touches allumées, collantes ou survolées */
+/* ----------------------------- orbe Claude ---------------------------- */
+
+static const char *cl_tool_fr(const char *t)
+{
+	static const char *map[][2] = {
+		{ "Bash", "commande" }, { "Read", "lecture" }, { "Write", "écriture" }, { "Edit", "modification" },
+		{ "MultiEdit", "modification" }, { "NotebookEdit", "modification" }, { "Grep", "recherche" },
+		{ "Glob", "recherche" }, { "WebFetch", "page web" }, { "WebSearch", "recherche web" },
+		{ "Task", "sous-agent" }, { "Agent", "sous-agent" }, { "TodoWrite", "plan" },
+	};
+	for (size_t i = 0; i < sizeof map / sizeof map[0]; i++)
+		if (!strcmp(t, map[i][0]))
+			return map[i][1];
+	return !strncmp(t, "mcp__", 5) ? "connecteur" : "outil";
+}
+
+/* réacteur : halo, graduations, arcs qui tournent, balayage, spectre, cœur */
+static void orb(cairo_t *cr, double cx, double cy, double R, bool hov)
+{
+	struct claude_hud *c = &H.cl;
+	double e = clampd(c->level + (hov ? 0.1 : 0), 0, 1), k = clampd(c->warn, 0, 1);
+	/* couleur du thème, qui vire à l'ambre quand Claude attend ton accord */
+	uint32_t a = C_LINE, b = C_WARN;
+	double ch[3];
+	for (int i = 0; i < 3; i++) {
+		double x = (a >> (16 - 8 * i)) & 255, y = (b >> (16 - 8 * i)) & 255;
+		ch[i] = (x + (y - x) * k) / 255.0;
+	}
+	double cr_ = ch[0], cg = ch[1], cb = ch[2];
+#define SRC(al) cairo_set_source_rgba(cr, cr_, cg, cb, (al))
+	double act = c->state == CL_ECOUTE ? c->in
+		     : c->state == CL_REPONSE || c->state == CL_ANALYSE ? 0.22 + 0.78 * c->out
+		     : c->state == CL_OUTIL ? 0.4 : c->state == CL_ATTEND ? 0.3 : 0.06;
+	double sc = clampd((c->spin - 0.5) / 1.2, 0, 1); /* balayage : seulement au travail */
+
+	cairo_save(cr);
+	cairo_translate(cr, cx, cy);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+
+	/* halo */
+	cairo_pattern_t *p = cairo_pattern_create_radial(0, 0, R * 0.15, 0, 0, R * 1.1);
+	cairo_pattern_add_color_stop_rgba(p, 0, cr_, cg, cb, 0.28 * e);
+	cairo_pattern_add_color_stop_rgba(p, 0.5, cr_, cg, cb, 0.07 * e);
+	cairo_pattern_add_color_stop_rgba(p, 1, cr_, cg, cb, 0);
+	cairo_set_source(cr, p);
+	cairo_arc(cr, 0, 0, R * 1.1, 0, 2 * M_PI);
+	cairo_fill(cr);
+	cairo_pattern_destroy(p);
+
+	/* cercle extérieur et graduations (une longue toutes les 10) */
+	cairo_set_line_width(cr, 1);
+	SRC(0.22 + 0.2 * e);
+	cairo_arc(cr, 0, 0, R * 0.995, 0, 2 * M_PI);
+	cairo_stroke(cr);
+	for (int i = 0; i < 120; i++) {
+		double an = c->a1 + i * 2 * M_PI / 120, r0 = R * (i % 10 ? 0.935 : 0.89);
+		cairo_move_to(cr, cos(an) * r0, sin(an) * r0);
+		cairo_line_to(cr, cos(an) * R * 0.965, sin(an) * R * 0.965);
+	}
+	SRC(0.25 + 0.45 * e);
+	cairo_set_line_width(cr, fmax(1, R * 0.006));
+	cairo_stroke(cr);
+
+	/* trois grands arcs (sens inverse) avec leur lueur */
+	for (int pass = 0; pass < 2; pass++) {
+		for (int j = 0; j < 3; j++) {
+			double s0 = c->a2 + j * 2 * M_PI / 3;
+			cairo_new_sub_path(cr);
+			cairo_arc(cr, 0, 0, R * 0.835, s0, s0 + 2 * M_PI / 3 * 0.64);
+		}
+		cairo_set_line_width(cr, R * (pass ? 0.028 : 0.075));
+		SRC(pass ? 0.3 + 0.6 * e : 0.05 + 0.1 * e);
+		cairo_stroke(cr);
+	}
+	/* petits arcs intérieurs */
+	for (int j = 0; j < 8; j++) {
+		double s0 = -c->a3 * 0.45 + j * M_PI / 4;
+		cairo_new_sub_path(cr);
+		cairo_arc(cr, 0, 0, R * 0.775, s0, s0 + M_PI / 4 * 0.45);
+	}
+	cairo_set_line_width(cr, fmax(1, R * 0.01));
+	SRC(0.2 + 0.4 * e);
+	cairo_stroke(cr);
+
+	/* anneau en pointillés */
+	double dash[] = { R * 0.018, R * 0.03 };
+	cairo_set_dash(cr, dash, 2, c->a1 * R * 2);
+	cairo_set_line_width(cr, fmax(1, R * 0.012));
+	SRC(0.3 + 0.35 * e);
+	cairo_arc(cr, 0, 0, R * 0.71, 0, 2 * M_PI);
+	cairo_stroke(cr);
+	cairo_set_dash(cr, NULL, 0, 0);
+
+	/* balayage radar et satellites (analyse, outil) */
+	if (sc > 0.01) {
+		for (int i = 0; i < 18; i++) {
+			double a0 = c->a3 - i * 0.055;
+			cairo_new_sub_path(cr);
+			cairo_arc(cr, 0, 0, R * 0.59, a0 - 0.056, a0);
+			cairo_set_line_width(cr, R * 0.2);
+			SRC(sc * 0.2 * (1 - i / 18.0));
+			cairo_stroke(cr);
+		}
+		for (int j = 0; j < 2; j++) {
+			double an = c->a3 + j * M_PI;
+			SRC(sc);
+			cairo_arc(cr, cos(an) * R * 0.71, sin(an) * R * 0.71, R * 0.022, 0, 2 * M_PI);
+			cairo_fill(cr);
+		}
+	}
+
+	/* spectre : danse quand Claude écrit, quand tu tapes */
+	const int NB = 72;
+	double base = R * 0.43;
+	for (int i = 0; i < NB; i++) {
+		double an = i * 2 * M_PI / NB - M_PI / 2;
+		double n = fabs(0.6 * sin(c->t * 6.3 + i * 1.73) + 0.4 * sin(c->t * 10.1 + i * 0.61));
+		double len = R * (0.02 + 0.2 * act * n);
+		cairo_move_to(cr, cos(an) * base, sin(an) * base);
+		cairo_line_to(cr, cos(an) * (base + len), sin(an) * (base + len));
+	}
+	cairo_set_line_width(cr, fmax(1.2, 2 * M_PI * base / NB * 0.42));
+	SRC(0.35 + 0.55 * e);
+	cairo_stroke(cr);
+
+	/* anneau du cœur */
+	cairo_arc(cr, 0, 0, R * 0.385, 0, 2 * M_PI);
+	cairo_set_line_width(cr, R * 0.05);
+	SRC(0.08 * e);
+	cairo_stroke_preserve(cr);
+	cairo_set_line_width(cr, fmax(1.2, R * 0.012));
+	SRC(0.45 + 0.5 * e);
+	cairo_stroke(cr);
+
+	/* cœur : respire au repos, gonfle avec l'activité */
+	double pulse = 0.88 + 0.08 * sin(c->t * 2.2) + 0.18 * act * (0.5 + 0.5 * sin(c->t * 9));
+	double rc = R * 0.31 * pulse;
+	p = cairo_pattern_create_radial(0, 0, 0, 0, 0, rc);
+	cairo_pattern_add_color_stop_rgba(p, 0, 1, 1, 1, 0.15 + 0.8 * e);
+	cairo_pattern_add_color_stop_rgba(p, 0.22, 0.75 + 0.25 * cr_, 0.75 + 0.25 * cg, 0.75 + 0.25 * cb, 0.1 + 0.7 * e);
+	cairo_pattern_add_color_stop_rgba(p, 0.6, cr_, cg, cb, 0.05 + 0.35 * e);
+	cairo_pattern_add_color_stop_rgba(p, 1, cr_, cg, cb, 0);
+	cairo_set_source(cr, p);
+	cairo_arc(cr, 0, 0, rc, 0, 2 * M_PI);
+	cairo_fill(cr);
+	cairo_pattern_destroy(p);
+	/* croix de visée au centre */
+	cairo_set_line_width(cr, 1);
+	SRC(0.25 + 0.4 * e);
+	for (int j = 0; j < 4; j++) {
+		double an = j * M_PI / 2 + c->a1;
+		cairo_move_to(cr, cos(an) * R * 0.12, sin(an) * R * 0.12);
+		cairo_line_to(cr, cos(an) * R * 0.2, sin(an) * R * 0.2);
+	}
+	cairo_stroke(cr);
+#undef SRC
+	cairo_restore(cr);
+}
+
+static void claude_panel(cairo_t *cr, struct rect r, double vh, double fade)
+{
+	struct claude_hud *c = &H.cl;
+	H.cl.r_panel = r;
+	if (fade <= 0)
+		return;
+	cairo_save(cr);
+	rrect(cr, r.x, r.y, r.w, r.h, 14);
+	cairo_clip(cr);
+	if (fade < 1)
+		cairo_push_group(cr);
+	double pad = 1.5 * vh, x = r.x + pad, w = r.w - 2 * pad, y = r.y + pad, bottom = r.y + r.h - pad;
+	double fs = clampd(1.25 * vh, 10, 15);
+	double tn = now_s();
+	char right[64], label[48], sub[160], info[480];
+
+	if (c->tab >= 0)
+		snprintf(right, sizeof right, "ONGLET %d · %d MIN", c->tab + 1, (int)((tn - c->since) / 60));
+	else
+		snprintf(right, sizeof right, "ASSISTANT IA");
+	y += title(cr, x, y, w, vh, "CLAUDE", right);
+
+	double texth = fs * 4.7, avail = bottom - y - texth;
+	double R = fmax(12, fmin(w, avail) / 2 * 0.97);
+	double cx = x + w / 2, cy = y + avail / 2;
+	bool hov = hypot(A.px - cx, A.py - cy) < R;
+	orb(cr, cx, cy, R, hov);
+
+	/* repères latéraux façon visée */
+	rgba(cr, C_LINEDIM, 1);
+	cairo_set_line_width(cr, 1);
+	for (int sd = -1; sd <= 1; sd += 2) {
+		double x0 = cx + sd * (R * 1.04), x1 = sd < 0 ? x : x + w;
+		if ((x1 - x0) * sd > 6) {
+			cairo_move_to(cr, x0, cy + 0.5);
+			cairo_line_to(cr, x1, cy + 0.5);
+			cairo_move_to(cr, x1, cy - 4);
+			cairo_line_to(cr, x1, cy + 5);
+		}
+	}
+	cairo_stroke(cr);
+
+	char quote[440] = "";
+	if (c->demande[0])
+		snprintf(quote, sizeof quote, "« %s »", c->demande);
+	const char *nb_s[2] = { "", "s" };
+	switch (c->state) {
+	case CL_ABSENT:
+		snprintf(label, sizeof label, "EN VEILLE");
+		snprintf(sub, sizeof sub, "Claude n'est pas lancé");
+		snprintf(info, sizeof info, "clic sur l'orbe ou Ctrl+Maj+A pour lui parler");
+		break;
+	case CL_PRET:
+		snprintf(label, sizeof label, "À TON ÉCOUTE");
+		if (c->hooks)
+			snprintf(sub, sizeof sub, "%d demande%s · %d outil%s utilisé%s", c->ndemandes, nb_s[c->ndemandes > 1],
+				 c->noutils, nb_s[c->noutils > 1], nb_s[c->noutils > 1]);
+		else
+			snprintf(sub, sizeof sub, "suivi simple (lance-le avec plume-claude)");
+		if (c->tab != A.active)
+			snprintf(info, sizeof info, "clic : aller à l'onglet %d", c->tab + 1);
+		else
+			snprintf(info, sizeof info, "%s", quote[0] ? quote : "écris ta demande dans le terminal");
+		break;
+	case CL_ECOUTE:
+		snprintf(label, sizeof label, "JE T'ÉCOUTE");
+		snprintf(sub, sizeof sub, "Entrée pour envoyer");
+		snprintf(info, sizeof info, "%s", quote);
+		break;
+	case CL_ANALYSE:
+	case CL_REPONSE: {
+		double t0 = c->hooks ? c->demande_t : c->busy_t;
+		snprintf(label, sizeof label, c->state == CL_ANALYSE ? "ANALYSE" : "RÉPONSE");
+		snprintf(sub, sizeof sub, c->state == CL_ANALYSE ? "réfléchit depuis %d s" : "Claude écrit · %d s",
+			 t0 > 0 ? (int)(tn - t0) : 0);
+		snprintf(info, sizeof info, "%s", quote);
+		break;
+	}
+	case CL_OUTIL:
+		snprintf(label, sizeof label, "EXÉCUTION");
+		snprintf(sub, sizeof sub, "%s · %s", c->outil[0] ? c->outil : "outil", cl_tool_fr(c->outil));
+		snprintf(info, sizeof info, "%s", c->detail[0] ? c->detail : quote);
+		break;
+	default: /* CL_ATTEND */
+		snprintf(label, sizeof label, "AUTORISATION ?");
+		snprintf(sub, sizeof sub, "%s%s", c->outil[0] ? c->outil : "Claude",
+			 c->outil[0] ? " demande ton accord" : " attend ta réponse");
+		snprintf(info, sizeof info, "réponds dans l'onglet %d", c->tab + 1);
+		break;
+	}
+	double ty = y + avail + fs * 1.1;
+	uint32_t lc = c->state == CL_ATTEND ? C_WARN : c->state == CL_ABSENT ? C_MUTED : C_BRIGHT;
+	/* étiquette qui clignote doucement quand il faut répondre */
+	double la = c->state == CL_ATTEND ? 0.65 + 0.35 * sin(tn * 5) : 1;
+	txt(cr, fs * 1.4, PANGO_WEIGHT_BOLD, 0.35, lc, la, cx, ty, 1, w, label);
+	txt(cr, fs * 0.95, PANGO_WEIGHT_NORMAL, 0.04, c->state == CL_ATTEND ? C_WARN : C_LINE, 1, cx, ty + fs * 1.65, 1, w, sub);
+	txt(cr, fs * 0.85, PANGO_WEIGHT_NORMAL, 0.02, C_MUTED, 1, cx, ty + fs * 3.05, 1, w, info);
+
+	if (fade < 1) {
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, fade);
+	}
+	cairo_restore(cr);
+}
+
+/* par-dessus : l'orbe de Claude (animé), les touches allumées, collantes ou survolées */
 void hud_draw_front(cairo_t *cr, int W, int H_)
 {
-	(void)W; (void)H_;
+	struct layout L = lay(W, H_);
+	double dt = now_s() - H.intro_t;
+	claude_panel(cr, L.claude, L.vh, dt < 1.1 ? clampd((dt - 0.1) / 0.6, 0, 1) : 1);
 	for (int i = 0; i < H.nkeys; i++) {
 		struct key *k = &H.keys[i];
 		double h = key_heat(k);
@@ -1592,6 +2177,10 @@ bool hud_click(double x, double y, uint32_t button)
 		return false;
 	A.dirty = true;
 	H.cache_dirty = true;
+	if (in_rect(H.cl.r_panel, x, y)) {
+		hud_claude();
+		return true;
+	}
 	if (in_rect(H.r_search, x, y)) {
 		hud_focus_files(true);
 		return true;
@@ -1661,7 +2250,8 @@ bool hud_hover_changed(double ox, double oy, double x, double y)
 		H.cache_dirty = true;
 		return true;
 	}
-	return in_rect(H.r_kbd, ox, oy) || in_rect(H.r_kbd, x, y);
+	return in_rect(H.r_kbd, ox, oy) || in_rect(H.r_kbd, x, y) || in_rect(H.cl.r_panel, ox, oy) ||
+	       in_rect(H.cl.r_panel, x, y);
 }
 
 void hud_tick(void)
@@ -1669,6 +2259,7 @@ void hud_tick(void)
 	perf_update(&H.perf);
 	sys_update(&H.sys);
 	files_follow();
+	cl_detect();
 	H.cache_dirty = true;
 }
 
@@ -1681,6 +2272,8 @@ void hud_init(void)
 	done = true;
 	H.last_click_idx = -1;
 	perf_init(&H.perf);
+	if (!H.cl.since)
+		H.cl.tab = -1;
 	sys_update(&H.sys);
 	keyboard_build();
 	places_init();
