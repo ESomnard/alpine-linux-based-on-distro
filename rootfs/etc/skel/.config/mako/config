@@ -12,6 +12,10 @@ width=380
 default-timeout=6000
 format=<b><span color="#4fb8e0">%s</span></b>\n%b
 
+# « IBus Notification » (ibus lancé hors du protocole Wayland) : sans gravité, comme sur Plume Void
+[app-name=ibus category=wayland]
+invisible=1
+
 [urgency=high]
 border-color=#ff5470
 default-timeout=0

@@ -7,6 +7,7 @@ fuzzel          # lanceur d'applications de secours (la grille plume-lanceur est
 librsvg         # icônes SVG de la grille des applications
 gdk-pixbuf      # images JPEG/PNG/WebP pour le choix du fond d'écran
 mako libnotify  # notifications
+xdg-user-dirs   # dossiers Documents, Téléchargements… que les applis retrouvent (~50 Ko)
 nftables        # pare-feu (plume-parefeu)
 apparmor apparmor-openrc apparmor-profiles  # confinement des programmes (tire python3, ~45 Mo)
 grim slurp      # captures d'écran

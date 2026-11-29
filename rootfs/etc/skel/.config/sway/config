@@ -45,6 +45,11 @@ client.background        #02060b
 exec /usr/libexec/pipewire-launcher
 exec mako
 exec ibus-daemon -drx
+# dossiers Documents, Téléchargements… (dans la langue du système) ; les applis les retrouvent avec xdg-user-dir
+# lancé depuis /usr : dès que XDG_DATA_DIRS est défini (Flatpak le fait), xdg-user-dirs 0.20 ne trouve plus
+# ses traductions, sauf par son chemin de secours relatif « share/locale ». Sinon les dossiers seraient
+# créés en anglais (Desktop…) et le bureau Plume perdrait ~/Bureau
+exec sh -c 'cd /usr && exec xdg-user-dirs-update'
 exec swayidle -w \
     timeout 300 '$lock' \
     timeout 600 'swaymsg "output * power off"' resume 'swaymsg "output * power on"' \

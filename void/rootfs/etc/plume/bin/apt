@@ -110,7 +110,8 @@ update)
 	;;
 upgrade|full-upgrade|dist-upgrade)
 	need_root
-	xbps-install -S >/dev/null 2>&1 || true
+	# </dev/null : sortie masquée, donc pas de question (clé de dépôt inconnue) qui bloquerait sans rien afficher
+	xbps-install -S </dev/null >/dev/null 2>&1 || true
 	# xbps se met à jour lui-même d'abord s'il le faut
 	xbps-install -un 2>/dev/null | grep -q '^xbps-[0-9]' && xbps-install -u $YES xbps
 	exec xbps-install -u $YES
@@ -121,7 +122,7 @@ install)
 	# liste des paquets à jour d'abord (sinon : version disparue des serveurs, téléchargement en échec),
 	# et xbps lui-même s'il le faut (il refuse d'installer quoi que ce soit tant qu'il est trop vieux)
 	note "• liste des paquets mise à jour…"
-	xbps-install -S >/dev/null 2>&1 || true
+	xbps-install -S </dev/null >/dev/null 2>&1 || true
 	xbps-install -un 2>/dev/null | grep -q '^xbps-[0-9]' && xbps-install -uy xbps >/dev/null 2>&1
 	pkgs=""
 	for p in "$@"; do

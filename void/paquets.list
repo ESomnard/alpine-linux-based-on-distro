@@ -19,6 +19,8 @@ ibus ibus-libpinyin # chinois pinyin
 pipewire wireplumber alsa-pipewire
 bluez
 xdg-utils papirus-icon-theme
+# dossiers Documents, Téléchargements… que les applis retrouvent (xdg-user-dir)
+xdg-user-dirs
 # clés USB et disques externes : montage sans mot de passe (polkit, groupe storage), automatique (udiskie)
 udisks2 polkit gvfs udiskie
 # portails Wayland : partage d'écran (wlr), fenêtres « Ouvrir un fichier » (gtk)
