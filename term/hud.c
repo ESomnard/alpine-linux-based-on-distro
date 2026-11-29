@@ -1901,7 +1901,67 @@ static const char *cl_tool_fr(const char *t)
 	return !strncmp(t, "mcp__", 5) ? "connecteur" : "outil";
 }
 
-/* réacteur : halo, graduations, arcs qui tournent, balayage, spectre, cœur */
+/* 3D : rotation autour de X (tangage) et de Y (lacet), perspective douce */
+struct v3 {
+	double x, y, z;
+};
+static struct v3 v3_rx(struct v3 v, double a)
+{
+	double c = cos(a), s = sin(a);
+	return (struct v3){ v.x, v.y * c - v.z * s, v.y * s + v.z * c };
+}
+static struct v3 v3_ry(struct v3 v, double a)
+{
+	double c = cos(a), s = sin(a);
+	return (struct v3){ v.x * c + v.z * s, v.y, -v.x * s + v.z * c };
+}
+static struct v3 v3_view(struct v3 v, double yaw, double pitch)
+{
+	return v3_rx(v3_ry(v, yaw), pitch);
+}
+/* projette (z vers toi) ; renvoie l'échelle due à la perspective */
+static double proj3(struct v3 v, double R, double *x, double *y)
+{
+	double s = 5.0 / (5.0 - v.z);
+	*x = v.x * s * R;
+	*y = v.y * s * R;
+	return s;
+}
+/* point u d'un cercle de rayon r à la hauteur h, incliné (tilt, autour de X) puis tourné (phase, autour de Y) */
+static struct v3 ring_pt(double r, double h, double tilt, double phase, double u)
+{
+	return v3_ry(v3_rx((struct v3){ cos(u) * r, h, sin(u) * r }, tilt), phase);
+}
+/* trace la moitié avant ou arrière d'un cercle 3D, plus lumineux vers toi.
+ * style : -1 trait fin (épaisseur courante), 0 plein, 1 tirets, 2 trois arcs */
+static void ring3d(cairo_t *cr, double R, double r, double h, double tilt, double phase, double pitch,
+		   bool front, int style, double al, const double ch[3])
+{
+	const int N = 96;
+	double lw = style < 0 ? cairo_get_line_width(cr) : R * (style == 0 ? 0.016 : style == 1 ? 0.011 : 0.024);
+	double rr = sqrt(r * r + h * h);
+	for (int i = 0; i < N; i++) {
+		if ((style == 1 && i % 4 == 3) || (style == 2 && i % 32 >= 22))
+			continue;
+		double u0 = i * 2 * M_PI / N, u1 = (i + 1) * 2 * M_PI / N;
+		struct v3 p0 = v3_rx(ring_pt(r, h, tilt, phase, u0), pitch);
+		struct v3 p1 = v3_rx(ring_pt(r, h, tilt, phase, u1), pitch);
+		double zm = (p0.z + p1.z) / 2;
+		if ((zm >= 0) != front)
+			continue;
+		double x0, y0, x1, y1, dep = (zm / rr + 1) / 2;
+		proj3(p0, R, &x0, &y0);
+		double sp = proj3(p1, R, &x1, &y1);
+		cairo_move_to(cr, x0, y0);
+		cairo_line_to(cr, x1, y1);
+		cairo_set_line_width(cr, fmax(0.8, lw * sp));
+		cairo_set_source_rgba(cr, ch[0], ch[1], ch[2], al * (0.15 + 0.85 * dep * dep));
+		cairo_stroke(cr);
+	}
+	cairo_set_line_width(cr, lw);
+}
+
+/* réacteur en 3D : halo et graduations, globe holographique, anneaux gyroscopiques, cœur */
 static void orb(cairo_t *cr, double cx, double cy, double R, bool hov)
 {
 	struct claude_hud *c = &H.cl;
@@ -1948,98 +2008,85 @@ static void orb(cairo_t *cr, double cx, double cy, double R, bool hov)
 	cairo_set_line_width(cr, fmax(1, R * 0.006));
 	cairo_stroke(cr);
 
-	/* trois grands arcs (sens inverse) avec leur lueur */
-	for (int pass = 0; pass < 2; pass++) {
-		for (int j = 0; j < 3; j++) {
-			double s0 = c->a2 + j * 2 * M_PI / 3;
-			cairo_new_sub_path(cr);
-			cairo_arc(cr, 0, 0, R * 0.835, s0, s0 + 2 * M_PI / 3 * 0.64);
-		}
-		cairo_set_line_width(cr, R * (pass ? 0.028 : 0.075));
-		SRC(pass ? 0.3 + 0.6 * e : 0.05 + 0.1 * e);
-		cairo_stroke(cr);
-	}
-	/* petits arcs intérieurs */
-	for (int j = 0; j < 8; j++) {
-		double s0 = -c->a3 * 0.45 + j * M_PI / 4;
-		cairo_new_sub_path(cr);
-		cairo_arc(cr, 0, 0, R * 0.775, s0, s0 + M_PI / 4 * 0.45);
-	}
-	cairo_set_line_width(cr, fmax(1, R * 0.01));
-	SRC(0.2 + 0.4 * e);
-	cairo_stroke(cr);
+	/* --- en 3D : globe holographique, maillage, anneaux gyroscopiques --- */
+	const double pitch = -0.42;                        /* vu un peu d'en haut */
+	const double gyaw = -c->a2 * 0.55 + c->t * 0.12;   /* rotation du globe */
+	const double Rs = 0.40;                            /* rayon du globe (fraction de R) */
 
-	/* anneau en pointillés */
-	double dash[] = { R * 0.018, R * 0.03 };
-	cairo_set_dash(cr, dash, 2, c->a1 * R * 2);
-	cairo_set_line_width(cr, fmax(1, R * 0.012));
-	SRC(0.3 + 0.35 * e);
-	cairo_arc(cr, 0, 0, R * 0.71, 0, 2 * M_PI);
-	cairo_stroke(cr);
-	cairo_set_dash(cr, NULL, 0, 0);
+	/* anneaux : (rayon, inclinaison, précession, vitesse du satellite, style) */
+	const double ar[3] = { 0.74, 0.66, 0.70 };
+	const double at[3] = { 1.15, -0.95, 0.25 };
+	const double ap[3] = { c->a1 * 1.3, -c->a2 * 0.7 + 1.9, c->a3 * 0.35 + 4.1 };
 
-	/* balayage radar et satellites (analyse, outil) */
-	if (sc > 0.01) {
-		for (int i = 0; i < 18; i++) {
-			double a0 = c->a3 - i * 0.055;
-			cairo_new_sub_path(cr);
-			cairo_arc(cr, 0, 0, R * 0.59, a0 - 0.056, a0);
-			cairo_set_line_width(cr, R * 0.2);
-			SRC(sc * 0.2 * (1 - i / 18.0));
-			cairo_stroke(cr);
+	for (int pass = 0; pass < 2; pass++) { /* 0 : ce qui est derrière, 1 : devant */
+		bool front = pass == 1;
+
+		/* anneaux gyroscopiques (moitié arrière d'abord, cachée en partie par le cœur) */
+		if (!front)
+			for (int j = 0; j < 3; j++)
+				ring3d(cr, R, ar[j], 0, at[j], ap[j], pitch, false, j, 0.55 + 0.4 * e, ch);
+
+		/* maillage du globe : 6 méridiens, 3 parallèles */
+		cairo_set_line_width(cr, fmax(0.8, R * 0.005));
+		for (int m = 0; m < 6; m++)
+			ring3d(cr, R, Rs, 0, M_PI / 2, gyaw + m * M_PI / 6, pitch, front, -1, 0.16 + 0.22 * e, ch);
+		for (int l = -1; l <= 1; l++) {
+			double h = l * Rs * 0.55;
+			ring3d(cr, R, sqrt(Rs * Rs - h * h), h, 0, gyaw, pitch, front, -1, 0.16 + 0.22 * e, ch);
 		}
-		for (int j = 0; j < 2; j++) {
-			double an = c->a3 + j * M_PI;
-			SRC(sc);
-			cairo_arc(cr, cos(an) * R * 0.71, sin(an) * R * 0.71, R * 0.022, 0, 2 * M_PI);
+		/* plan de balayage qui monte et descend (Claude analyse, utilise un outil) */
+		if (sc > 0.01) {
+			double h = Rs * 0.92 * sin(c->a3 * 0.8);
+			cairo_set_line_width(cr, fmax(1.2, R * 0.012));
+			ring3d(cr, R, sqrt(Rs * Rs - h * h) * 1.04, h, 0, gyaw, pitch, front, -1, sc * (0.5 + 0.5 * e), ch);
+		}
+
+		/* points du globe (sphère de Fibonacci) : le relief danse avec l'activité */
+		const int NP = 240;
+		for (int i = 0; i < NP; i++) {
+			double yv = 1 - 2 * (i + 0.5) / NP, rad = sqrt(1 - yv * yv), th = i * 2.399963;
+			double n = fabs(0.6 * sin(c->t * 6.3 + i * 1.73) + 0.4 * sin(c->t * 10.1 + i * 0.61));
+			double d = Rs * (1 + act * 0.22 * n);
+			struct v3 v = v3_view((struct v3){ cos(th) * rad * d, yv * d, sin(th) * rad * d }, gyaw, pitch);
+			if ((v.z >= 0) != front)
+				continue;
+			double x, y, sp = proj3(v, R, &x, &y), dep = (v.z / Rs + 1) / 2;
+			SRC((0.12 + 0.85 * dep) * (0.35 + 0.65 * e) * (0.7 + 0.6 * n * act));
+			cairo_arc(cr, x, y, fmax(0.7, R * (0.007 + 0.009 * dep) * sp), 0, 2 * M_PI);
 			cairo_fill(cr);
 		}
-	}
 
-	/* spectre : danse quand Claude écrit, quand tu tapes */
-	const int NB = 72;
-	double base = R * 0.43;
-	for (int i = 0; i < NB; i++) {
-		double an = i * 2 * M_PI / NB - M_PI / 2;
-		double n = fabs(0.6 * sin(c->t * 6.3 + i * 1.73) + 0.4 * sin(c->t * 10.1 + i * 0.61));
-		double len = R * (0.02 + 0.2 * act * n);
-		cairo_move_to(cr, cos(an) * base, sin(an) * base);
-		cairo_line_to(cr, cos(an) * (base + len), sin(an) * (base + len));
+		/* entre les deux : le cœur, qui respire au repos et gonfle avec l'activité */
+		if (!front) {
+			double pulse = 0.88 + 0.08 * sin(c->t * 2.2) + 0.18 * act * (0.5 + 0.5 * sin(c->t * 9));
+			double rc = R * 0.30 * pulse;
+			p = cairo_pattern_create_radial(0, 0, 0, 0, 0, rc);
+			cairo_pattern_add_color_stop_rgba(p, 0, 1, 1, 1, 0.2 + 0.75 * e);
+			cairo_pattern_add_color_stop_rgba(p, 0.18, 0.75 + 0.25 * cr_, 0.75 + 0.25 * cg, 0.75 + 0.25 * cb, 0.12 + 0.65 * e);
+			cairo_pattern_add_color_stop_rgba(p, 0.55, cr_, cg, cb, 0.06 + 0.3 * e);
+			cairo_pattern_add_color_stop_rgba(p, 1, cr_, cg, cb, 0);
+			cairo_set_source(cr, p);
+			cairo_arc(cr, 0, 0, rc, 0, 2 * M_PI);
+			cairo_fill(cr);
+			cairo_pattern_destroy(p);
+		}
 	}
-	cairo_set_line_width(cr, fmax(1.2, 2 * M_PI * base / NB * 0.42));
-	SRC(0.35 + 0.55 * e);
-	cairo_stroke(cr);
-
-	/* anneau du cœur */
-	cairo_arc(cr, 0, 0, R * 0.385, 0, 2 * M_PI);
-	cairo_set_line_width(cr, R * 0.05);
-	SRC(0.08 * e);
-	cairo_stroke_preserve(cr);
-	cairo_set_line_width(cr, fmax(1.2, R * 0.012));
-	SRC(0.45 + 0.5 * e);
-	cairo_stroke(cr);
-
-	/* cœur : respire au repos, gonfle avec l'activité */
-	double pulse = 0.88 + 0.08 * sin(c->t * 2.2) + 0.18 * act * (0.5 + 0.5 * sin(c->t * 9));
-	double rc = R * 0.31 * pulse;
-	p = cairo_pattern_create_radial(0, 0, 0, 0, 0, rc);
-	cairo_pattern_add_color_stop_rgba(p, 0, 1, 1, 1, 0.15 + 0.8 * e);
-	cairo_pattern_add_color_stop_rgba(p, 0.22, 0.75 + 0.25 * cr_, 0.75 + 0.25 * cg, 0.75 + 0.25 * cb, 0.1 + 0.7 * e);
-	cairo_pattern_add_color_stop_rgba(p, 0.6, cr_, cg, cb, 0.05 + 0.35 * e);
-	cairo_pattern_add_color_stop_rgba(p, 1, cr_, cg, cb, 0);
-	cairo_set_source(cr, p);
-	cairo_arc(cr, 0, 0, rc, 0, 2 * M_PI);
-	cairo_fill(cr);
-	cairo_pattern_destroy(p);
-	/* croix de visée au centre */
-	cairo_set_line_width(cr, 1);
-	SRC(0.25 + 0.4 * e);
-	for (int j = 0; j < 4; j++) {
-		double an = j * M_PI / 2 + c->a1;
-		cairo_move_to(cr, cos(an) * R * 0.12, sin(an) * R * 0.12);
-		cairo_line_to(cr, cos(an) * R * 0.2, sin(an) * R * 0.2);
+	/* moitié avant des anneaux, et leurs satellites */
+	for (int j = 0; j < 3; j++)
+		ring3d(cr, R, ar[j], 0, at[j], ap[j], pitch, true, j, 0.55 + 0.4 * e, ch);
+	for (int j = 0; j < 3; j++) {
+		double u = c->a3 * (j == 1 ? -0.9 : 0.7) + j * 2.1;
+		struct v3 v = ring_pt(ar[j], 0, at[j], ap[j], u);
+		v = v3_view(v, 0, pitch);
+		double x, y, sp = proj3(v, R, &x, &y), dep = (v.z / ar[j] + 1) / 2;
+		p = cairo_pattern_create_radial(x, y, 0, x, y, R * 0.05 * sp);
+		cairo_pattern_add_color_stop_rgba(p, 0, 1, 1, 1, (0.4 + 0.6 * dep) * (0.4 + 0.6 * e));
+		cairo_pattern_add_color_stop_rgba(p, 0.3, cr_, cg, cb, (0.3 + 0.5 * dep) * (0.3 + 0.7 * e));
+		cairo_pattern_add_color_stop_rgba(p, 1, cr_, cg, cb, 0);
+		cairo_set_source(cr, p);
+		cairo_arc(cr, x, y, R * 0.05 * sp, 0, 2 * M_PI);
+		cairo_fill(cr);
 	}
-	cairo_stroke(cr);
 #undef SRC
 	cairo_restore(cr);
 }
