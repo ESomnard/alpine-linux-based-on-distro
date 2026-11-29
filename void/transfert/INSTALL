@@ -1,0 +1,10 @@
+#!/bin/sh
+# plume-transfert — après installation : la règle de pare-feu (/etc/nftables.d) vaut tout de suite
+case "$1" in
+post)
+	if command -v nft >/dev/null 2>&1 && nft list chain inet filter input >/dev/null 2>&1; then
+		nft -c -f etc/nftables.nft >/dev/null 2>&1 && nft -f etc/nftables.nft 2>/dev/null
+	fi
+	;;
+esac
+exit 0
