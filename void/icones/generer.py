@@ -101,6 +101,8 @@ icon('plume-taches', '#0ea5a4', '#1e3a8a', '''    <rect x="30" y="36" width="68"
 icon('plume-capture', '#6366f1', '#0ea5e9', '''    <path d="M30 44v-8a6 6 0 0 1 6-6h8M84 30h8a6 6 0 0 1 6 6v8M98 84v8a6 6 0 0 1-6 6h-8M44 98h-8a6 6 0 0 1-6-6v-8" stroke-width="6"/>
     <circle cx="52" cy="76" r="8" stroke-width="5"/><circle cx="76" cy="76" r="8" stroke-width="5"/>
     <path d="M57 70l21-30M71 70L50 40" stroke-width="5"/>''')
+icon('plume-transfert', '#22c55e', '#0369a1', '''    <path d="M36 52h52M74 38l14 14-14 14" stroke-width="7"/>
+    <path d="M92 78H40M54 64L40 78l14 14" stroke-width="7"/>''', (0, 1, 1, 0))
 icon('plume-maj', '#10b981', '#0e7490', '''    <circle cx="64" cy="64" r="32" stroke-width="6"/>
     <path d="M64 82V48M50 60l14-14 14 14"/>''')
 icon('plume-corbeille', '#9aa5b4', '#4b5563', '''    <path d="M40 46h48l-4 46a6 6 0 0 1-6 5H50a6 6 0 0 1-6-5z" fill="#fff" fill-opacity=".16"/>

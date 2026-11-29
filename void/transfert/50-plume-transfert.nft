@@ -1,0 +1,5 @@
+# Plume — Plume Transfert : recevoir des fichiers des appareils de la maison.
+# Seuls les réseaux locaux (box, VPN Tailscale) peuvent joindre la réception (HTTPS, chiffrée, et
+# réservée aux appareils associés) et la découverte des appareils à proximité.
+add rule inet filter input ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 } tcp dport 47820 accept comment "Plume Transfert : réception"
+add rule inet filter input ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } udp dport 47821 accept comment "Plume Transfert : découverte"

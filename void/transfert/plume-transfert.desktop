@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Plume Transfert
+Comment=Envoyer de très gros fichiers vers un téléphone ou un autre PC, sur le réseau de la maison
+Exec=plume-transfert
+Icon=plume-transfert
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=transfert;envoyer;partager;fichiers;téléphone;android;wifi;lan;airdrop;
