@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plume Transfert</title>
+<style>
+:root {
+  --bg: #f4f5f8; --card: #ffffff; --text: #1b1d24; --muted: #646b7a; --line: #dfe2ea;
+  --accent: #4f5bd5; --accent-soft: #e8eafb; --ok: #1f9d55; --err: #c93a3a; --warn: #b7791f;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161c; --card: #1e2129; --text: #e8eaf0; --muted: #9aa1b2; --line: #2e323d;
+    --accent: #8b93f0; --accent-soft: #272b45; --ok: #4cc685; --err: #f07272; --warn: #e8b04a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+h1 { font-size: 24px; margin: 0 0 4px; display: flex; align-items: center; gap: 10px; }
+h1 svg { width: 28px; height: 28px; color: var(--accent); }
+h2 { font-size: 17px; margin: 0 0 12px; }
+.sub { color: var(--muted); margin: 0 0 24px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+.hidden { display: none !important; }
+button, .btn { font: inherit; border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer;
+  background: var(--accent); color: #fff; font-weight: 600; text-decoration: none; display: inline-block; }
+button.ghost { background: var(--accent-soft); color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+input.code { font: 600 28px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 8px; width: 210px;
+  padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); text-align: center; }
+.row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.drop { border: 2px dashed var(--line); border-radius: 14px; padding: 36px 16px; text-align: center; transition: .15s; }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop p { margin: 0 0 16px; color: var(--muted); }
+.drop strong { display: block; color: var(--text); font-size: 18px; margin-bottom: 4px; }
+.bar { height: 10px; background: var(--accent-soft); border-radius: 99px; overflow: hidden; margin: 12px 0 8px; }
+.bar > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.stats { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.current { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
+.msg { margin-top: 12px; font-weight: 600; }
+.msg.ok { color: var(--ok); } .msg.err { color: var(--err); } .msg.warn { color: var(--warn); }
+.err-list { color: var(--err); font-size: 14px; margin: 8px 0 0; padding-left: 18px; }
+ul.files { list-style: none; margin: 0; padding: 0; }
+ul.files li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
+ul.files li:first-child { border-top: 0; }
+ul.files a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
+ul.files span { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"/><line x1="16" y1="8" x2="2" y2="22"/><line x1="17.5" y1="15" x2="9" y2="15"/></svg>Plume Transfert</h1>
+  <p class="sub" id="subtitle">Envoie des fichiers ou des dossiers vers le PC, sans rien installer.</p>
+
+  <section class="card" id="login">
+    <h2>Code d'accès</h2>
+    <p class="muted">Il est affiché dans l'app Plume Transfert sur le PC (onglet Recevoir).</p>
+    <form class="row" id="loginForm">
+      <input class="code" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" required>
+      <button type="submit">Entrer</button>
+    </form>
+    <div class="msg err hidden" id="loginErr"></div>
+  </section>
+
+  <div id="app" class="hidden">
+    <section class="card">
+      <div class="drop" id="drop">
+        <strong>Glisse un dossier ou des fichiers ici</strong>
+        <p>Les sous-dossiers sont recréés sur le PC. Taille illimitée.</p>
+        <div class="row" style="justify-content:center">
+          <button id="pickDir">Choisir un dossier</button>
+          <button class="ghost" id="pickFiles">Choisir des fichiers</button>
+        </div>
+        <input type="file" id="dirInput" webkitdirectory multiple class="hidden">
+        <input type="file" id="fileInput" multiple class="hidden">
+      </div>
+    </section>
+
+    <section class="card hidden" id="progress">
+      <h2 id="progTitle">Envoi en cours</h2>
+      <div class="bar"><div id="barFill"></div></div>
+      <div class="stats" id="stats"></div>
+      <div class="current" id="current"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="ghost" id="pauseBtn">Pause</button>
+      </div>
+      <div class="msg hidden" id="result"></div>
+      <ul class="err-list" id="errors"></ul>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">À récupérer depuis le PC</h2>
+        <button class="ghost" id="refreshShared">Actualiser</button>
+      </div>
+      <p class="muted" id="sharedHint"></p>
+      <ul class="files" id="sharedList"></ul>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+const CHUNK = 8 * 1024 * 1024;
+const $ = (id) => document.getElementById(id);
+let token = null;
+try { token = sessionStorage.getItem("plume-token"); } catch (e) {}
+
+// ── XXH32 : empreinte de chaque morceau, vérifiée par le PC ──
+const P1 = 2654435761, P2 = 2246822519, P3 = 3266489917, P4 = 668265263, P5 = 374761393;
+const rotl = (x, r) => (x << r) | (x >>> (32 - r));
+const round32 = (acc, inp) => Math.imul(rotl((acc + Math.imul(inp, P2)) | 0, 13), P1);
+function xxh32(b) {
+  const n = b.length, dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let i = 0, h;
+  if (n >= 16) {
+    let v1 = (P1 + P2) | 0, v2 = P2 | 0, v3 = 0, v4 = (-P1) | 0;
+    for (; i <= n - 16; i += 16) {
+      v1 = round32(v1, dv.getUint32(i, true));
+      v2 = round32(v2, dv.getUint32(i + 4, true));
+      v3 = round32(v3, dv.getUint32(i + 8, true));
+      v4 = round32(v4, dv.getUint32(i + 12, true));
+    }
+    h = (rotl(v1, 1) + rotl(v2, 7) + rotl(v3, 12) + rotl(v4, 18)) | 0;
+  } else h = P5 | 0;
+  h = (h + n) | 0;
+  for (; i + 4 <= n; i += 4) h = Math.imul(rotl((h + Math.imul(dv.getUint32(i, true), P3)) | 0, 17), P4);
+  for (; i < n; i++) h = Math.imul(rotl((h + Math.imul(b[i], P5)) | 0, 11), P1);
+  h ^= h >>> 15; h = Math.imul(h, P2); h ^= h >>> 13; h = Math.imul(h, P3); h ^= h >>> 16;
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+if (typeof module !== "undefined") module.exports = { xxh32 };
+
+// ── affichage ──
+function fmtBytes(n) {
+  const u = ["o", "Ko", "Mo", "Go", "To"]; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(1).replace(".", ",") : n) + " " + u[i];
+}
+function fmtTime(s) {
+  s = Math.round(s);
+  if (s < 60) return s + " s";
+  if (s < 3600) return Math.floor(s / 60) + " min " + String(s % 60).padStart(2, "0") + " s";
+  return Math.floor(s / 3600) + " h " + String(Math.floor(s % 3600 / 60)).padStart(2, "0") + " min";
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ── API ──
+class Relogin extends Error {}
+class Fatal extends Error {}
+async function api(method, url, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {});
+  if (token) headers["x-plume-session"] = token;
+  let body = opts.body;
+  if (opts.json !== undefined) { body = JSON.stringify(opts.json); headers["content-type"] = "application/json"; }
+  const res = await fetch(url, { method, headers, body, cache: "no-store" });
+  let data = {};
+  try { data = await res.json(); } catch (e) {}
+  return { status: res.status, data };
+}
+
+// ── connexion ──
+function showApp() {
+  $("login").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  loadShared();
+}
+function showLogin(msg) {
+  token = null;
+  try { sessionStorage.removeItem("plume-token"); } catch (e) {}
+  $("app").classList.add("hidden");
+  $("login").classList.remove("hidden");
+  if (msg) { $("loginErr").textContent = msg; $("loginErr").classList.remove("hidden"); }
+  $("code").focus();
+}
+$("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("loginErr").classList.add("hidden");
+  try {
+    const r = await api("POST", "/api/login", { json: { code: $("code").value } });
+    if (r.status !== 200) throw new Error(r.data.error || "Code refusé");
+    token = r.data.token;
+    try { sessionStorage.setItem("plume-token", token); } catch (e) {}
+    showApp();
+  } catch (err) {
+    $("loginErr").textContent = err.message === "Failed to fetch" ? "Le PC ne répond pas." : err.message;
+    $("loginErr").classList.remove("hidden");
+  }
+});
+const preset = new URLSearchParams(location.search).get("code");
+if (preset) $("code").value = preset;
+if (token) {
+  api("GET", "/api/shared").then((r) => r.status === 200 ? showApp() : showLogin()).catch(() => showLogin());
+} else $("code").focus();
+
+// ── choix des fichiers ──
+const skip = (name) => name === ".DS_Store" || name.startsWith("._") || name === "Thumbs.db" || name === "desktop.ini";
+$("pickDir").onclick = () => $("dirInput").click();
+$("pickFiles").onclick = () => $("fileInput").click();
+function fromInput(input) {
+  const items = [];
+  for (const f of input.files) if (!skip(f.name)) items.push({ file: f, path: f.webkitRelativePath || f.name });
+  input.value = "";
+  enqueue(items);
+}
+$("dirInput").onchange = () => fromInput($("dirInput"));
+$("fileInput").onchange = () => fromInput($("fileInput"));
+
+const drop = $("drop");
+["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((t) => drop.addEventListener(t, () => drop.classList.remove("over")));
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => e.preventDefault());
+drop.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (!entries.length) {
+    enqueue([...e.dataTransfer.files].filter((f) => !skip(f.name)).map((f) => ({ file: f, path: f.name })));
+    return;
+  }
+  const items = [];
+  async function walk(entry) {
+    if (entry.isFile) {
+      if (skip(entry.name)) return;
+      const file = await new Promise((res, rej) => entry.file(res, rej));
+      items.push({ file, path: entry.fullPath.replace(/^\/+/, "") });
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      for (;;) {
+        const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        if (!batch.length) break;
+        for (const child of batch) await walk(child);
+      }
+    }
+  }
+  $("progress").classList.remove("hidden");
+  $("progTitle").textContent = "Préparation…";
+  for (const en of entries) await walk(en);
+  enqueue(items);
+});
+
+// ── envoi ──
+const queue = [];
+let running = false, paused = false, wakeLock = null;
+const st = { total: 0, done: 0, files: 0, filesDone: 0, sent: 0, skipped: 0, errors: [], cur: "", note: "", hist: [] };
+
+function enqueue(items) {
+  if (!items.length) return;
+  for (const it of items) { queue.push(it); st.total += it.file.size; st.files++; }
+  $("progress").classList.remove("hidden");
+  $("result").classList.add("hidden");
+  if (!running) run();
+}
+
+$("pauseBtn").onclick = () => {
+  paused = !paused;
+  $("pauseBtn").textContent = paused ? "Reprendre" : "Pause";
+  render();
+};
+async function waitIfPaused() { while (paused) await sleep(300); }
+
+window.addEventListener("beforeunload", (e) => { if (running) { e.preventDefault(); e.returnValue = ""; } });
+
+// Réessaie sans fin (coupure Wi-Fi, PC en veille…) ; l'utilisateur peut mettre en pause.
+async function call(method, url, opts, okStatuses = [200]) {
+  let attempt = 0;
+  for (;;) {
+    await waitIfPaused();
+    try {
+      const r = await api(method, url, opts);
+      if (r.status === 401) throw new Relogin();
+      if (okStatuses.includes(r.status)) { st.note = ""; return r; }
+      if (r.status === 400 || r.status === 404) throw new Fatal(r.data.error || ("erreur " + r.status));
+      st.note = r.status === 422 ? "morceau abîmé en route, renvoi…" : "le PC a répondu " + r.status + ", nouvel essai…";
+    } catch (err) {
+      if (err instanceof Relogin || err instanceof Fatal) throw err;
+      st.note = "connexion perdue, nouvel essai…";
+    }
+    render();
+    attempt++;
+    await sleep(Math.min(10000, 500 * 2 ** Math.min(attempt, 5)));
+  }
+}
+
+async function sendOne(it) {
+  const size = it.file.size;
+  let r = await call("POST", "/api/upload/start", { json: { path: it.path, size } });
+  if (r.data.done) { st.skipped++; return; }
+  const id = r.data.id;
+  let offset = r.data.offset;
+  for (;;) {
+    while (offset < size) {
+      await waitIfPaused();
+      const end = Math.min(size, offset + CHUNK);
+      const buf = new Uint8Array(await it.file.slice(offset, end).arrayBuffer());
+      r = await call("PUT", "/api/upload/" + id + "?offset=" + offset,
+        { body: buf, headers: { "x-plume-xxh32": xxh32(buf) } }, [200, 409]);
+      offset = r.data.offset;
+      st.cur = it.path;
+      st.done = st.base + offset;
+      render();
+    }
+    r = await call("POST", "/api/upload/" + id + "/finish", {}, [200, 409]);
+    if (r.status === 200) break;
+    offset = r.data.offset; // incomplet côté PC : on reprend
+  }
+  st.sent++;
+}
+
+async function run() {
+  running = true;
+  try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
+  st.started = st.started || performance.now();
+  const timer = setInterval(render, 500);
+  try {
+    while (queue.length) {
+      const it = queue.shift();
+      st.base = st.done;
+      st.cur = it.path;
+      render();
+      try {
+        await sendOne(it);
+      } catch (err) {
+        if (err instanceof Relogin) {
+          queue.unshift(it);
+          running = false;
+          showLogin("Le code a changé sur le PC : saisis le nouveau, puis renvoie les fichiers (ceux déjà reçus seront sautés).");
+          queue.length = 0;
+          return;
+        }
+        st.errors.push(it.path + " : " + (err.message || err));
+      }
+      st.filesDone++;
+      st.done = st.base + it.file.size;
+    }
+  } finally {
+    clearInterval(timer);
+    running = false;
+    try { if (wakeLock) await wakeLock.release(); } catch (e) {}
+    wakeLock = null;
+    render();
+    finish();
+  }
+}
+
+function render() {
+  const now = performance.now();
+  st.hist.push([now, st.done]);
+  while (st.hist.length > 1 && now - st.hist[0][0] > 5000) st.hist.shift();
+  const dt = (now - st.hist[0][0]) / 1000;
+  const speed = dt > 0.5 ? (st.done - st.hist[0][1]) / dt : 0;
+  const pct = st.total ? st.done * 100 / st.total : 100;
+  $("barFill").style.width = pct.toFixed(1) + "%";
+  $("progTitle").textContent = running ? (paused ? "En pause" : "Envoi en cours") : "Envoi terminé";
+  let s = `${Math.min(st.filesDone + (running ? 1 : 0), st.files)} / ${st.files} fichiers · ${fmtBytes(st.done)} / ${fmtBytes(st.total)}`;
+  if (running && !paused && speed > 0) s += ` · ${fmtBytes(speed)}/s · reste ${fmtTime((st.total - st.done) / speed)}`;
+  $("stats").textContent = s;
+  $("current").textContent = running ? (st.note ? "⚠ " + st.note + " — " : "") + st.cur : "";
+  $("pauseBtn").classList.toggle("hidden", !running);
+}
+
+function finish() {
+  const el = $("result");
+  if (!st.files) return;
+  const secs = (performance.now() - st.started) / 1000;
+  let txt = `${st.sent} fichier(s) envoyé(s) et vérifié(s)`;
+  if (st.skipped) txt += `, ${st.skipped} déjà présent(s) sur le PC`;
+  txt += ` en ${fmtTime(secs)}.`;
+  el.textContent = (st.errors.length ? "Terminé avec des erreurs : " : "✓ ") + txt;
+  el.className = "msg " + (st.errors.length ? "warn" : "ok");
+  $("errors").innerHTML = "";
+  for (const e of st.errors) { const li = document.createElement("li"); li.textContent = e; $("errors").appendChild(li); }
+  Object.assign(st, { total: 0, done: 0, files: 0, filesDone: 0, sent: 0, skipped: 0, errors: [], started: 0, hist: [] });
+}
+
+// ── fichiers à récupérer ──
+async function loadShared() {
+  try {
+    const r = await api("GET", "/api/shared");
+    if (r.status === 401) return showLogin();
+    const list = $("sharedList");
+    list.innerHTML = "";
+    $("sharedHint").textContent = r.data.files.length
+      ? "Clique pour télécharger."
+      : `Rien pour l'instant. Sur le PC, mets des fichiers dans « ${r.data.folder} ».`;
+    for (const f of r.data.files) {
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.href = "/api/shared/file?path=" + encodeURIComponent(f.path) + "&t=" + encodeURIComponent(token);
+      a.textContent = f.path;
+      a.setAttribute("download", f.path.split("/").pop());
+      const sz = document.createElement("span");
+      sz.textContent = fmtBytes(f.size);
+      li.append(a, sz);
+      list.appendChild(li);
+    }
+  } catch (e) {
+    $("sharedHint").textContent = "Le PC ne répond pas.";
+  }
+}
+$("refreshShared").onclick = loadShared;
+</script>
+</body>
+</html>

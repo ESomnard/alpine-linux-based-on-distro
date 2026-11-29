@@ -66,7 +66,7 @@ struct rect { double x, y, w, h; };
 #define MAX_ZONES 600
 /* zones cliquables de la dernière image : action + paramètre */
 enum { Z_NAV, Z_VU, Z_FICHIERS, Z_DOSSIER, Z_ACTUALISER, Z_ADRESSE, Z_ANNULER, Z_VIDER, Z_OUVRIR_RECUS,
-       Z_QR, Z_OUVRIR_FICHIER, Z_OUBLIER, Z_OUI, Z_NON, Z_FERMER_DLG, Z_AJOUTER_IP };
+       Z_QR, Z_OUVRIR_FICHIER, Z_OUBLIER, Z_OUI, Z_NON, Z_FERMER_DLG, Z_AJOUTER_IP, Z_CODE_WEB, Z_OUVRIR_PARTAGE };
 static struct { struct rect r; int action, n; char id[17]; } Z[MAX_ZONES];
 static int NZ;
 
@@ -462,6 +462,38 @@ static void dessiner_page_recevoir(cairo_t *cr, double x0, double top, double W,
 	texte(cr, t, 12.5, PANGO_WEIGHT_NORMAL, x + 20, y + 74, C_DOUX, 1, w - 40, false);
 	struct rect r = bouton(cr, "▣  Associer un téléphone (QR code)", x + 20, y + 116, false, ips[0] != 0, true, Z_QR, 0, NULL);
 	bouton(cr, "Ouvrir le dossier", (r.w ? r.x + r.w : x + 20 + 260) + 10, y + 116, false, true, false, Z_OUVRIR_RECUS, 0, NULL);
+	y += 150 + 16;
+
+	/* page web : envoyer depuis un navigateur, sans rien installer */
+	rrect(cr, x, y, w, 150, 14);
+	cairo_set_source_rgba(cr, 1, 1, 1, 0.03);
+	cairo_fill_preserve(cr);
+	rgba(cr, C_ACCENT, 0.18);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+	texte(cr, "Depuis un navigateur (Mac, téléphone…), sans rien installer", 15, PANGO_WEIGHT_BOLD, x + 20, y + 26,
+	      C_TEXTE, 1, w - 40, false);
+	if (!C.web_ok) {
+		texte(cr, C.web_erreur[0] ? C.web_erreur : "Page web indisponible.", 12.5, PANGO_WEIGHT_NORMAL, x + 20,
+		      y + 54, C_ERREUR, 1, w - 40, false);
+	} else if (!ips[0]) {
+		texte(cr, "Aucune adresse réseau : es-tu connecté au wifi ?", 12.5, PANGO_WEIGHT_NORMAL, x + 20, y + 54,
+		      C_ERREUR, 1, w - 40, false);
+	} else {
+		char urls[700] = "", tmp[300];
+		size_t k = 0;
+		snprintf(tmp, sizeof tmp, "%s", ips);
+		for (char *ip = strtok(tmp, ", "); ip; ip = strtok(NULL, ", "))
+			k += snprintf(urls + k, k < sizeof urls ? sizeof urls - k : 0, "%shttp://%s:%d", k ? "    " : "", ip,
+				      PT_PORT_WEB);
+		snprintf(t, sizeof t, "Ouvre  %s", urls);
+		texte(cr, t, 12.5, PANGO_WEIGHT_NORMAL, x + 20, y + 54, C_DOUX, 1, w - 40, false);
+		snprintf(t, sizeof t, "Code :  %.3s %.3s", C.web_code, C.web_code + 3); /* verrou pris par l'appelant */
+		texte(cr, t, 20, PANGO_WEIGHT_BOLD, x + 20, y + 84, C_ACCENT, 1, w - 40, false);
+	}
+	struct rect r2 = bouton(cr, "Nouveau code", x + 20, y + 122, false, C.web_ok, false, Z_CODE_WEB, 0, NULL);
+	bouton(cr, "Ouvrir « À partager »", (r2.w ? r2.x + r2.w : x + 20 + 140) + 10, y + 122, false, true, false,
+	       Z_OUVRIR_PARTAGE, 0, NULL);
 	y += 150 + 16;
 	if (C.erreur[0]) {
 		y += paragraphe(cr, C.erreur, 13, x, y, w, C_ERREUR, 1) + 14;
@@ -1146,6 +1178,14 @@ static void clic(double x, double y)
 		case Z_VIDER: coeur_vider_termines(); break;
 		case Z_OUVRIR_RECUS: ouvrir(C.recus); break;
 		case Z_QR: ouvrir_qr(); break;
+		case Z_CODE_WEB: web_nouveau_code(); break;
+		case Z_OUVRIR_PARTAGE: {
+			char d[1100];
+			web_dossier_partage(d, sizeof d);
+			creer_dossiers(d);
+			ouvrir(d);
+			break;
+		}
 		case Z_OUVRIR_FICHIER: {
 			char ch[1100] = "";
 			pthread_mutex_lock(&C.m);
@@ -1429,6 +1469,13 @@ static int sans_ecran(bool lien)
 		fflush(stdout);
 	}
 	fprintf(stderr, "plume-transfert : « %s » (%s), fichiers reçus dans %s\n", C.moi.nom, C.moi.id, C.recus);
+	if (C.web_ok) {
+		char ips[300];
+		coeur_adresses(ips, sizeof ips);
+		fprintf(stderr, "plume-transfert : page web sur le port %d (%s), code %s\n", PT_PORT_WEB, ips, C.web_code);
+	} else if (C.web_erreur[0]) {
+		fprintf(stderr, "plume-transfert : %s\n", C.web_erreur);
+	}
 	char deja[64][17] = { 0 };
 	unsigned vu = 0;
 	for (;;) {

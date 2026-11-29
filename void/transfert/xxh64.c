@@ -115,3 +115,44 @@ void xxh64_hex(const struct xxh64 *h, char out[17])
 		out[i] = x[v & 15];
 	out[16] = '\0';
 }
+
+/* ------------------------------------------------------------------ XXH32 */
+/* XXH32, graine 0 : la page web le calcule en JavaScript (arithmétique 32 bits) pour chaque morceau. */
+
+#define Q1 2654435761U
+#define Q2 2246822519U
+#define Q3 3266489917U
+#define Q4 668265263U
+#define Q5 374761393U
+
+static uint32_t rotl32(uint32_t x, int r) { return (x << r) | (x >> (32 - r)); }
+static uint32_t tour32(uint32_t acc, uint32_t in) { return rotl32(acc + in * Q2, 13) * Q1; }
+
+uint32_t xxh32(const void *data, size_t n)
+{
+	const uint8_t *p = data, *fin = p + n;
+	uint32_t h;
+	if (n >= 16) {
+		uint32_t v1 = Q1 + Q2, v2 = Q2, v3 = 0, v4 = -Q1;
+		for (; p + 16 <= fin; p += 16) {
+			v1 = tour32(v1, lit32(p));
+			v2 = tour32(v2, lit32(p + 4));
+			v3 = tour32(v3, lit32(p + 8));
+			v4 = tour32(v4, lit32(p + 12));
+		}
+		h = rotl32(v1, 1) + rotl32(v2, 7) + rotl32(v3, 12) + rotl32(v4, 18);
+	} else {
+		h = Q5;
+	}
+	h += (uint32_t)n;
+	for (; p + 4 <= fin; p += 4)
+		h = rotl32(h + lit32(p) * Q3, 17) * Q4;
+	for (; p < fin; p++)
+		h = rotl32(h + *p * Q5, 11) * Q1;
+	h ^= h >> 15;
+	h *= Q2;
+	h ^= h >> 13;
+	h *= Q3;
+	h ^= h >> 16;
+	return h;
+}

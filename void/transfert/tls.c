@@ -34,8 +34,13 @@ ssize_t cnx_lire(struct cnx *c, void *buf, size_t n)
 		c->deb += k;
 		return k;
 	}
-	if (!c->ssl)
-		return -1;
+	if (!c->ssl) { /* HTTP simple (page web) */
+		ssize_t r;
+		do
+			r = recv(c->fd, buf, n, 0);
+		while (r < 0 && errno == EINTR);
+		return r;
+	}
 	int r = SSL_read(c->ssl, buf, n > 1 << 30 ? 1 << 30 : (int)n);
 	if (r > 0)
 		return r;
@@ -55,9 +60,14 @@ static int remplir(struct cnx *c)
 		c->fin -= c->deb;
 		c->deb = 0;
 	}
-	if (!c->ssl)
-		return -1;
-	int r = SSL_read(c->ssl, c->lu + c->fin, sizeof c->lu - c->fin);
+	int r;
+	if (!c->ssl) {
+		do
+			r = recv(c->fd, c->lu + c->fin, sizeof c->lu - c->fin, 0);
+		while (r < 0 && errno == EINTR);
+	} else {
+		r = SSL_read(c->ssl, c->lu + c->fin, sizeof c->lu - c->fin);
+	}
 	if (r <= 0)
 		return -1;
 	c->fin += r;
@@ -88,6 +98,16 @@ int cnx_ecrire(struct cnx *c, const void *buf, size_t n)
 {
 	const char *p = buf;
 	while (n) {
+		if (!c->ssl) {
+			ssize_t r = send(c->fd, p, n, MSG_NOSIGNAL);
+			if (r < 0 && errno == EINTR)
+				continue;
+			if (r <= 0)
+				return -1;
+			p += r;
+			n -= r;
+			continue;
+		}
 		int r = SSL_write(c->ssl, p, n > 1 << 20 ? 1 << 20 : (int)n);
 		if (r <= 0)
 			return -1;
@@ -120,7 +140,7 @@ void cnx_delai(struct cnx *c, int s)
 
 static int entetes(struct cnx *c, struct entetes *h)
 {
-	char l[1200];
+	char l[8192];
 	h->n = 0;
 	h->longueur = -1;
 	h->morceaux = false;
@@ -149,7 +169,7 @@ static int entetes(struct cnx *c, struct entetes *h)
 
 int http_lire_requete(struct cnx *c, struct entetes *h)
 {
-	char l[2048];
+	char l[4096];
 	memset(h, 0, sizeof *h);
 	if (ligne(c, l, sizeof l) <= 0)
 		return -1;
@@ -277,6 +297,7 @@ static const char *raison(int s)
 {
 	switch (s) {
 	case 200: return "OK";
+	case 206: return "Partial Content";
 	case 400: return "Bad Request";
 	case 401: return "Unauthorized";
 	case 403: return "Forbidden";
@@ -284,6 +305,9 @@ static const char *raison(int s)
 	case 409: return "Conflict";
 	case 410: return "Gone";
 	case 422: return "Unprocessable Entity";
+	case 429: return "Too Many Requests";
+	case 500: return "Internal Server Error";
+	case 503: return "Service Unavailable";
 	default: return "Error";
 	}
 }

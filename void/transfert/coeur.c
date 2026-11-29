@@ -7,6 +7,7 @@
  * Mêmes routes, mêmes messages et mêmes fichiers partiels que plume_core (appli Flutter) :
  *   GET /ping · POST /pair/{start,reveal,confirm,cancel,qr} ·
  *   GET /transfers/<tid> · PUT /transfers/<tid>?offset=N · POST /transfers/<tid>/finish
+ * La page web pour les navigateurs (HTTP 47822) est dans web.c.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -91,7 +92,7 @@ static void lancer(char *const argv[])
 		waitpid(p, NULL, 0);
 }
 
-static void notifier(const char *titre, const char *texte)
+void notifier(const char *titre, const char *texte)
 {
 	char *argv[] = { "notify-send", "-a", "Plume Transfert", "-i", "plume-transfert", (char *)titre, (char *)texte, NULL };
 	lancer(argv);
@@ -307,7 +308,7 @@ static void partiel(char *out, size_t cap, const char *tid, const char *ext)
 	snprintf(out, cap, "%s/.plume-partiel/%s.%s", C.recus, tid, ext);
 }
 
-static long long longueur(const char *chemin)
+long long longueur(const char *chemin)
 {
 	struct stat sb;
 	return stat(chemin, &sb) == 0 ? (long long)sb.st_size : -1;
@@ -336,7 +337,7 @@ static void nettoyer_partiels(void)
 }
 
 /* chemin relatif sûr (« Photos/2024/a.jpg ») : « .. » ou un chemin absolu ne sortent pas du dossier */
-static void nettoyer_nom(const char *in, char *out, size_t cap)
+void nettoyer_nom(const char *in, char *out, size_t cap)
 {
 	size_t k = 0;
 	int parts = 0;
@@ -371,7 +372,7 @@ static void nettoyer_nom(const char *in, char *out, size_t cap)
 }
 
 /* emplacement libre : « film.mkv » → « film (1).mkv » ; crée les dossiers */
-static void cible(const char *rel, char *out, size_t cap)
+void cible(const char *rel, char *out, size_t cap)
 {
 	char dir[1100];
 	const char *nom = strrchr(rel, '/');
@@ -478,7 +479,7 @@ static struct reception *rec_trouver(const char *tid)
 }
 
 /* verrou pris : la réception de ce tid (créée, la plus récente en tête de liste) */
-static struct reception *rec_pour(const char *tid, const char *nom, long long total, const char *de)
+struct reception *rec_pour(const char *tid, const char *nom, long long total, const char *de)
 {
 	struct reception *r = rec_trouver(tid);
 	if (r && r->total == total && !strcmp(r->nom, nom))
@@ -2040,5 +2041,6 @@ int coeur_demarrer(void)
 	if (sudp >= 0)
 		C.decouverte_ok = pthread_create(&t, NULL, decouverte, NULL) == 0;
 	pthread_create(&t, NULL, envois, NULL);
+	web_demarrer();
 	return 0;
 }
