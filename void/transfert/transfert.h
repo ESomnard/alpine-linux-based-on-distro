@@ -5,10 +5,12 @@
  *   - serveur HTTPS sur le port 47820 (certificat auto-signé EC P-256, vérifié par son empreinte) ;
  *   - découverte en UDP sur le port 47821 (multicast 239.255.47.82 + broadcast) ;
  *   - association par code à 6 chiffres (engagement, comme le Bluetooth) ou par QR code ;
- *   - envoi en flux continu, reprise à l'octet près après une coupure, vérification XXH64.
+ *   - envoi en flux continu, reprise à l'octet près après une coupure, vérification XXH64 ;
+ *   - page web sur le port 47822 : envoi depuis un navigateur avec un code à 6 chiffres, sans rien
+ *     installer (même page et mêmes routes /api/… que l'appli Flutter).
  *
- * Fichiers :  coeur.c (réseau, réception, envoi, association, découverte) · tls.c (TLS, HTTP,
- *             identité) · json.c · xxh64.c · main.c (fenêtre)
+ * Fichiers :  coeur.c (réseau, réception, envoi, association, découverte) · web.c (page web) ·
+ *             tls.c (TLS, HTTP, identité) · json.c · xxh64.c (et XXH32) · main.c (fenêtre)
  */
 #ifndef PLUME_TRANSFERT_H
 #define PLUME_TRANSFERT_H
@@ -26,6 +28,7 @@
 #define PT_PORT 47820
 #define PT_PORT_UDP 47821
 #define PT_GROUPE "239.255.47.82"
+#define PT_PORT_WEB 47822 /* page web (HTTP simple) pour les appareils sans l'app : Mac, téléphone d'un ami… */
 
 /* ------------------------------------------------------------------ XXH64 */
 
@@ -39,6 +42,7 @@ void xxh64_init(struct xxh64 *h);
 void xxh64_add(struct xxh64 *h, const void *data, size_t n);
 uint64_t xxh64_fin(const struct xxh64 *h);
 void xxh64_hex(const struct xxh64 *h, char out[17]);
+uint32_t xxh32(const void *data, size_t n); /* graine 0 : morceaux envoyés par la page web */
 
 /* ------------------------------------------------------------------- JSON */
 
@@ -79,7 +83,7 @@ struct cnx {
 struct entetes {
 	char methode[12];
 	char chemin[1024]; /* sans la requête « ?… » */
-	char requete[512];
+	char requete[1536];
 	int statut;        /* réponse seulement */
 	struct { char nom[48]; char val[1024]; } e[40];
 	int n;
@@ -198,6 +202,10 @@ struct coeur {
 	char annonce[200];  /* « Pixel est associé ✓ » (affiché quelques secondes) */
 	double annonce_t;
 
+	bool web_ok;        /* page web démarrée (port 47822) */
+	char web_code[8];   /* code à saisir dans la page web */
+	char web_erreur[200];
+
 	char jeton_qr[33];
 	double jeton_fin;
 
@@ -224,5 +232,17 @@ void coeur_adresses(char *out, size_t cap);                 /* « 192.168.1.10, 
 bool coeur_associe(const char *id, const char *fp);         /* à appeler verrou pris */
 
 void format_octets(double o, char *buf, int cap);
+
+/* partagés avec web.c (coeur.c) */
+long long longueur(const char *chemin);                    /* -1 : n'existe pas */
+void notifier(const char *titre, const char *texte);
+void nettoyer_nom(const char *in, char *out, size_t cap);  /* chemin relatif sûr */
+void cible(const char *rel, char *out, size_t cap);        /* emplacement libre dans C.recus */
+struct reception *rec_pour(const char *tid, const char *nom, long long total, const char *de); /* verrou pris */
+
+/* page web (web.c) */
+void web_demarrer(void);
+void web_nouveau_code(void);                                /* verrouille lui-même */
+void web_dossier_partage(char *out, size_t cap);            /* C.recus/À partager */
 
 #endif
