@@ -68,8 +68,11 @@ muet|4|♪  Son coupé / remis|touche Muet|exec wpctl set-mute @DEFAULT_AUDIO_SI
 micro|4|◉  Micro coupé / remis|touche Micro|exec wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
 lump|4|☀  Luminosité +|touche Luminosité +|exec brightnessctl set 5%+
 lumm|4|☼  Luminosité −|touche Luminosité −|exec brightnessctl set 5%-
-capzone|4|⬚  Capture d'"'"'une zone (copiée)|Impr|exec grim -g "$(slurp)" - | wl-copy
-capecran|4|▢  Capture de l'"'"'écran (fichier)|Maj+Impr|exec grim ~/capture-$(date +%Y%m%d-%H%M%S).png
+capzone|4|⬚  Outil Capture d'"'"'écran (zone, fenêtre, forme libre)|Impr|exec plume-capture
+capsnip|4|⬚  Outil Capture d'"'"'écran|Win+Maj+S|exec plume-capture
+capvideo|4|●  Enregistrer l'"'"'écran (vidéo)|Win+Maj+R|exec plume-capture --video
+capecran|4|▢  Capture de tout l'"'"'écran (fichier + copiée)|Win+Impr|exec plume-capture --ecran
+capfenetre|4|▢  Capture de la fenêtre active|Alt+Impr|exec plume-capture --fenetre
 clavier|4|⌨  Changer de clavier (fr / us)|Alt+Maj|input type:keyboard xkb_switch_layout next
 pinyin|4|拼  Saisie chinoise (pinyin)|Win+Espace|exec ~/.config/sway/pinyin-toggle.sh
 nuit|4|☾  Lumière du soir|Win+N|exec plume-nuit

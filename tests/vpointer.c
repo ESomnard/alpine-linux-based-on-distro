@@ -6,6 +6,7 @@
  *   vpointer W H click X Y [left|right|middle]
  *   vpointer W H drag X1 Y1 X2 Y2
  *   vpointer W H move X Y
+ *   vpointer W H trace X1 Y1 X2 Y2 X3 Y3 …   (bouton gauche tenu le long du tracé)
  */
 #define _POSIX_C_SOURCE 200809L
 #include <linux/input-event-codes.h>
@@ -97,6 +98,15 @@ int main(int argc, char **argv)
 			BTN(BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
 			BTN(BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
 		}
+	} else if (!strcmp(cmd, "trace") && argc >= 8) {
+		MOVE(atoi(argv[4]), atoi(argv[5]));
+		BTN(BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+		for (int i = 6; i + 1 < argc; i += 2) {
+			int xa = atoi(argv[i - 2]), ya = atoi(argv[i - 1]), xb = atoi(argv[i]), yb = atoi(argv[i + 1]);
+			for (int k = 1; k <= 10; k++)
+				MOVE(xa + (xb - xa) * k / 10, ya + (yb - ya) * k / 10);
+		}
+		BTN(BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
 	} else if (!strcmp(cmd, "drag") && argc >= 8) {
 		int x1 = atoi(argv[4]), y1 = atoi(argv[5]), x2 = atoi(argv[6]), y2 = atoi(argv[7]);
 		uint32_t b = argc > 8 && !strcmp(argv[8], "right") ? BTN_RIGHT : BTN_LEFT;

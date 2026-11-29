@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Outil Capture d'écran
+Comment=Capture ou enregistrement d'une zone, d'une fenêtre ou de l'écran (Impr écran)
+Exec=plume-capture
+Icon=plume-capture
+Terminal=false
+Categories=Utility;Graphics;
+Keywords=capture;écran;screenshot;impr écran;print screen;enregistrement;vidéo;snipping;découpe;photo;

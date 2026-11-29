@@ -98,6 +98,9 @@ icon('plume-parametres', '#8e9aab', '#3b4557', '''    <circle cx="64" cy="64" r=
 icon('plume-taches', '#0ea5a4', '#1e3a8a', '''    <rect x="30" y="36" width="68" height="50" rx="7" stroke-width="6"/>
     <path d="M38 70l9-10 8 6 10-16 9 12 8-6" stroke-width="6"/>
     <path d="M52 98h24M64 86v12" stroke-width="6"/>''')
+icon('plume-capture', '#6366f1', '#0ea5e9', '''    <path d="M30 44v-8a6 6 0 0 1 6-6h8M84 30h8a6 6 0 0 1 6 6v8M98 84v8a6 6 0 0 1-6 6h-8M44 98h-8a6 6 0 0 1-6-6v-8" stroke-width="6"/>
+    <circle cx="52" cy="76" r="8" stroke-width="5"/><circle cx="76" cy="76" r="8" stroke-width="5"/>
+    <path d="M57 70l21-30M71 70L50 40" stroke-width="5"/>''')
 icon('plume-maj', '#10b981', '#0e7490', '''    <circle cx="64" cy="64" r="32" stroke-width="6"/>
     <path d="M64 82V48M50 60l14-14 14 14"/>''')
 icon('plume-corbeille', '#9aa5b4', '#4b5563', '''    <path d="M40 46h48l-4 46a6 6 0 0 1-6 5H50a6 6 0 0 1-6-5z" fill="#fff" fill-opacity=".16"/>
