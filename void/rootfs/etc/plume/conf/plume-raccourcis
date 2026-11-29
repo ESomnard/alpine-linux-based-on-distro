@@ -39,6 +39,7 @@ firefox|2|◎  Firefox|Win+B|exec firefox
 fichiers|2|▤  Fichiers|Win+E|exec pcmanfm
 pilotage|2|◈  Poste de pilotage|Win+X|exec plume-term --hud -a plume-pilotage
 verrou|2|⚷  Verrouiller l'"'"'écran|Win+Échap|exec plume-hud -f || swaylock -f -c 1e1e2e
+taches|2|▦  Gestionnaire des tâches|Ctrl+Maj+Échap|exec plume-taches
 eteindre|2|◍  Éteindre / redémarrer / veille / déconnexion|Win+Maj+E|exec plume-alimentation
 recharger|2|↻  Recharger la configuration|Win+Maj+C|reload
 b1|3|Aller au bureau 1|Win+1|workspace number 1

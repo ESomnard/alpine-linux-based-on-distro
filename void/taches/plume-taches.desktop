@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Gestionnaire des tâches
+Comment=Applications et processus ouverts, fin de tâche, performances (Ctrl + Maj + Échap)
+Exec=plume-taches
+Icon=plume-taches
+Terminal=false
+Categories=System;Monitor;
+Keywords=tâches;processus;task manager;fin de tâche;tuer;kill;processeur;mémoire;performances;ctrl alt suppr;

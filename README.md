@@ -96,6 +96,7 @@ traits cyan lumineux `#4fb8e0`, équerres dans les coins, police **JetBrains Mon
 | Terminal | **plume-term** (maison, ~150 Ko + libvterm ~100 Ko) : terminal HUD avec onglets, historique, copier/coller, couleurs complètes, et mode poste de pilotage — **foot** reste installé en secours (`Super + Maj + Entrée`) |
 | Toutes les applications | **plume-lanceur** (maison, ~75 Ko) : grille plein écran à la GNOME, vraies icônes, recherche, pages — `Super + d` / `Super + a`, `◆ PLUME` ou `⣿` dans le dock ; **fuzzel** en secours |
 | Notifications | **mako** (l'avertissement d'IBus sous Wayland, sans gravité, est masqué) |
+| Gestionnaire des tâches (Plume Void) | **plume-taches** (maison, ~110 Ko) : **Ctrl + Maj + Échap**, comme sous Windows. Applications (avec leurs sous-processus) et processus en arrière-plan, processeur, mémoire, disque, PID, utilisateur, tri et recherche ; **Fin de tâche** (Suppr : fermeture propre, puis forcée après 3 s ; confirmation pour les processus essentiels) ; **Exécuter une nouvelle tâche** (Ctrl+N) ; **Performances** : processeur et chaque cœur, mémoire, chaque disque, chaque carte réseau, graphiques sur 60 s. En terminal : `plume-taches --liste` |
 | Dossiers personnels | **xdg-user-dirs** : Bureau, Documents, Téléchargements, Images… créés dans la langue du système à l'ouverture de session ; les applications les retrouvent (enregistrer, ouvrir, reprendre un fichier) |
 | Écran de connexion | **plume-hud** (HUD maison) lancé par **greetd** dans **cage** |
 | Écran de verrouillage | **plume-hud** (même HUD, protocole sécurisé) + **swayidle** : verrouillage auto à 5 min, avant la veille, en fermant le capot |
@@ -173,6 +174,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Écran de connexion `plume-hud` (greetd + cage) | ✅ Testé en VM (capture d'écran) |
 | Pare-feu, AppArmor, sysctl | ✅ Testé en VM |
 | `plume-maj --verifier` sans mot de passe, `apt` → xbps, `plume-parefeu`, Logithèque, police, Internet | ✅ Testé en VM. Bug trouvé et corrigé : face à un dépôt signé par une clé inconnue, `xbps-install -S` attendait une réponse sans fin (sortie masquée) ; `plume-maj` et `apt` échouent maintenant tout de suite, sans importer la clé |
+| Gestionnaire des tâches (`plume-taches`, Ctrl + Maj + Échap) | ✅ Testé dans un sway virtuel sous Void (`tests/taches-preview.sh`) : le raccourci l'ouvre (une seule fenêtre), applications reconnues, recherche, fin de tâche, nouvelle tâche, Performances, captures d'écran |
 | Dossiers personnels (`xdg-user-dirs`) | ✅ Testé dans un Void vierge : dossiers en français. Bug du paquet contourné : dès que `XDG_DATA_DIRS` est défini (Flatpak), il perd ses traductions et crée Desktop, Music… ; Plume le lance depuis `/usr` |
 | Disque chiffré LUKS2 | ✅ Testé en VM (phrase demandée au démarrage, racine chiffrée, toutes les vérifications OK) |
 | Session sway ouverte : barre, dock, son (PipeWire), terminal, lanceur | ✅ Vue en VM (captures d'écran) : sway 1.12, ~420 Mo de RAM avec le terminal ouvert ; texte du fond d'écran (« VOID LINUX ») et raccourcis Foot en double corrigés |
