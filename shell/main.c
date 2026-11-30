@@ -17,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <wayland-cursor.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
@@ -31,6 +32,10 @@ double now_s(void)
 
 void mark_dirty(enum surf_kind kind)
 {
+	if (kind == SURF_ALTTAB) {
+		A.surf.dirty = true;
+		return;
+	}
 	struct output *o;
 	wl_list_for_each(o, &S.outputs, link) {
 		if (kind == SURF_BAR)
@@ -131,8 +136,10 @@ static void render(struct surf *s)
 #endif
 	if (s->kind == SURF_BAR)
 		draw_bar(s->out, cr, s->width, s->height);
-	else
+	else if (s->kind == SURF_DOCK)
 		draw_dock(s->out, cr, s->width, s->height);
+	else
+		draw_alttab(cr, s->width, s->height);
 	cairo_destroy(cr);
 	cairo_surface_flush(b->cs);
 	wl_surface_set_buffer_scale(s->surface, sc);
@@ -201,6 +208,8 @@ static void destroy_surf(struct surf *s)
 static void layer_closed(void *data, struct zwlr_layer_surface_v1 *l)
 {
 	(void)l;
+	if (data == &A.surf)
+		A.open = A.shown = false;
 	destroy_surf(data);
 }
 
@@ -232,6 +241,36 @@ static void create_surf(struct output *o, struct surf *s, enum surf_kind kind)
 		zwlr_layer_surface_v1_set_exclusive_zone(s->layer, DOCK_PANEL_H + DOCK_MARGIN);
 	}
 	wl_surface_commit(s->surface);
+}
+
+/* Alt + Tab : surface plein écran par-dessus tout, qui prend le clavier (pour voir Alt relâché) */
+void overlay_open(struct output *o)
+{
+	struct surf *s = &A.surf;
+	if (s->surface)
+		overlay_close();
+	s->kind = SURF_ALTTAB;
+	s->out = o;
+	s->dirty = false;
+	s->surface = wl_compositor_create_surface(S.compositor);
+	s->layer = zwlr_layer_shell_v1_get_layer_surface(S.layer_shell, s->surface, o->wl_output,
+							 ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "plume-alttab");
+	zwlr_layer_surface_v1_add_listener(s->layer, &layer_listener, s);
+	zwlr_layer_surface_v1_set_anchor(s->layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+						   ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+	zwlr_layer_surface_v1_set_size(s->layer, 0, 0);
+	zwlr_layer_surface_v1_set_exclusive_zone(s->layer, -1); /* couvre aussi la barre */
+	zwlr_layer_surface_v1_set_keyboard_interactivity(s->layer, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+	wl_surface_commit(s->surface);
+	wl_display_flush(S.display);
+}
+
+void overlay_close(void)
+{
+	if (S.ptr_surf == &A.surf)
+		S.ptr_surf = NULL;
+	destroy_surf(&A.surf);
+	A.surf.dirty = false;
 }
 
 static void create_output_surfaces(struct output *o)
@@ -282,6 +321,8 @@ static struct surf *find_surf(struct wl_surface *sf)
 		if (o->bar.surface == sf) return &o->bar;
 		if (o->dock.surface == sf) return &o->dock;
 	}
+	if (sf && A.surf.surface == sf)
+		return &A.surf;
 	return NULL;
 }
 
@@ -355,6 +396,10 @@ static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl
 	(void)d; (void)p; (void)t;
 	S.px = wl_fixed_to_double(x);
 	S.py = wl_fixed_to_double(y);
+	if (S.ptr_surf && S.ptr_surf->kind == SURF_ALTTAB) {
+		alttab_pointer(S.px, S.py, false);
+		return;
+	}
 #ifdef PLUME_VOID
 	if (M.open) {
 		if (S.ptr_surf && S.ptr_surf == &M.out->dock)
@@ -466,6 +511,11 @@ static void click_dock(struct output *o, uint32_t button)
 static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t button, uint32_t state)
 {
 	(void)d; (void)p; (void)serial; (void)t;
+	if (S.ptr_surf && S.ptr_surf->kind == SURF_ALTTAB) {
+		if (state == WL_POINTER_BUTTON_STATE_PRESSED)
+			alttab_pointer(S.px, S.py, true);
+		return;
+	}
 #ifdef PLUME_VOID
 	/* dock : bouton gauche relâché -> clic (comme sur Mac), ou fin d'un glisser d'icône */
 	if (state == WL_POINTER_BUTTON_STATE_RELEASED && button == BTN_LEFT && S.press_app >= 0) {
@@ -765,9 +815,75 @@ static void dock_drop_read(void)
 }
 #endif
 
+/* ----------------------- clavier (seulement pour Alt + Tab) ----------------------- */
+
+/* la disposition du clavier, pour lire les touches (Échap, flèches…) quel que soit le clavier */
+static struct xkb_context *xkb_ctx;
+static struct xkb_keymap *xkb_map;
+static struct xkb_state *xkb_st;
+
+static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int32_t fd, uint32_t size)
+{
+	(void)d; (void)k;
+	char *m = fmt == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 ? mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+	close(fd);
+	if (m == MAP_FAILED)
+		return;
+	if (!xkb_ctx)
+		xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct xkb_keymap *km = xkb_ctx ? xkb_keymap_new_from_buffer(xkb_ctx, m, strnlen(m, size), XKB_KEYMAP_FORMAT_TEXT_V1,
+								    XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
+	munmap(m, size);
+	if (!km)
+		return;
+	xkb_state_unref(xkb_st);
+	xkb_keymap_unref(xkb_map);
+	xkb_map = km;
+	xkb_st = xkb_state_new(km);
+}
+static void k_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *sf, struct wl_array *keys)
+{
+	(void)d; (void)k; (void)serial; (void)sf; (void)keys;
+	/* les modificateurs (Alt encore tenu ?) suivent tout de suite : alttab_mods */
+}
+static void k_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *sf)
+{
+	(void)d; (void)k; (void)serial; (void)sf;
+}
+static void k_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, uint32_t key, uint32_t state)
+{
+	(void)d; (void)k; (void)serial; (void)t;
+	if (state == WL_KEYBOARD_KEY_STATE_PRESSED && xkb_st)
+		alttab_key(xkb_state_key_get_one_sym(xkb_st, key + 8));
+}
+static void k_mods(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t dep, uint32_t lat, uint32_t lock,
+		   uint32_t group)
+{
+	(void)d; (void)k; (void)serial;
+	if (!xkb_st)
+		return;
+	xkb_state_update_mask(xkb_st, dep, lat, lock, 0, 0, group);
+	alttab_mods(xkb_state_mod_name_is_active(xkb_st, XKB_MOD_NAME_ALT, XKB_STATE_MODS_DEPRESSED) > 0);
+}
+static void k_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay)
+{
+	(void)d; (void)k; (void)rate; (void)delay;
+}
+static const struct wl_keyboard_listener keyboard_listener = {
+	.keymap = k_keymap, .enter = k_enter, .leave = k_leave, .key = k_key, .modifiers = k_mods,
+	.repeat_info = k_repeat,
+};
+
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps)
 {
 	(void)d;
+	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !S.keyboard) {
+		S.keyboard = wl_seat_get_keyboard(s);
+		wl_keyboard_add_listener(S.keyboard, &keyboard_listener, NULL);
+	} else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && S.keyboard) {
+		wl_keyboard_release(S.keyboard);
+		S.keyboard = NULL;
+	}
 	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !S.pointer) {
 		S.pointer = wl_seat_get_pointer(s);
 		wl_pointer_add_listener(S.pointer, &pointer_listener, NULL);
@@ -826,6 +942,11 @@ static void reg_remove(void *d, struct wl_registry *r, uint32_t name)
 			continue;
 		if (S.ptr_surf == &o->bar || S.ptr_surf == &o->dock)
 			S.ptr_surf = NULL;
+		if (A.surf.out == o) {
+			overlay_close();
+			A.open = A.shown = false;
+			A.surf.out = NULL;
+		}
 		destroy_surf(&o->bar);
 		destroy_surf(&o->dock);
 		wl_output_destroy(o->wl_output);
@@ -882,16 +1003,23 @@ static void handle_ipc_event(void)
 		S.ipc_ev = -1;
 		return;
 	}
-	free(ev);
 	type &= 0x7fffffff;
 	if (type == 0) {               /* workspace */
 		ipc_refresh_workspaces();
 		ipc_refresh_tree();
 	} else if (type == 3) {        /* window */
+		alttab_window_event(ev);
 		ipc_refresh_tree();
+	} else if (type == 5) {        /* binding : « nop plume-alttab … » (Alt + Tab) */
+		struct json *j = json_parse(ev);
+		const char *cmd = j ? json_str(json_get(j, "binding"), "command") : "";
+		if (!strncmp(cmd, "nop plume-alttab", 16))
+			alttab_binding(cmd);
+		json_free(j);
 	} else if (type == 15) {       /* input */
 		ipc_refresh_inputs();
 	}
+	free(ev);
 }
 
 int main(int argc, char **argv)
@@ -932,7 +1060,7 @@ int main(int argc, char **argv)
 	S.ipc_cmd = ipc_connect();
 	S.ipc_ev = ipc_connect();
 	if (S.ipc_ev >= 0) {
-		ipc_send(S.ipc_ev, 2, "[\"workspace\",\"window\",\"input\"]"); /* SUBSCRIBE */
+		ipc_send(S.ipc_ev, 2, "[\"workspace\",\"window\",\"binding\",\"input\"]"); /* SUBSCRIBE */
 		free(ipc_recv(S.ipc_ev, NULL));
 	}
 	apps_load();
@@ -944,6 +1072,7 @@ int main(int argc, char **argv)
 	sys_update();
 	ipc_refresh_workspaces();
 	ipc_refresh_tree();
+	alttab_seed();
 
 	struct output *o;
 	wl_list_for_each(o, &S.outputs, link)
@@ -988,6 +1117,7 @@ int main(int argc, char **argv)
 			break;
 		if (S.ipc_ev >= 0 && (fds[2].revents & (POLLIN | POLLHUP)))
 			handle_ipc_event();
+		alttab_poll();
 #ifdef PLUME_VOID
 		if (S.drop_fd >= 0 && (fds[3].revents & (POLLIN | POLLHUP | POLLERR)))
 			dock_drop_read();
@@ -998,6 +1128,7 @@ int main(int argc, char **argv)
 				continue;
 			double t = now_s();
 			animate(t - last);
+			alttab_tick();
 			last = t;
 			if (t - last_sys >= 2.0) {
 				sys_update();
@@ -1014,6 +1145,7 @@ int main(int argc, char **argv)
 				if (o->bar.dirty) render(&o->bar);
 				if (o->dock.dirty) render(&o->dock);
 			}
+			if (A.surf.dirty) render(&A.surf);
 		}
 	}
 	return 0;
