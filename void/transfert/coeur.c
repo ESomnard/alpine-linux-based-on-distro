@@ -868,7 +868,8 @@ static struct {
 	bool actif;
 	char sid[33], id[17], nom[64], fp[65], engagement[65], nonce[65];
 	double debut;
-	bool demande;   /* code montré à l'utilisateur */
+	bool demande;      /* code montré à l'utilisateur */
+	unsigned num_dlg;  /* la demande montrée à l'utilisateur pour cette session */
 } S;
 
 static void moi_json(struct tampon *t)
@@ -994,6 +995,7 @@ static void associer(struct cnx *c, const char *action, struct corps *b)
 		memset(&C.dlg, 0, sizeof C.dlg);
 		C.dlg.type = D_DEMANDE;
 		C.dlg.num++;
+		S.num_dlg = C.dlg.num;
 		C.dlg.reponse = -1;
 		snprintf(C.dlg.nom, sizeof C.dlg.nom, "%s", S.nom);
 		code_sas(C.moi.fp, S.fp, nonce, S.nonce, C.dlg.code);
@@ -1005,13 +1007,15 @@ static void associer(struct cnx *c, const char *action, struct corps *b)
 		notifier("Demande d'association", msg);
 		http_repondre(c, 200, "{}");
 	} else if (!strcmp(action, "confirm")) {
-		if (!session_valide(j) || !S.demande || C.dlg.type != D_DEMANDE) {
+		/* l'utilisateur a peut-être déjà répondu (avant que l'autre appareil confirme) : la réponse
+		 * est gardée dans C.dlg tant qu'aucune autre demande ne l'a remplacée */
+		if (!session_valide(j) || !S.demande || C.dlg.num != S.num_dlg) {
 			pthread_mutex_unlock(&C.m);
 			repondre_erreur(c, 410, "Association expirée, recommence.");
 			goto fin;
 		}
 		/* on attend la décision de l'utilisateur (2 min au plus, comme l'appli) */
-		unsigned num = C.dlg.num;
+		unsigned num = S.num_dlg;
 		struct timespec ts;
 		clock_gettime(CLOCK_REALTIME, &ts);
 		ts.tv_sec += 120;

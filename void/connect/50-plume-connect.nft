@@ -1,0 +1,6 @@
+# Plume — Plume Connect : relier le téléphone au PC.
+# Seuls les réseaux locaux (box, VPN Tailscale) peuvent joindre l'appli (HTTPS, chiffrée, et réservée
+# aux appareils associés pour tout sauf l'association), la découverte, et la réception de fichiers.
+add rule inet filter input ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 } tcp dport 47830 accept comment "Plume Connect : appli"
+add rule inet filter input ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } udp dport 47831 accept comment "Plume Connect : découverte"
+add rule inet filter input ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 } tcp dport 47832 accept comment "Plume Connect : fichiers"

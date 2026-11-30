@@ -1,4 +1,5 @@
 /* JSON minimal : de quoi lire les messages du protocole et paired.json, et en écrire */
+#include <locale.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -170,12 +171,21 @@ static struct json *valeur(struct lecteur *l)
 		j->type = J_NUL;
 		l->p += 4;
 	} else if (c == '-' || (c >= '0' && c <= '9')) {
-		char *f;
+		/* nombre JSON : toujours avec un point, quelle que soit la langue (en français, strtod
+		 * prendrait la virgule de « "v":4,"id" » pour une virgule décimale) */
+		char nb[64], *f;
+		size_t k = 0;
+		const char *d = l->p;
+		while (k < sizeof nb - 1 && (strchr("+-eE", *d) || *d == '.' || (*d >= '0' && *d <= '9')) && *d) {
+			nb[k++] = *d == '.' ? localeconv()->decimal_point[0] : *d;
+			d++;
+		}
+		nb[k] = '\0';
 		j->type = J_NUM;
-		j->num = strtod(l->p, &f);
-		if (f == l->p)
+		j->num = strtod(nb, &f);
+		if (f == nb)
 			goto rate;
-		l->p = f;
+		l->p += f - nb;
 	} else {
 		goto rate;
 	}
