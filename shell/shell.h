@@ -69,7 +69,7 @@ struct buffer {
 	bool busy;
 };
 
-enum surf_kind { SURF_BAR, SURF_DOCK };
+enum surf_kind { SURF_BAR, SURF_DOCK, SURF_ALTTAB };
 
 struct surf {
 	enum surf_kind kind;
@@ -127,6 +127,7 @@ struct shell {
 	struct wl_shm *shm;
 	struct wl_seat *seat;
 	struct wl_pointer *pointer;
+	struct wl_keyboard *keyboard; /* seulement pour Alt + Tab */
 	struct zwlr_layer_shell_v1 *layer_shell;
 	struct wl_list outputs;
 
@@ -244,6 +245,45 @@ int dock_insert_index(struct output *o);
 /* main.c : zones cliquables du dock à refaire (le nombre d'applis a changé) */
 void dock_relayout(void);
 #endif
+
+/* alttab.c : changer de fenêtre avec Alt + Tab, comme sous Windows.
+ *   Alt + Tab tapé vite : retour à la fenêtre d'avant ;
+ *   Alt tenu : la liste des fenêtres (la plus récente d'abord), Tab avance,
+ *   relâcher Alt va sur la fenêtre choisie. */
+#define AT_MAX 32
+#define AT_SHOW_DELAY 0.15 /* s : un Alt + Tab plus rapide change de fenêtre sans afficher la liste */
+struct at_win {
+	long id;
+	char app_id[64];
+	char label[48];
+	char glyph[16];
+	char title[160];
+	char ws[32];
+	bool focused;
+};
+struct alttab {
+	bool open, shown, kbd;  /* ouvert · liste visible · état des touches reçu */
+	double t0, t_shown;
+	int sel, n;
+	struct at_win w[AT_MAX];
+	struct rect hit[AT_MAX];
+	char cur_ws[32];
+	struct surf surf;
+	int finish;             /* 0 : rien · 1 : aller sur la fenêtre choisie · 2 : annuler */
+};
+extern struct alttab A;
+void alttab_binding(const char *cmd);      /* « nop plume-alttab … » reçu de sway */
+void alttab_window_event(const char *ev);  /* fenêtres : l'ordre « plus récente d'abord » */
+void alttab_seed(void);
+void alttab_mods(bool alt);              /* Alt tenu ? */
+void alttab_key(uint32_t sym);            /* touche (keysym xkb) */
+void alttab_pointer(double x, double y, bool click);
+void alttab_tick(void);
+void alttab_poll(void);                    /* dans la boucle, hors des rappels Wayland */
+void draw_alttab(cairo_t *cr, int w, int h);
+/* main.c : la surface plein écran de la liste */
+void overlay_open(struct output *o);
+void overlay_close(void);
 
 /* main.c */
 void mark_dirty(enum surf_kind kind);

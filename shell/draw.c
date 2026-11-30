@@ -895,3 +895,133 @@ void draw_menu(struct output *o, cairo_t *cr, int W, int H)
 	}
 }
 #endif
+
+/* ============================ ALT + TAB ============================== */
+
+#define AT_CW 168  /* une carte par fenêtre */
+#define AT_CH 150
+#define AT_GAP 14
+#define AT_PAD 24
+#define AT_HEAD 50
+#define AT_FOOT 36
+#define AT_ICON 64
+
+static void at_icon(cairo_t *cr, const struct at_win *w, double x, double y, double s, bool sel)
+{
+#ifdef PLUME_VOID
+	struct app a = { 0 };
+	snprintf(a.glyph, sizeof a.glyph, "%s", w->glyph);
+	snprintf(a.app_id, sizeof a.app_id, "%s", w->app_id);
+	dock_icon(cr, &a, x, y, s, sel ? 1 : 0, true, 1);
+#else
+	double k = s / DOCK_TILE;
+	rrect(cr, x, y, s, s, 14 * k);
+	cairo_set_source_rgba(cr, ACC_RGB, sel ? 0.16 : 0.07);
+	cairo_fill_preserve(cr);
+	rgba(cr, sel ? C_LINE : C_LINEDIM, 1);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+	bool ascii = (unsigned char)w->glyph[0] < 0x80;
+	txt(cr, FONT_SYM, (ascii ? 17 : 22) * k, ascii ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, 0,
+	    sel ? C_BRIGHT : C_TEXT, 1, x + s / 2, y + s / 2, 1, 0, w->glyph);
+#endif
+}
+
+void draw_alttab(cairo_t *cr, int W, int H)
+{
+	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	if (!A.shown || A.n <= 0) /* Alt + Tab tapé vite : rien à l'écran */
+		return;
+	double al = (now_s() - A.t_shown) / 0.12;
+	if (al > 1) al = 1;
+	cairo_push_group(cr);
+
+	/* écran un peu assombri, comme sous Windows */
+	cairo_set_source_rgba(cr, 2 / 255.0, 6 / 255.0, 11 / 255.0, 0.38);
+	cairo_paint(cr);
+
+	int cols = (W - 2 * AT_PAD - 40 + AT_GAP) / (AT_CW + AT_GAP);
+	if (cols < 1) cols = 1;
+	if (cols > A.n) cols = A.n;
+	int rows = (A.n + cols - 1) / cols;
+	double pw = cols * AT_CW + (cols - 1) * AT_GAP + 2 * AT_PAD;
+	if (pw < 460) pw = 460;
+	double ph = AT_HEAD + rows * AT_CH + (rows - 1) * AT_GAP + AT_FOOT + AT_PAD;
+	double px = (W - pw) / 2, py = (H - ph) / 2;
+	if (py < 8) py = 8;
+
+	/* panneau HUD */
+	rrect(cr, px, py, pw, ph, 18);
+	cairo_pattern_t *g = cairo_pattern_create_linear(0, py, 0, py + ph);
+	cairo_pattern_add_color_stop_rgba(g, 0, 8 / 255.0, 20 / 255.0, 30 / 255.0, 0.93);
+	cairo_pattern_add_color_stop_rgba(g, 1, 3 / 255.0, 8 / 255.0, 14 / 255.0, 0.97);
+	cairo_set_source(cr, g);
+	cairo_fill_preserve(cr);
+	cairo_pattern_destroy(g);
+	glow_stroke(cr, C_LINE, 1.5, 0.9);
+	bracket(cr, px + 6, py + 6, 1, 1, 22);
+	bracket(cr, px + pw - 6, py + ph - 6, -1, -1, 22);
+
+	/* en-tête : le titre complet de la fenêtre choisie */
+	const struct at_win *cur = &A.w[A.sel];
+	double hy = py + AT_HEAD / 2.0 + 4;
+	double tw = txt(cr, FONT, 11, PANGO_WEIGHT_BOLD, 0.18, C_LINE, 1, px + AT_PAD, hy, 0, 0, "◆ FENÊTRES");
+	char nb[32];
+	snprintf(nb, sizeof nb, "%d/%d", A.sel + 1, A.n);
+	double nw = txt(cr, FONT, 11, PANGO_WEIGHT_NORMAL, 0.08, C_MUTED, 1, px + pw - AT_PAD, hy, 2, 0, nb);
+	txt(cr, FONT_SYM, 13, PANGO_WEIGHT_SEMIBOLD, 0.02, C_BRIGHT, 1, px + AT_PAD + tw + 18, hy, 0,
+	    pw - 2 * AT_PAD - tw - nw - 36, cur->title[0] ? cur->title : cur->label);
+	rgba(cr, C_LINEDIM, 0.8);
+	cairo_rectangle(cr, px + AT_PAD, py + AT_HEAD - 2, pw - 2 * AT_PAD, 1);
+	cairo_fill(cr);
+
+	/* les cartes, centrées ligne par ligne */
+	double gy = py + AT_HEAD + 12;
+	for (int i = 0; i < A.n; i++) {
+		int r = i / cols, c = i % cols;
+		int in_row = r == rows - 1 ? A.n - r * cols : cols;
+		double rw = in_row * AT_CW + (in_row - 1) * AT_GAP;
+		double x = (W - rw) / 2 + c * (AT_CW + AT_GAP), y = gy + r * (AT_CH + AT_GAP);
+		const struct at_win *w = &A.w[i];
+		bool sel = i == A.sel;
+		A.hit[i] = (struct rect){ x, y, AT_CW, AT_CH };
+
+		rrect(cr, x, y, AT_CW, AT_CH, 12);
+		cairo_set_source_rgba(cr, ACC_RGB, sel ? 0.14 : 0.035);
+		cairo_fill_preserve(cr);
+		if (sel) {
+			glow_stroke(cr, C_LINE, 1.6, 1);
+			bracket(cr, x + 4, y + 4, 1, 1, 12);
+			bracket(cr, x + AT_CW - 4, y + AT_CH - 4, -1, -1, 12);
+		} else {
+			rgba(cr, C_LINEDIM, 0.9);
+			cairo_set_line_width(cr, 1);
+			cairo_stroke(cr);
+		}
+		at_icon(cr, w, x + (AT_CW - AT_ICON) / 2.0, y + 16, AT_ICON, sel);
+		txt(cr, FONT, 12, PANGO_WEIGHT_SEMIBOLD, 0.06, sel ? C_BRIGHT : C_TEXT, 1, x + AT_CW / 2.0, y + 100, 1,
+		    AT_CW - 16, w->label);
+		txt(cr, FONT_SYM, 11, PANGO_WEIGHT_NORMAL, 0, sel ? C_TEXT : C_MUTED, 1, x + AT_CW / 2.0, y + 122, 1,
+		    AT_CW - 18, w->title);
+		/* sur un autre bureau (ou réduite) : son numéro dans le coin */
+		if (w->ws[0] && strcmp(w->ws, A.cur_ws)) {
+			double bw = txt_w(cr, FONT, 10, PANGO_WEIGHT_BOLD, 0.04, w->ws) + 12;
+			rrect(cr, x + AT_CW - bw - 8, y + 8, bw, 18, 5);
+			rgba(cr, C_BG, 0.9);
+			cairo_fill_preserve(cr);
+			rgba(cr, C_LINEDIM, 1);
+			cairo_set_line_width(cr, 1);
+			cairo_stroke(cr);
+			txt(cr, FONT, 10, PANGO_WEIGHT_BOLD, 0.04, C_LINE, 1, x + AT_CW - 8 - bw / 2, y + 17, 1, 0, w->ws);
+		}
+	}
+
+	/* aide */
+	txt(cr, FONT_SYM, 11, PANGO_WEIGHT_NORMAL, 0.04, C_MUTED, 1, px + pw / 2, py + ph - AT_FOOT / 2.0 - 4, 1,
+	    pw - 2 * AT_PAD, "Tab / ← →  choisir   ·   Suppr  fermer   ·   Échap  annuler   ·   lâcher Alt  y aller");
+
+	cairo_pop_group_to_source(cr);
+	cairo_paint_with_alpha(cr, al);
+}
