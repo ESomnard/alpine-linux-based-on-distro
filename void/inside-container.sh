@@ -25,6 +25,19 @@ done
 cp "$NOUV" "$M/keys/"
 echo "    clé Plume : $(basename "$NOUV")"
 
+# la clé du dépôt Plume en ligne (signé par la CI, voir 10-plume.conf) : la même quand l'ISO est
+# construite par la CI ; une autre quand elle est construite sur un PC avec sa propre clé. Sans elle,
+# xbps demanderait d'accepter la clé à la première mise à jour (et plume-maj, qui ne répond pas, échouerait).
+EN_LIGNE=$(sed -n 's/^repository=//p' "$W/void/rootfs/etc/xbps.d/10-plume.conf" | head -1)
+AVANT=$(ls /var/db/xbps/keys/)
+yes | xbps-install -S -R "$EN_LIGNE" >/dev/null 2>&1 || true
+for k in /var/db/xbps/keys/*.plist; do
+	if ! echo "$AVANT" | grep -qxF "$(basename "$k")"; then
+		cp "$k" "$M/keys/"
+		echo "    clé du dépôt en ligne : $(basename "$k")"
+	fi
+done
+
 echo "==> Fichiers Plume (communs + propres à Void)"
 I=/tmp/include
 rm -rf "$I" && mkdir -p "$I"
