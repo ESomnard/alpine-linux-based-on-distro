@@ -76,6 +76,8 @@ paquet plume-parametres void/parametres "Paramètres : tous les réglages de Plu
 paquet plume-capture void/capture "Outil Capture d'écran : zone, fenêtre, écran, forme libre, vidéo (Impr écran)" "$RT grim>=0 wf-recorder>=0 wl-clipboard>=0 jq>=0 libnotify>=0 sway>=0"
 EXTRA='install -m755 /tmp/b/INSTALL "$D/INSTALL"'
 paquet plume-transfert void/transfert "Plume Transfert : envoyer de très gros fichiers entre le PC et le téléphone (reprise, chiffré)" "$RT libssl3>=0 libqrencode>=0 xdg-user-dirs>=0"
+EXTRA='install -m755 /tmp/b/INSTALL "$D/INSTALL"'
+paquet plume-connect void/connect "Plume Connect : le téléphone Android relié au PC (notifications, batterie, presse-papier, fichiers)" "$RT libssl3>=0 xdg-user-dirs>=0 wl-clipboard>=0 libnotify>=0"
 paquet plume-taches void/taches "Gestionnaire des tâches : applications, processus, performances (Ctrl+Maj+Échap)" "$RT jq>=0 sway>=0"
 paquet plume-alimentation void/alimentation "Écran Éteindre, Redémarrer, Veille, Déconnexion, Verrouiller" "$RT"
 paquet plume-icones-bureau void/bureau "Fichiers du Bureau sur le bureau (ouvrir, renommer, corbeille…)" "$RT librsvg>=0 gdk-pixbuf>=0 xdg-utils>=0 wl-clipboard>=0"
@@ -136,7 +138,7 @@ finir plume-reglages "Réglages de Plume (dock, sway, portables NVIDIA, AppArmor
 
 rm -rf "$D" && mkdir -p "$D"
 finir plume-bureau "Bureau Plume complet (composants HUD)" \
-	"plume-hud>=0 plume-parametres>=0 plume-taches>=0 plume-capture>=0 plume-transfert>=0 plume-reglages>=0 plume-alimentation>=0 plume-icones>=0 plume-icones-bureau>=0 plume-shell>=0 plume-term>=0 plume-lanceur>=0 plume-fonds>=0 plume-wifi>=0 plume-son>=0 plume-bluetooth>=0 plume-logitheque>=0 plume-pastilles-gtk>=0 plume-outils>=0 font-jetbrains-mono>=0" noarch
+	"plume-hud>=0 plume-parametres>=0 plume-taches>=0 plume-capture>=0 plume-transfert>=0 plume-connect>=0 plume-reglages>=0 plume-alimentation>=0 plume-icones>=0 plume-icones-bureau>=0 plume-shell>=0 plume-term>=0 plume-lanceur>=0 plume-fonds>=0 plume-wifi>=0 plume-son>=0 plume-bluetooth>=0 plume-logitheque>=0 plume-pastilles-gtk>=0 plume-outils>=0 font-jetbrains-mono>=0" noarch
 
 echo "==> Index et signature"
 cd "$OUT"

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Plume Connect
+GenericName=Téléphone
+Comment=Relie ton téléphone Android à ce PC : notifications, batterie, presse-papier, fichiers
+Exec=plume-connect
+Icon=phone
+Categories=Network;Utility;
+Keywords=téléphone;android;notifications;presse-papier;fichiers;kde connect;
+Terminal=false
+StartupWMClass=plume-connect
