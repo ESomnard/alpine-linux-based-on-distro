@@ -314,6 +314,7 @@ Puis sur un vrai PC : copie l'ISO sur une clé USB → démarre dessus → `sh /
 │   └── main.c draw.c ipc.c json.c sys.c shell.h Makefile
 ├── term/                         # plume-term : terminal HUD + poste de pilotage (Wayland + libvterm)
 │   └── main.c tab.c render.c hud.c sysinfo.c term.h hud.h Makefile
+├── logo/                         # logo PLUME-GOD (.png 1024 px, .svg) et jarvis.png ; generer.sh les refait depuis term/hud.c
 ├── fonds/                        # plume-fonds : choisir le fond d'écran (+ 6 fonds Plume générés)
 │   └── main.c ui.c images.c gen.c fonds.h Makefile
 ├── son/                          # plume-son : panneau son HUD (PipeWire par wpctl)
@@ -654,12 +655,20 @@ plein écran à la façon d'eDEX-UI, mais en C natif.
 |---|---|
 | **Centre** | le terminal, avec ses onglets |
 | **SYSTÈME** (gauche) | OS, noyau, temps de marche, batterie ; CPU (graphe + chaque cœur, température, charge) ; mémoire et swap ; processus les plus gourmands |
-| **CLAUDE** (en haut à droite) | un orbe façon JARVIS qui suit Claude Code (voir ci-dessous) ; clic dessus = lui parler |
+| **CLAUDE** (en haut à droite) | l'emblème PLUME-GOD qui suit Claude Code (voir ci-dessous) ; clic dessus = lui parler |
 | **RÉSEAU** (droite) | interface, IPv4, passerelle, signal wifi, connexions TCP, débit ↓↑ en graphe, totaux ; **STOCKAGE** (`/`, `/home`, clés USB) ; infos du terminal |
 | **FICHIERS** (bas) | explorateur qui **suit le dossier du terminal** : raccourcis (Perso, Bureau, Documents, Téléchargements, Images, Musique, Vidéos, Racine), fil d'Ariane cliquable, tailles (et dates sur grand écran), fichiers cachés ; **recherche** : clic dans le champ (ou `Ctrl + Maj + F`), tape pour filtrer, `Entrée` ouvre, ou va à un chemin tapé (`~/Images`, `/etc`) ; double-clic ouvre (texte → nouvel onglet avec micro, PDF → zathura, image → imv, vidéo/son → mpv) ; **cd ici** envoie le terminal dans le dossier affiché |
 | **CLAVIER** (bas) | ta disposition réelle (AZERTY/QWERTY), les touches s'allument quand tu tapes, dernière touche et compteur de frappes ; cliquer une touche écrit dans le terminal (`⇧` et `CTRL` restent enfoncées pour la touche suivante, ex. `CTRL` puis `C`) |
 
 #### L'orbe CLAUDE
+
+L'orbe porte l'emblème de **PLUME-GOD** (`logo/plume-god.png`) : une plume holographique coiffée
+d'une auréole d'or, dans une gloire de rayons et deux anneaux. Tout reste fixe comme sur le logo,
+sauf la plume : ses deux côtés **battent comme des ailes** (plus vite quand Claude travaille), son
+duvet pend et se balance, et des flocons s'en détachent et tombent doucement. Elle passe à l'ambre
+quand Claude attend ton accord. L'ancien globe holographique façon JARVIS est gardé en image
+(`logo/jarvis.png`) et revient avec `PLUME_AVATAR=jarvis` (les descriptions d'animation du tableau
+ci-dessous le concernent).
 
 Clic sur l'orbe ou `Ctrl + Maj + A` : Claude Code s'ouvre dans un nouvel onglet (ou l'orbe te ramène
 à son onglet s'il tourne déjà). L'orbe montre alors ce qu'il fait :
@@ -681,8 +690,8 @@ et ton `~/.claude/settings.json` n'est pas modifié. Un simple `claude` tapé da
 aussi reconnu, en **suivi simple** : l'orbe déduit l'écoute, l'analyse et la réponse de ce que tu
 tapes et de ce que Claude affiche, mais ne voit ni les outils ni les autorisations. Si Claude Code
 n'est pas installé, `plume-claude` explique comment faire (`plume-dev` sur Plume Void, ou
-`npm install -g @anthropic-ai/claude-code`). Au repos, l'orbe respire à ~8 images/s seulement quand
-la fenêtre a le focus (~3 % d'un cœur), et s'arrête sinon.
+`npm install -g @anthropic-ai/claude-code`). Les ailes de PLUME-GOD battent à ~30 images/s quand
+la fenêtre a le focus, et s'arrêtent sinon (l'orbe JARVIS, lui, respire à ~8 images/s au repos).
 
 Quand l'explorateur a le clavier : `↑ ↓` choisir · `Entrée` ouvrir · `⌫` (recherche vide) ou `←`
 dossier parent · `Ctrl + H` fichiers cachés · `Échap` vider la recherche, puis rendre le clavier au
