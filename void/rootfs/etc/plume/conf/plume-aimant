@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+"""plume-aimant — fenêtres aimantées aux bords de l'écran, comme sous Windows.
+
+Glisser une fenêtre (par sa barre de titre) contre :
+  - le bord gauche ou droit de l'écran  → moitié de l'écran ;
+  - le bord du haut                      → tout l'écran (barre et dock restent visibles) ;
+  - un coin                              → un quart de l'écran (4 fenêtres).
+Un aperçu transparent montre la place que prendra la fenêtre ; elle s'y range
+quand on lâche le bouton de la souris. L'éloigner lui rend sa taille d'avant.
+
+Fonctionnement :
+  - sway ne signale pas les déplacements à la souris : la position des fenêtres
+    flottantes est relue ~16 fois par seconde (socket de sway) ;
+  - le bouton gauche est lu directement sur les souris et pavés tactiles
+    (/dev/input, groupe « input » ; les claviers ne sont jamais ouverts) ;
+    sans cela (tap-glisser au pavé tactile…), la fenêtre se range quand elle
+    reste immobile contre le bord ;
+  - l'aperçu est une surface « layer-shell » (paquet gtk-layer-shell) : sans
+    ce paquet, tout marche sauf l'aperçu.
+
+Lancé par sway (exec_always) : une nouvelle instance remplace l'ancienne.
+"""
+import array
+import fcntl
+import glob
+import json
+import os
+import signal
+import socket
+import struct
+import sys
+import time
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import GLib, Gdk, Gtk  # noqa: E402
+
+try:
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import GtkLayerShell  # noqa: E402
+except (ValueError, ImportError):
+    GtkLayerShell = None
+
+POLL_MS = 60
+SETTLE = 0.35       # sans bouton détecté : immobile depuis ce délai = lâché
+OVERFLOW = 20       # px au-delà du bord pour déclencher
+TITLE = 26          # hauteur de la barre de titre (sway : border normal)
+APP_ID = "plume-apercu"
+
+# ─────────────────────────── sway ───────────────────────────
+
+
+class Sway:
+    MAGIC = b"i3-ipc"
+
+    def __init__(self):
+        path = os.environ.get("SWAYSOCK")
+        if not path:
+            sys.exit("plume-aimant : SWAYSOCK absent (lancer depuis sway)")
+        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.s.connect(path)
+
+    def _recv(self, n):
+        buf = b""
+        while len(buf) < n:
+            chunk = self.s.recv(n - len(buf))
+            if not chunk:
+                raise ConnectionError("sway s'est arrêté")
+            buf += chunk
+        return buf
+
+    def call(self, kind, payload=""):
+        data = payload.encode()
+        self.s.sendall(self.MAGIC + struct.pack("<II", len(data), kind) + data)
+        header = self._recv(14)
+        length, _ = struct.unpack("<II", header[6:])
+        return json.loads(self._recv(length))
+
+    def run(self, command):
+        return self.call(0, command)
+
+    def tree(self):
+        return self.call(4)
+
+    def outputs(self):
+        return [o for o in self.call(3) if o.get("active")]
+
+
+def floating_windows(tree):
+    found = []
+
+    def walk(node, output=None, ws=None):
+        if node.get("type") == "output":
+            output = node
+        if node.get("type") == "workspace":
+            ws = node
+        for c in node.get("floating_nodes", []):
+            if ws is not None and not ws.get("name", "").startswith("__") and c.get("app_id") != APP_ID:
+                found.append((c, ws, output["name"]))
+        for c in node.get("nodes", []):
+            walk(c, output, ws)
+
+    walk(tree)
+    return found
+
+
+def outer_geometry(win):
+    r = win["rect"]
+    deco = TITLE if win.get("border") == "normal" else 0
+    return r["x"], r["y"] - deco, r["width"], r["height"] + deco
+
+
+def fit_in_area(x, y, w, h, area):
+    """Nouvelle fenêtre qui déborde sur la barre ou le dock : place corrigée, sinon None.
+
+    La zone du bureau (area) exclut déjà la barre du haut et le dock (zones exclusives).
+    Une fenêtre trop grande est réduite à cette zone ; une fenêtre qui dépasse est
+    ramenée dedans, en gardant sa taille.
+    """
+    ax, ay, aw, ah = area["x"], area["y"], area["width"], area["height"]
+    if aw <= 0 or ah <= 0:
+        return None
+    nw, nh = min(w, aw), min(h, ah)
+    nx = min(max(x, ax), ax + aw - nw)
+    ny = min(max(y, ay), ay + ah - nh)
+    if (nx, ny, nw, nh) == (x, y, w, h):
+        return None
+    return nx, ny, nw, nh
+
+
+def snap_target(x, y, w, out, area, min_x, max_x):
+    """Place visée quand la fenêtre est à (x, y) de largeur w, ou None."""
+    ax, ay, aw, ah = area["x"], area["y"], area["width"], area["height"]
+    left_w, right_w = aw // 2, aw - aw // 2
+    top_h, bottom_h = ah // 2, ah - ah // 2
+    at_top = y < out["y"] + 5
+    at_bottom = y + TITLE >= out["y"] + out["height"] - 8
+    # Dépasse à gauche / à droite (y compris vers l'autre écran : coins du milieu).
+    over_left = x < out["x"] - OVERFLOW
+    over_right = x + w > out["x"] + out["width"] + OVERFLOW
+    if at_top and over_left:
+        return (ax, ay, left_w, top_h)
+    if at_top and over_right:
+        return (ax + left_w, ay, right_w, top_h)
+    if at_bottom and over_left:
+        return (ax, ay + top_h, left_w, bottom_h)
+    if at_bottom and over_right:
+        return (ax + left_w, ay + top_h, right_w, bottom_h)
+    if at_top:
+        return (ax, ay, aw, ah)
+    if over_left and out["x"] == min_x:
+        return (ax, ay, left_w, ah)
+    if over_right and out["x"] + out["width"] == max_x:
+        return (ax + left_w, ay, right_w, ah)
+    return None
+
+
+# ─────────────────────────── bouton de la souris ───────────────────────────
+
+EV_KEY = 0x01
+BTN_LEFT = 0x110
+EVENT_SIZE = struct.calcsize("llHHi")
+
+
+def _eviocgbit(ev, length):
+    return (2 << 30) | (length << 16) | (ord("E") << 8) | (0x20 + ev)
+
+
+def has_left_button(fd):
+    """Vrai pour une souris ou un pavé tactile (jamais pour un clavier)."""
+    buf = array.array("B", [0] * 96)
+    try:
+        fcntl.ioctl(fd, _eviocgbit(EV_KEY, len(buf)), buf, True)
+    except OSError:
+        return False
+    return bool(buf[BTN_LEFT // 8] & (1 << (BTN_LEFT % 8)))
+
+
+class Buttons:
+    """Suit l'état du bouton gauche sur toutes les souris et pavés tactiles."""
+
+    def __init__(self, on_release):
+        self.on_release = on_release
+        self.devices = {}   # chemin → (fd, id de surveillance GLib)
+        self.pressed = set()
+        self.seen_press = False  # au moins une pression vue depuis le début du glissement
+        self.rescan()
+        GLib.timeout_add_seconds(5, self.rescan)
+
+    @property
+    def down(self):
+        return bool(self.pressed)
+
+    def rescan(self):
+        for path in glob.glob("/dev/input/event*"):
+            if path in self.devices:
+                continue
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:
+                continue
+            if not has_left_button(fd):
+                os.close(fd)
+                self.devices[path] = (None, None)  # ignoré (clavier…)
+                continue
+            watch = GLib.unix_fd_add_full(GLib.PRIORITY_HIGH, fd, GLib.IOCondition.IN | GLib.IOCondition.HUP
+                                          | GLib.IOCondition.ERR, self._read, path)
+            self.devices[path] = (fd, watch)
+        for path in list(self.devices):
+            if not os.path.exists(path):
+                fd, watch = self.devices.pop(path)
+                if watch:
+                    GLib.source_remove(watch)
+                if fd is not None:
+                    os.close(fd)
+        return True
+
+    def _read(self, fd, cond, path):
+        if cond & (GLib.IOCondition.HUP | GLib.IOCondition.ERR):
+            self.devices.pop(path, None)
+            self.pressed.discard(path)
+            os.close(fd)
+            return False
+        try:
+            data = os.read(fd, EVENT_SIZE * 64)
+        except BlockingIOError:
+            return True
+        except OSError:
+            self.devices.pop(path, None)
+            os.close(fd)
+            return False
+        for i in range(0, len(data) - EVENT_SIZE + 1, EVENT_SIZE):
+            _, _, etype, code, value = struct.unpack_from("llHHi", data, i)
+            if etype == EV_KEY and code == BTN_LEFT:
+                if value == 1:
+                    self.pressed.add(path)
+                    self.seen_press = True
+                elif value == 0 and path in self.pressed:
+                    self.pressed.discard(path)
+                    if not self.pressed:
+                        self.on_release()
+        return True
+
+
+# ─────────────────────────── aperçu transparent ───────────────────────────
+
+
+class Preview:
+    def __init__(self):
+        self.enabled = GtkLayerShell is not None and GtkLayerShell.is_supported()
+        self.shown = None
+        if not self.enabled:
+            return
+        self.win = Gtk.Window()
+        self.win.set_title("Aperçu")
+        self.win.set_app_paintable(True)
+        visual = self.win.get_screen().get_rgba_visual()
+        if visual:
+            self.win.set_visual(visual)
+        GtkLayerShell.init_for_window(self.win)
+        GtkLayerShell.set_namespace(self.win, APP_ID)
+        GtkLayerShell.set_layer(self.win, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_exclusive_zone(self.win, -1)  # positions relatives au bord de l'écran, barre comprise
+        GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.NONE)
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.LEFT):
+            GtkLayerShell.set_anchor(self.win, edge, True)
+        self.win.connect("draw", self._draw)
+        self.win.connect("realize", self._click_through)
+
+    def _click_through(self, win):
+        import cairo
+        win.get_window().input_shape_combine_region(cairo.Region(), 0, 0)
+
+    @staticmethod
+    def _draw(_win, cr):
+        import cairo
+        alloc = _win.get_allocation()
+        w, h, r, inset = alloc.width, alloc.height, 12, 4
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        x0, y0, x1, y1 = inset, inset, w - inset, h - inset
+        cr.new_path()
+        cr.arc(x1 - r, y0 + r, r, -1.5708, 0)
+        cr.arc(x1 - r, y1 - r, r, 0, 1.5708)
+        cr.arc(x0 + r, y1 - r, r, 1.5708, 3.1416)
+        cr.arc(x0 + r, y0 + r, r, 3.1416, 4.7124)
+        cr.close_path()
+        cr.set_source_rgba(0.31, 0.72, 0.88, 0.22)   # #4fb8e0, palette Plume
+        cr.fill_preserve()
+        cr.set_source_rgba(0.31, 0.72, 0.88, 0.85)
+        cr.set_line_width(2)
+        cr.stroke()
+        return False
+
+    def show(self, rect, out):
+        if not self.enabled or self.shown == (rect, out["name"]):
+            return
+        x, y, w, h = rect
+        display = Gdk.Display.get_default()
+        monitor = None
+        for i in range(display.get_n_monitors()):
+            g = display.get_monitor(i).get_geometry()
+            if g.x == out["rect"]["x"] and g.y == out["rect"]["y"]:
+                monitor = display.get_monitor(i)
+        if monitor is None:
+            return
+        if self.shown is None or self.shown[1] != out["name"]:
+            self.win.hide()
+            GtkLayerShell.set_monitor(self.win, monitor)
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, x - out["rect"]["x"])
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, y - out["rect"]["y"])
+        self.win.set_size_request(w, h)
+        self.win.resize(w, h)
+        self.win.show()
+        self.win.queue_draw()
+        self.shown = (rect, out["name"])
+
+    def hide(self):
+        if self.enabled and self.shown is not None:
+            self.win.hide()
+        self.shown = None
+
+
+# ─────────────────────────── logique ───────────────────────────
+
+
+class Aimant:
+    def __init__(self):
+        self.sway = Sway()
+        self.preview = Preview()
+        self.buttons = Buttons(self.on_release)
+        self.last = {}        # id → [x, y, w, h, instant du dernier mouvement, en mouvement ?]
+        self.snapped = {}     # id → {"geom", "orig"}
+        self.ignore_until = {}
+        self.pending = None   # (id, place visée, écran) pendant un glissement contre un bord
+        self.outputs = []
+        self.outputs_at = 0.0
+        GLib.timeout_add(POLL_MS, self.tick)
+
+    def apply(self, wid, target):
+        tx, ty, tw, th = target
+        prev = self.last.get(wid)
+        self.sway.run(f"[con_id={wid}] resize set {tw} {th}, move absolute position {tx} {ty}")
+        orig = self.snapped.get(wid, {}).get("orig") or (prev and (prev[2], prev[3]))
+        self.snapped[wid] = {"geom": target, "orig": orig}
+        self.ignore_until[wid] = time.monotonic() + 0.4
+        if prev:
+            prev[5] = False
+
+    def on_release(self):
+        if self.pending:
+            wid, target, _ = self.pending
+            self.pending = None
+            self.preview.hide()
+            self.apply(wid, target)
+        self.buttons.seen_press = False
+
+    def tick(self):
+        try:
+            self._tick()
+        except (ConnectionError, BrokenPipeError):
+            Gtk.main_quit()
+            return False
+        return True
+
+    def _tick(self):
+        now = time.monotonic()
+        if now - self.outputs_at > 5:
+            self.outputs = self.sway.outputs()
+            self.outputs_at = now
+        if not self.outputs:
+            return
+        min_x = min(o["rect"]["x"] for o in self.outputs)
+        max_x = max(o["rect"]["x"] + o["rect"]["width"] for o in self.outputs)
+        by_name = {o["name"]: o for o in self.outputs}
+
+        seen = set()
+        for win, ws, out_name in floating_windows(self.sway.tree()):
+            wid = win["id"]
+            seen.add(wid)
+            if win.get("fullscreen_mode"):
+                continue
+            x, y, w, h = outer_geometry(win)
+            prev = self.last.get(wid)
+            if prev is None:
+                fit = fit_in_area(x, y, w, h, ws["rect"])
+                if fit:
+                    fx, fy, fw, fh = fit
+                    self.sway.run(f"[con_id={wid}] resize set {fw} {fh}, move absolute position {fx} {fy}")
+                    self.ignore_until[wid] = now + 0.4
+                    x, y, w, h = fit
+                self.last[wid] = [x, y, w, h, now, False]
+                continue
+            px, py, pw, ph, moved_at, moving = prev
+            moved = (x, y) != (px, py)
+
+            if now < self.ignore_until.get(wid, 0):
+                self.last[wid] = [x, y, w, h, now if moved else moved_at, moving or moved]
+                continue
+            if (w, h) != (pw, ph):
+                # Redimensionnée à la main : plus aimantée.
+                self.snapped.pop(wid, None)
+                self.last[wid] = [x, y, w, h, now, False]
+                continue
+
+            if moved:
+                s = self.snapped.pop(wid, None)
+                if s and (x, y) != tuple(s["geom"][:2]) and s["orig"]:
+                    ow, oh = s["orig"]
+                    self.sway.run(f"[con_id={wid}] resize set {ow} {oh}")
+                    self.ignore_until[wid] = now + 0.3
+                    self.last[wid] = [x, y, ow, oh, now, True]
+                    continue
+                self.last[wid] = [x, y, w, h, now, True]
+
+            if not self.last[wid][5]:
+                continue  # pas en train d'être déplacée
+
+            out = by_name.get(out_name)
+            if out is None:
+                continue
+            target = snap_target(x, y, w, out["rect"], ws["rect"], min_x, max_x)
+            if target:
+                self.pending = (wid, target, out_name)
+                self.preview.show(target, out)
+            elif self.pending and self.pending[0] == wid:
+                self.pending = None
+                self.preview.hide()
+
+            # Immobile depuis un moment :
+            if not moved and now - moved_at >= SETTLE:
+                if self.buttons.down:
+                    continue  # toujours tenue : on attend que le bouton soit lâché
+                self.last[wid][5] = False
+                if self.buttons.seen_press:
+                    # Le bouton a été vu : le lâcher est géré par on_release.
+                    self.buttons.seen_press = False
+                    if self.pending and self.pending[0] == wid:
+                        self.on_release()
+                    continue
+                # Aucun bouton vu (tap-glisser au pavé tactile…) : on range maintenant.
+                if self.pending and self.pending[0] == wid:
+                    self.on_release()
+
+        for wid in list(self.last):
+            if wid not in seen:
+                self.last.pop(wid, None)
+                self.snapped.pop(wid, None)
+                self.ignore_until.pop(wid, None)
+                if self.pending and self.pending[0] == wid:
+                    self.pending = None
+                    self.preview.hide()
+
+
+def take_over():
+    """Une seule instance : la nouvelle (rechargement de sway) remplace l'ancienne."""
+    run = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+    pidfile = os.path.join(run, "plume-aimant.pid")
+    lock = open(os.path.join(run, "plume-aimant.lock"), "w")
+    try:
+        old = int(open(pidfile).read().strip())
+        if old != os.getpid():
+            with open(f"/proc/{old}/cmdline", "rb") as f:
+                if b"plume-aimant" in f.read():
+                    os.kill(old, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    for _ in range(50):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            time.sleep(0.1)
+    else:
+        sys.exit("plume-aimant : une autre instance ne veut pas s'arrêter")
+    with open(pidfile, "w") as f:
+        f.write(str(os.getpid()))
+    return lock
+
+
+def main():
+    lock = take_over()  # noqa: F841 (gardé ouvert = verrou tenu)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, Gtk.main_quit)
+    Aimant()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

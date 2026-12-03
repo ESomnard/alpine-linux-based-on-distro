@@ -39,5 +39,6 @@ wlsunset yad
 rsync orca speech-dispatcher espeak-ng at-spi2-core wvkbd
 # --- Applications du quotidien ---
 firefox firefox-i18n-fr mpv imv zathura zathura-pdf-mupdf pcmanfm micro
+python3-gobject gtk-layer-shell   # plume-aimant : fenêtres aimantées aux bords
 # --- Plume (dépôt .xbps Plume) ---
 plume-bureau
