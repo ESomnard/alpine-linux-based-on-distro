@@ -4,7 +4,7 @@
  *
  *   gauche : SYSTÈME (machine, CPU et cœurs, RAM, swap, température, processus)
  *   droite : RÉSEAU (interface, IP, passerelle, wifi, connexions, débit) et STOCKAGE
- *   droite : CLAUDE (emblème PLUME-GOD qui bat des ailes ; PLUME_AVATAR=jarvis : ancien orbe)
+ *   droite : CLAUDE (orbe animé façon JARVIS : écoute, analyse, outils, réponse)
  *   bas    : FICHIERS (explorateur : raccourcis, fil d'Ariane, recherche ; suit le
  *            dossier du terminal) et CLAVIER (s'allume, cliquable)
  */
