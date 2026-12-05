@@ -2,7 +2,9 @@
 """plume-aimant — fenêtres aimantées aux bords de l'écran, comme sous Windows.
 
 Glisser une fenêtre (par sa barre de titre) contre :
-  - le bord gauche ou droit de l'écran  → moitié de l'écran ;
+  - le bord gauche ou droit de l'écran  → moitié de l'écran ; avec deux écrans, le bord
+    commun compte aussi : la fenêtre qui le dépasse prend la moitié de l'écran où se
+    trouve son centre (le pousser plus loin la fait passer sur l'autre écran) ;
   - le bord du haut                      → tout l'écran (barre et dock restent visibles) ;
   - un coin                              → un quart de l'écran (4 fenêtres).
 Un aperçu transparent montre la place que prendra la fenêtre ; elle s'y range
@@ -130,7 +132,7 @@ def fit_in_area(x, y, w, h, area):
     return nx, ny, nw, nh
 
 
-def snap_target(x, y, w, out, area, min_x, max_x):
+def snap_target(x, y, w, out, area):
     """Place visée quand la fenêtre est à (x, y) de largeur w, ou None."""
     ax, ay, aw, ah = area["x"], area["y"], area["width"], area["height"]
     left_w, right_w = aw // 2, aw - aw // 2
@@ -150,9 +152,11 @@ def snap_target(x, y, w, out, area, min_x, max_x):
         return (ax + left_w, ay + top_h, right_w, bottom_h)
     if at_top:
         return (ax, ay, aw, ah)
-    if over_left and out["x"] == min_x:
+    # Bord commun entre deux écrans : la souris le traverse, alors on le simule ;
+    # la fenêtre qui dépasse est rangée sur l'écran où est son centre.
+    if over_left:
         return (ax, ay, left_w, ah)
-    if over_right and out["x"] + out["width"] == max_x:
+    if over_right:
         return (ax + left_w, ay, right_w, ah)
     return None
 
@@ -374,8 +378,6 @@ class Aimant:
             self.outputs_at = now
         if not self.outputs:
             return
-        min_x = min(o["rect"]["x"] for o in self.outputs)
-        max_x = max(o["rect"]["x"] + o["rect"]["width"] for o in self.outputs)
         by_name = {o["name"]: o for o in self.outputs}
 
         seen = set()
@@ -423,7 +425,7 @@ class Aimant:
             out = by_name.get(out_name)
             if out is None:
                 continue
-            target = snap_target(x, y, w, out["rect"], ws["rect"], min_x, max_x)
+            target = snap_target(x, y, w, out["rect"], ws["rect"])
             if target:
                 self.pending = (wid, target, out_name)
                 self.preview.show(target, out)
