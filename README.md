@@ -314,6 +314,7 @@ Puis sur un vrai PC : copie l'ISO sur une clé USB → démarre dessus → `sh /
 │   └── main.c draw.c ipc.c json.c sys.c shell.h Makefile
 ├── term/                         # plume-term : terminal HUD + poste de pilotage (Wayland + libvterm)
 │   └── main.c tab.c render.c hud.c sysinfo.c term.h hud.h Makefile
+├── logo/                         # jarvis.png : image de l'orbe JARVIS du poste de pilotage
 ├── fonds/                        # plume-fonds : choisir le fond d'écran (+ 6 fonds Plume générés)
 │   └── main.c ui.c images.c gen.c fonds.h Makefile
 ├── son/                          # plume-son : panneau son HUD (PipeWire par wpctl)
