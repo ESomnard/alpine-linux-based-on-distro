@@ -52,11 +52,16 @@ run "grim /out/5-son-plein-ecran.png"
 sleep 1.5; click 71 32     # verte (en plein écran, les pastilles sont en haut à gauche de l'écran)
 arbre | jq -e '[.. | objects | select(.app_id? == "plume-son" and .fullscreen_mode == 0)] | length == 1' >/dev/null \
 	&& ok "verte encore : retour à la taille normale" || ko "verte : reste en plein écran"
-# double-clic dans le vide de l'en-tête (comme sur Mac) : plein écran, puis retour
+# double-clic dans le vide de l'en-tête (comme sur Mac) : la fenêtre remplit l'espace libre
+# (barre et dock visibles, pas de plein écran), puis reprend sa taille
 plein() { arbre | jq -e "[.. | objects | select(.app_id? == \"$1\" and .fullscreen_mode == $2)] | length == 1" >/dev/null; }
-dblclick 760 112; plein plume-son 1 && ok "double-clic sur l'en-tête : plein écran" || ko "double-clic : pas de plein écran"
-dblclick 760 32;  plein plume-son 0 && ok "double-clic encore : taille normale" || ko "double-clic : reste en plein écran"
-click 760 112;    plein plume-son 0 && ok "simple clic sur l'en-tête : rien ne change" || ko "simple clic : plein écran à tort"
+rempli() { arbre | jq -e "[.. | objects | select(.type? == \"workspace\") | .rect as \$r | .. | objects | select(.app_id? == \"$1\" and .fullscreen_mode == 0 and .rect == \$r)] | length == 1" >/dev/null; }
+haut() { arbre | jq -r "[.. | objects | select(.app_id? == \"$1\")][0].rect.y"; }
+dblclick 760 112; sleep 1; rempli plume-son && ok "double-clic sur l'en-tête : remplit l'espace libre" || ko "double-clic : ne remplit pas l'espace libre"
+y=$(( $(haut plume-son) + 20 ))
+dblclick 760 $y; sleep 1; rempli plume-son && ko "double-clic encore : reste agrandie" || ok "double-clic encore : taille d'avant"
+y=$(( $(haut plume-son) + 20 ))
+click 760 $y; sleep 1; rempli plume-son && ko "simple clic : agrandie à tort" || ok "simple clic sur l'en-tête : rien ne change"
 sleep 1
 # tenir l'en-tête et glisser (comme sur Mac) : la fenêtre suit la souris
 posx() { arbre | jq -r "[.. | objects | select(.app_id? == \"$1\")][0].rect.x"; }
@@ -77,8 +82,8 @@ sleep 2; click 391 72
 pgrep -x plume-wifi >/dev/null && ko "wifi : rouge ne ferme pas" || ok "wifi : rouge ferme"
 # terminal : double-clic dans le vide de la barre d'onglets
 run "plume-term > /tmp/t0.log 2>&1 &"; sleep 5
-dblclick 800 22; plein plume-term 1 && ok "terminal : double-clic sur la barre d'onglets = plein écran" || ko "terminal : double-clic sans effet"
-dblclick 800 22; sleep 1
+dblclick 800 22; sleep 1; rempli plume-term && ok "terminal : double-clic sur la barre d'onglets = remplit l'espace libre" || ko "terminal : double-clic sans effet"
+dblclick 800 $(( $(haut plume-term) + 12 )); sleep 1
 run "vpointer 1280 760 drag 800 22 700 200"; sleep 1.5
 arbre | jq -e '[.. | objects | select(.app_id? == "plume-term" and .type == "floating_con")] | length == 1' >/dev/null \
 	&& ok "terminal : glisser la barre d'onglets = fenêtre libre déplacée" || ko "terminal : glisser sans effet"

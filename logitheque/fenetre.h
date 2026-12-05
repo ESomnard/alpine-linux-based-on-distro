@@ -11,7 +11,8 @@
  *   pf_clic(px, py)              0 = pas sur une pastille ; 1 = fermer (à faire par l'appli) ;
  *                                2 = réduite, 3 = plein écran (faits ici, via sway)
  *   pf_entete_clic(x, y)         clic dans un endroit vide de l'en-tête : au 2e clic rapproché
- *                                (double-clic, comme sur Mac), plein écran / taille normale ;
+ *                                (double-clic, comme sur Mac), remplit l'espace libre entre la
+ *                                barre et le dock / taille d'avant ;
  *                                bouton tenu puis souris bougée : la fenêtre suit (voir ci-dessous)
  *   pf_serie = serial            dans p_button (main.c), avant ui_click
  *   pf_mouvement(px, py)         dans p_motion : 1 = commencer à déplacer la fenêtre
@@ -32,6 +33,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -149,6 +152,68 @@ static inline int pf_clic(double px, double py)
 	return i;
 }
 
+/* lit dans l'arbre de sway la place de notre fenêtre (x y l h), celle de son bureau
+ * (espace libre entre la barre et le dock) et si elle est en plein écran. 0 = trouvé */
+static inline int pf_place(int f[4], int b[4], int *plein, int *libre)
+{
+	FILE *p = popen("swaymsg -t get_tree 2>/dev/null", "r");
+	if (!p)
+		return -1;
+	char ligne[512], cle[64];
+	int r[4] = { 0 }, bureau = 0, fs = 0, flotte = 0, pid = (int)getpid(), trouve = -1;
+	while (trouve && fgets(ligne, sizeof ligne, p)) {
+		char *q = strchr(ligne, '"');
+		int v;
+		if (!q || sscanf(q, "\"%63[a-z_]\": %d", cle, &v) < 1)
+			continue;
+		if (!strcmp(cle, "type")) {
+			bureau = strstr(q, "\"workspace\"") != NULL;
+			flotte = strstr(q, "\"floating_con\"") != NULL;
+		} else if (!strcmp(cle, "rect")) {
+			int *d = r;
+			for (int i = 0; i < 4 && fgets(ligne, sizeof ligne, p); i++)
+				d[i] = atoi(strchr(ligne, ':') ? strchr(ligne, ':') + 1 : "0");
+			if (bureau)
+				memcpy(b, r, sizeof r);
+			bureau = 0;
+		} else if (!strcmp(cle, "fullscreen_mode"))
+			fs = v;
+		else if (!strcmp(cle, "pid") && v == pid) {
+			memcpy(f, r, sizeof r);
+			*plein = fs;
+			*libre = flotte;
+			trouve = 0;
+		}
+	}
+	pclose(p);
+	return trouve;
+}
+
+/* double-clic dans l'en-tête : la fenêtre remplit l'espace libre (barre et dock visibles),
+ * ou reprend sa taille et sa place d'avant ; une fenêtre en mosaïque devient libre et remplit */
+static inline void pf_remplir(void)
+{
+	static int avant[4];
+	int f[4], b[4] = { 0 }, plein = 0, libre = 0, me = (int)getpid();
+	char c[192];
+	if (pf_place(f, b, &plein, &libre) != 0)
+		return;
+	if (plein)
+		snprintf(c, sizeof c, "[pid=%d] fullscreen disable", me);
+	else if (libre && abs(f[0] - b[0]) <= 2 && abs(f[1] - b[1]) <= 2 && abs(f[2] - b[2]) <= 2 && abs(f[3] - b[3]) <= 2) {
+		if (avant[2] > 0)
+			snprintf(c, sizeof c, "[pid=%d] floating enable, resize set %d %d, move absolute position %d %d", me,
+				 avant[2], avant[3], avant[0], avant[1]);
+		else
+			snprintf(c, sizeof c, "[pid=%d] floating enable, resize set width 70 ppt height 75 ppt, move position center", me);
+		avant[2] = 0;
+	} else {
+		memcpy(avant, f, sizeof avant);
+		snprintf(c, sizeof c, "[pid=%d] floating enable, resize set width 100 ppt height 100 ppt, move position 0 0", me);
+	}
+	pf_swaymsg(false, c);
+}
+
 static inline void pf_entete_clic(double px, double py)
 {
 	pf_appui = 1;
@@ -163,9 +228,7 @@ static inline void pf_entete_clic(double px, double py)
 		return;
 	}
 	avant = 0;
-	char c[96];
-	snprintf(c, sizeof c, "[pid=%d] fullscreen toggle", (int)getpid());
-	pf_swaymsg(false, c);
+	pf_remplir();
 }
 
 static inline void pf_relache(void)
