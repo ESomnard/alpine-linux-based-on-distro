@@ -1154,8 +1154,6 @@ static void cl_update(double dt_real)
 	c->t += dt * (0.6 + c->level);
 }
 
-static bool avatar_plume_god(void);
-
 static int cl_animating(void)
 {
 	struct claude_hud *c = &H.cl;
@@ -1163,8 +1161,6 @@ static int cl_animating(void)
 		return 1;
 	if (fabs(c->level - CL_LVL[c->state]) > 0.01 || c->warn > 0.01)
 		return 1; /* fondu vers le repos */
-	if (avatar_plume_god() && A.focused)
-		return 1; /* PLUME-GOD bat des ailes en continu : il faut une image fluide */
 	if (c->state == CL_PRET && A.focused)
 		return 2; /* respire lentement */
 	return 0;
@@ -1965,63 +1961,52 @@ static void ring3d(cairo_t *cr, double R, double r, double h, double tilt, doubl
 	cairo_set_line_width(cr, lw);
 }
 
-/* couleur du thème, qui vire à l'ambre quand Claude attend ton accord ; énergie, activité, balayage */
-static void orb_mood(bool hov, double ch[3], double *e, double *act, double *sc)
+/* réacteur en 3D : halo et graduations, globe holographique, anneaux gyroscopiques, cœur */
+static void orb(cairo_t *cr, double cx, double cy, double R, bool hov)
 {
 	struct claude_hud *c = &H.cl;
-	double k = clampd(c->warn, 0, 1);
+	double e = clampd(c->level + (hov ? 0.1 : 0), 0, 1), k = clampd(c->warn, 0, 1);
+	/* couleur du thème, qui vire à l'ambre quand Claude attend ton accord */
 	uint32_t a = C_LINE, b = C_WARN;
+	double ch[3];
 	for (int i = 0; i < 3; i++) {
 		double x = (a >> (16 - 8 * i)) & 255, y = (b >> (16 - 8 * i)) & 255;
 		ch[i] = (x + (y - x) * k) / 255.0;
 	}
-	*e = clampd(c->level + (hov ? 0.1 : 0), 0, 1);
-	*act = c->state == CL_ECOUTE ? c->in
-	       : c->state == CL_REPONSE || c->state == CL_ANALYSE ? 0.22 + 0.78 * c->out
-	       : c->state == CL_OUTIL ? 0.4 : c->state == CL_ATTEND ? 0.3 : 0.06;
-	*sc = clampd((c->spin - 0.5) / 1.2, 0, 1); /* balayage : seulement au travail */
-}
+	double cr_ = ch[0], cg = ch[1], cb = ch[2];
+#define SRC(al) cairo_set_source_rgba(cr, cr_, cg, cb, (al))
+	double act = c->state == CL_ECOUTE ? c->in
+		     : c->state == CL_REPONSE || c->state == CL_ANALYSE ? 0.22 + 0.78 * c->out
+		     : c->state == CL_OUTIL ? 0.4 : c->state == CL_ATTEND ? 0.3 : 0.06;
+	double sc = clampd((c->spin - 0.5) / 1.2, 0, 1); /* balayage : seulement au travail */
 
-/* halo et cercle extérieur gradué (une longue graduation toutes les 10), qui tourne avec a1 */
-static void orb_frame(cairo_t *cr, double R, double e, const double ch[3])
-{
+	cairo_save(cr);
+	cairo_translate(cr, cx, cy);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+
+	/* halo */
 	cairo_pattern_t *p = cairo_pattern_create_radial(0, 0, R * 0.15, 0, 0, R * 1.1);
-	cairo_pattern_add_color_stop_rgba(p, 0, ch[0], ch[1], ch[2], 0.28 * e);
-	cairo_pattern_add_color_stop_rgba(p, 0.5, ch[0], ch[1], ch[2], 0.07 * e);
-	cairo_pattern_add_color_stop_rgba(p, 1, ch[0], ch[1], ch[2], 0);
+	cairo_pattern_add_color_stop_rgba(p, 0, cr_, cg, cb, 0.28 * e);
+	cairo_pattern_add_color_stop_rgba(p, 0.5, cr_, cg, cb, 0.07 * e);
+	cairo_pattern_add_color_stop_rgba(p, 1, cr_, cg, cb, 0);
 	cairo_set_source(cr, p);
 	cairo_arc(cr, 0, 0, R * 1.1, 0, 2 * M_PI);
 	cairo_fill(cr);
 	cairo_pattern_destroy(p);
 
+	/* cercle extérieur et graduations (une longue toutes les 10) */
 	cairo_set_line_width(cr, 1);
-	cairo_set_source_rgba(cr, ch[0], ch[1], ch[2], 0.22 + 0.2 * e);
+	SRC(0.22 + 0.2 * e);
 	cairo_arc(cr, 0, 0, R * 0.995, 0, 2 * M_PI);
 	cairo_stroke(cr);
 	for (int i = 0; i < 120; i++) {
-		double an = H.cl.a1 + i * 2 * M_PI / 120, r0 = R * (i % 10 ? 0.935 : 0.89);
+		double an = c->a1 + i * 2 * M_PI / 120, r0 = R * (i % 10 ? 0.935 : 0.89);
 		cairo_move_to(cr, cos(an) * r0, sin(an) * r0);
 		cairo_line_to(cr, cos(an) * R * 0.965, sin(an) * R * 0.965);
 	}
-	cairo_set_source_rgba(cr, ch[0], ch[1], ch[2], 0.25 + 0.45 * e);
+	SRC(0.25 + 0.45 * e);
 	cairo_set_line_width(cr, fmax(1, R * 0.006));
 	cairo_stroke(cr);
-}
-
-/* réacteur en 3D : halo et graduations, globe holographique, anneaux gyroscopiques, cœur */
-static void orb(cairo_t *cr, double cx, double cy, double R, bool hov)
-{
-	struct claude_hud *c = &H.cl;
-	double ch[3], e, act, sc;
-	orb_mood(hov, ch, &e, &act, &sc);
-	double cr_ = ch[0], cg = ch[1], cb = ch[2];
-#define SRC(al) cairo_set_source_rgba(cr, cr_, cg, cb, (al))
-
-	cairo_save(cr);
-	cairo_translate(cr, cx, cy);
-	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-	orb_frame(cr, R, e, ch);
-	cairo_pattern_t *p;
 
 	/* --- en 3D : globe holographique, maillage, anneaux gyroscopiques --- */
 	const double pitch = -0.42;                        /* vu un peu d'en haut */
@@ -2106,413 +2091,6 @@ static void orb(cairo_t *cr, double cx, double cy, double R, bool hov)
 	cairo_restore(cr);
 }
 
-/* ------------------------- emblème PLUME-GOD ------------------------- */
-
-static struct v3 v3_rz(struct v3 v, double a)
-{
-	double c = cos(a), s = sin(a);
-	return (struct v3){ v.x * c - v.y * s, v.x * s + v.y * c, v.z };
-}
-
-/* repère de la plume : elle tourne sur sa tige (yaw), penchée vers la droite, vue presque de face */
-#define PG_ROLL  0.40
-#define PG_PITCH (-0.16)
-static struct v3 pg_view(struct v3 v, double yaw)
-{
-	return v3_rx(v3_rz(v3_ry(v, yaw), PG_ROLL), PG_PITCH);
-}
-
-/* tige : de la pointe du calame (s = 0, en bas) au bout de la plume (s = 1, en haut) */
-static struct v3 pg_shaft(double s)
-{
-	return (struct v3){ 0.035 * sin(M_PI * s), 0.47 - 0.95 * s, 0 };
-}
-
-/* demi-largeur de l'étendard (u = 0 à sa naissance, 1 au bout) ; le côté gauche est plus étroit */
-static double pg_width(double u, int side)
-{
-	if (u <= 0 || u >= 1)
-		return 0;
-	return 0.235 * pow(sin(M_PI * pow(u, 0.7)), 0.8) * (side > 0 ? 1 : 0.78);
-}
-
-/* boucle 3D déjà projetée : moitié avant ou arrière (par rapport à zc), plus lumineuse vers toi */
-static void pg_loop(cairo_t *cr, double R, const struct v3 *p, int n, double zc, double zr, bool front,
-		    int dash, double lw, double al, const double ch[3])
-{
-	for (int i = 0; i < n; i++) {
-		if (dash && i % dash >= dash / 2)
-			continue;
-		struct v3 p0 = p[i], p1 = p[(i + 1) % n];
-		double zm = (p0.z + p1.z) / 2;
-		if ((zm >= zc) != front)
-			continue;
-		double x0, y0, x1, y1, dep = clampd(((zm - zc) / zr + 1) / 2, 0, 1);
-		proj3(p0, R, &x0, &y0);
-		double sp = proj3(p1, R, &x1, &y1);
-		cairo_move_to(cr, x0, y0);
-		cairo_line_to(cr, x1, y1);
-		cairo_set_line_width(cr, fmax(0.8, lw * sp));
-		cairo_set_source_rgba(cr, ch[0], ch[1], ch[2], al * (0.2 + 0.8 * dep * dep));
-		cairo_stroke(cr);
-	}
-}
-
-/* auréole divine, perpendiculaire à la tige au-dessus du bout de la plume : anneau d'or blanc qui
- * rayonne (lueur sacrée, couronne de rayons qui scintillent, tirets qui tournent, éclat en étoile) ;
- * toujours dorée, quel que soit le thème */
-static const double PG_GOLD[3] = { 1.0, 0.86, 0.52 }, PG_HOLY[3] = { 1.0, 0.97, 0.88 };
-static struct v3 pg_halo_pt(double r, double u)
-{
-	struct v3 v = v3_rx((struct v3){ cos(u) * r, 0, sin(u) * r }, -0.75); /* inclinée vers toi */
-	v.y += -0.60;
-	return pg_view(v, 0);
-}
-static void pg_aureole(cairo_t *cr, double R, double spin, bool front, double e)
-{
-	enum { N = 72 };
-	struct claude_hud *c = &H.cl;
-	struct v3 p[N], q[N];
-	struct v3 c0 = pg_halo_pt(0, 0);
-	double g = 0.7 + 0.3 * e; /* l'auréole reste lumineuse même au repos */
-	for (int i = 0; i < N; i++) {
-		double u = i * 2 * M_PI / N;
-		p[i] = pg_halo_pt(0.17, u);
-		q[i] = pg_halo_pt(0.215, u + spin);
-	}
-	if (!front) {
-		/* lueur sacrée derrière l'anneau */
-		double hx, hy;
-		proj3(c0, R, &hx, &hy);
-		double rg = R * 0.5 * (0.95 + 0.05 * sin(c->t * 1.7));
-		cairo_pattern_t *pt = cairo_pattern_create_radial(hx, hy, 0, hx, hy, rg);
-		cairo_pattern_add_color_stop_rgba(pt, 0, PG_HOLY[0], PG_HOLY[1], PG_HOLY[2], 0.13 * g);
-		cairo_pattern_add_color_stop_rgba(pt, 0.35, PG_GOLD[0], PG_GOLD[1], PG_GOLD[2], 0.06 * g);
-		cairo_pattern_add_color_stop_rgba(pt, 1, PG_GOLD[0], PG_GOLD[1], PG_GOLD[2], 0);
-		cairo_set_source(cr, pt);
-		cairo_arc(cr, hx, hy, rg, 0, 2 * M_PI);
-		cairo_fill(cr);
-		cairo_pattern_destroy(pt);
-	}
-	/* couronne de rayons dans le plan de l'auréole, qui scintillent un par un */
-	for (int i = 0; i < 24; i++) {
-		double u = i * 2 * M_PI / 24 - spin * 0.25, tw = 0.5 + 0.5 * sin(c->t * 3.1 + i * 2.7);
-		double r1 = 0.235 + (i % 2 ? 0.045 : 0.11) * (0.7 + 0.3 * tw);
-		struct v3 a = pg_halo_pt(0.225, u), b = pg_halo_pt(r1, u);
-		if (((a.z + b.z) / 2 >= c0.z) != front)
-			continue;
-		double x0, y0, x1, y1;
-		proj3(a, R, &x0, &y0);
-		proj3(b, R, &x1, &y1);
-		cairo_pattern_t *pt = cairo_pattern_create_linear(x0, y0, x1, y1);
-		cairo_pattern_add_color_stop_rgba(pt, 0, PG_HOLY[0], PG_HOLY[1], PG_HOLY[2], (0.35 + 0.5 * tw) * g);
-		cairo_pattern_add_color_stop_rgba(pt, 1, PG_GOLD[0], PG_GOLD[1], PG_GOLD[2], 0);
-		cairo_set_source(cr, pt);
-		cairo_move_to(cr, x0, y0);
-		cairo_line_to(cr, x1, y1);
-		cairo_set_line_width(cr, fmax(0.8, R * (i % 2 ? 0.006 : 0.009)));
-		cairo_stroke(cr);
-		cairo_pattern_destroy(pt);
-	}
-	/* l'anneau : large halo d'or, puis le filament presque blanc ; tirets qui tournent autour */
-	pg_loop(cr, R, p, N, c0.z, 0.17, front, 0, R * 0.04, 0.08 * g, PG_GOLD);
-	pg_loop(cr, R, p, N, c0.z, 0.17, front, 0, R * 0.024, 0.2 * g, PG_GOLD);
-	pg_loop(cr, R, p, N, c0.z, 0.17, front, 0, R * 0.018, 0.85 * g, PG_GOLD);
-	pg_loop(cr, R, p, N, c0.z, 0.17, front, 0, R * 0.007, 0.95 * g, PG_HOLY);
-	pg_loop(cr, R, q, N, c0.z, 0.2, front, 6, R * 0.007, 0.55 * g, PG_GOLD);
-	if (front) {
-		/* éclat en étoile à quatre branches qui glisse sur l'avant de l'anneau */
-		double u = M_PI / 2 + 0.6 * sin(c->t * 0.7), x, y;
-		proj3(pg_halo_pt(0.17, u), R, &x, &y);
-		double s = R * (0.05 + 0.025 * sin(c->t * 2.3)) * g;
-		cairo_pattern_t *pt = cairo_pattern_create_radial(x, y, 0, x, y, s);
-		cairo_pattern_add_color_stop_rgba(pt, 0, 1, 1, 1, 0.95);
-		cairo_pattern_add_color_stop_rgba(pt, 0.25, PG_HOLY[0], PG_HOLY[1], PG_HOLY[2], 0.5);
-		cairo_pattern_add_color_stop_rgba(pt, 1, PG_GOLD[0], PG_GOLD[1], PG_GOLD[2], 0);
-		cairo_set_source(cr, pt);
-		cairo_new_path(cr);
-		for (int k = 0; k < 4; k++) {
-			double an = k * M_PI / 2 - M_PI / 2;
-			cairo_line_to(cr, x + cos(an) * s, y + sin(an) * s);
-			cairo_line_to(cr, x + cos(an + M_PI / 4) * s * 0.14, y + sin(an + M_PI / 4) * s * 0.14);
-		}
-		cairo_close_path(cr);
-		cairo_fill(cr);
-		cairo_pattern_destroy(pt);
-	}
-}
-
-/* la plume holographique : tige lumineuse, barbes en fil de lumière, duvet qui pend à la base.
- * Seule animation : les deux côtés de la plume battent comme des ailes (le bout suit avec un
- * léger retard), le duvet se balance et des flocons s'en détachent et tombent doucement.
- * tt : l'horloge de l'animation (plus Claude travaille, plus les battements sont rapides) */
-static void pg_feather(cairo_t *cr, double R, double yaw, double tt, double e, const double ch[3])
-{
-	const double S0 = 0.17; /* naissance de l'étendard sur la tige */
-	const int NB = 30;
-	double lw = fmax(0.7, R * 0.0045);
-	double beat = tt * 4.0;
-
-	for (int side = -1; side <= 1; side += 2) {
-		struct v3 tips[NB + 2];
-		int nt = 0;
-		tips[nt++] = pg_view(pg_shaft(S0), yaw);
-		for (int i = 0; i < NB; i++) {
-			double u = (i + 0.5) / NB, s = S0 + (1 - S0) * u, W = pg_width(u, side);
-			struct v3 b = pg_shaft(s);
-			/* deux fentes dans l'étendard, comme une vraie plume */
-			double split = side > 0 ? exp(-pow((u - 0.58) / 0.025, 2)) : exp(-pow((u - 0.34) / 0.025, 2));
-			double rise = 0.06 + 0.07 * u + 0.05 * split;
-			/* battement d'aile : chaque côté tourne autour de la tige, vers toi puis en arrière */
-			double ph = beat - 1.3 * u;
-			double fl = 0.22 + 0.62 * (sin(ph) + 0.25 * sin(2 * ph));
-			double cf = cos(fl), sf = sin(fl);
-			cairo_new_path(cr);
-			struct v3 v;
-			double zsum = 0;
-			for (int k = 0; k <= 6; k++) {
-				double q = k / 6.0, ox = W * q, oz = -0.08 * q * q * W / 0.235;
-				v = pg_view((struct v3){ b.x + side * (ox * cf + oz * sf), b.y - rise * (q + 0.3 * q * q),
-							 oz * cf + ox * sf }, yaw);
-				double x, y;
-				proj3(v, R, &x, &y);
-				if (k)
-					cairo_line_to(cr, x, y);
-				else
-					cairo_move_to(cr, x, y);
-				zsum += v.z;
-			}
-			tips[nt++] = v;
-			double dep = clampd((zsum / 7 / 0.25 + 1) / 2, 0, 1);
-			cairo_set_line_width(cr, lw);
-			cairo_set_source_rgba(cr, ch[0], ch[1], ch[2], clampd((0.18 + 0.5 * e) * (0.45 + 0.55 * dep), 0, 1));
-			cairo_stroke(cr);
-			/* une perle de lumière au bout de chaque barbe */
-			double x, y, sp = proj3(v, R, &x, &y);
-			cairo_set_source_rgba(cr, 0.6 + 0.4 * ch[0], 0.6 + 0.4 * ch[1], 0.6 + 0.4 * ch[2],
-					      clampd((0.25 + 0.6 * e) * (0.5 + 0.5 * dep) * 0.8, 0, 1));
-			cairo_arc(cr, x, y, fmax(0.7, R * (0.0055 + 0.004 * dep) * sp), 0, 2 * M_PI);
-			cairo_fill(cr);
-		}
-		tips[nt++] = pg_view(pg_shaft(1), yaw);
-		/* contour de l'étendard : la silhouette du logo */
-		for (int pass = 0; pass < 2; pass++) {
-			cairo_new_path(cr);
-			for (int i = 0; i < nt; i++) {
-				double x, y;
-				proj3(tips[i], R, &x, &y);
-				if (i)
-					cairo_line_to(cr, x, y);
-				else
-					cairo_move_to(cr, x, y);
-			}
-			cairo_set_line_width(cr, pass ? fmax(0.9, R * 0.007) : R * 0.03);
-			cairo_set_source_rgba(cr, ch[0], ch[1], ch[2], pass ? 0.45 + 0.5 * e : 0.05 + 0.08 * e);
-			cairo_stroke(cr);
-		}
-		/* duvet à la base : il pend et se balance doucement */
-		for (int i = 0; i < 6; i++) {
-			double s = 0.07 + i * 0.017;
-			struct v3 b = pg_shaft(s);
-			cairo_new_path(cr);
-			for (int k = 0; k <= 6; k++) {
-				double q = k / 6.0, len = 0.06 + 0.05 * sin(M_PI * (i + 1) / 7.0);
-				double wob = 0.018 * sin(q * 6 + tt * 1.2 + i * 1.3 + side);
-				struct v3 v = pg_view((struct v3){ b.x + side * len * q, b.y + 0.05 * q * q + wob * q, 0.03 * q }, yaw);
-				double x, y;
-				proj3(v, R, &x, &y);
-				if (k)
-					cairo_line_to(cr, x, y);
-				else
-					cairo_move_to(cr, x, y);
-			}
-			cairo_set_line_width(cr, lw * 0.8);
-			cairo_set_source_rgba(cr, ch[0], ch[1], ch[2], 0.12 + 0.3 * e);
-			cairo_stroke(cr);
-		}
-	}
-
-	/* la tige (rachis), effilée vers le bout, avec sa lueur */
-	for (int pass = 0; pass < 2; pass++) {
-		const int NS = 28;
-		for (int i = 0; i < NS; i++) {
-			double s0 = (double)i / NS, s1 = (double)(i + 1) / NS, x0, y0, x1, y1;
-			proj3(pg_view(pg_shaft(s0), yaw), R, &x0, &y0);
-			double sp = proj3(pg_view(pg_shaft(s1), yaw), R, &x1, &y1);
-			cairo_move_to(cr, x0, y0);
-			cairo_line_to(cr, x1, y1);
-			double w = R * (0.014 - 0.010 * s0) * sp;
-			if (pass) {
-				cairo_set_line_width(cr, fmax(1, w));
-				cairo_set_source_rgba(cr, 0.55 + 0.45 * ch[0], 0.55 + 0.45 * ch[1], 0.55 + 0.45 * ch[2],
-						      0.55 + 0.45 * e);
-			} else {
-				cairo_set_line_width(cr, w * 3.2);
-				cairo_set_source_rgba(cr, ch[0], ch[1], ch[2], 0.08 + 0.14 * e);
-			}
-			cairo_stroke(cr);
-		}
-	}
-
-	/* pointe du calame : une lueur fixe */
-	double nx, ny;
-	proj3(pg_view(pg_shaft(0), yaw), R, &nx, &ny);
-	double rn = R * 0.05;
-	cairo_pattern_t *p = cairo_pattern_create_radial(nx, ny, 0, nx, ny, rn);
-	cairo_pattern_add_color_stop_rgba(p, 0, 1, 1, 1, 0.45 + 0.55 * e);
-	cairo_pattern_add_color_stop_rgba(p, 0.3, ch[0], ch[1], ch[2], 0.35 + 0.5 * e);
-	cairo_pattern_add_color_stop_rgba(p, 1, ch[0], ch[1], ch[2], 0);
-	cairo_set_source(cr, p);
-	cairo_arc(cr, nx, ny, rn, 0, 2 * M_PI);
-	cairo_fill(cr);
-	cairo_pattern_destroy(p);
-
-	/* flocons de duvet qui se détachent de la base et tombent en se balançant, puis s'effacent */
-	double bx, by;
-	proj3(pg_view(pg_shaft(0.12), yaw), R, &bx, &by);
-	for (int i = 0; i < 5; i++) {
-		double f = fmod(tt * 0.11 + i * 0.2, 1);
-		double al = clampd(f / 0.12, 0, 1) * clampd((1 - f) / 0.45, 0, 1);
-		double sd = i % 2 ? 1 : -1;
-		double x = bx + R * (sd * (0.03 + 0.02 * i) + 0.045 * sin(f * 9 + i * 1.7) * f);
-		double y = by + R * (0.02 + 0.30 * f);
-		double rot = 0.6 * sin(f * 9 + i * 1.7) + sd * 0.4, len = R * 0.055;
-		for (int k = -2; k <= 2; k++) {
-			double an = M_PI / 2 + rot + k * 0.45;
-			cairo_move_to(cr, x, y);
-			cairo_curve_to(cr, x + cos(an) * len * 0.5, y - sin(an) * len * 0.2,
-				       x + cos(an) * len, y + sin(an) * len * 0.3,
-				       x + cos(an) * len * 1.1, y + sin(an) * len * 0.6);
-		}
-		cairo_set_line_width(cr, lw);
-		cairo_set_source_rgba(cr, ch[0], ch[1], ch[2], al * (0.4 + 0.5 * e));
-		cairo_stroke(cr);
-	}
-}
-
-/* « PLUME-GOD » gravé en bas, le long du cercle gradué */
-static void pg_inscription(cairo_t *cr, double R, double e, const double ch[3])
-{
-	static const char *name = "PLUME-GOD";
-	double fs = fmax(6.5, R * 0.068), r = R * 0.80;
-	int n = (int)strlen(name);
-	double step = fs * 1.05 / r;
-	uint32_t col = ((uint32_t)(ch[0] * 255) << 16) | ((uint32_t)(ch[1] * 255) << 8) | (uint32_t)(ch[2] * 255);
-	for (int i = 0; i < n; i++) {
-		double an = M_PI / 2 + (n / 2.0 - 0.5 - i) * step;
-		char ch1[2] = { name[i], 0 };
-		cairo_save(cr);
-		cairo_translate(cr, cos(an) * r, sin(an) * r);
-		cairo_rotate(cr, an - M_PI / 2);
-		txt(cr, fs, PANGO_WEIGHT_BOLD, 0, col, 0.4 + 0.45 * e, 0, 0, 1, 0, ch1);
-		cairo_restore(cr);
-	}
-	/* deux petits losanges de part et d'autre */
-	for (int sd = -1; sd <= 1; sd += 2) {
-		double an = M_PI / 2 + sd * (n / 2.0 + 0.6) * step, x = cos(an) * r, y = sin(an) * r, d = fs * 0.22;
-		cairo_move_to(cr, x, y - d);
-		cairo_line_to(cr, x + d, y);
-		cairo_line_to(cr, x, y + d);
-		cairo_line_to(cr, x - d, y);
-		cairo_close_path(cr);
-		cairo_set_source_rgba(cr, ch[0], ch[1], ch[2], 0.35 + 0.4 * e);
-		cairo_fill(cr);
-	}
-}
-
-/* emblème de PLUME-GOD, posé comme sur logo/plume-god.png : la plume dans une gloire de rayons,
- * son auréole, deux anneaux gyroscopiques et le nom gravé. Tout reste fixe sauf la plume, qui bat
- * des ailes et perd son duvet ; même humeur que l'orbe (énergie, ambre quand Claude attend) */
-static void emblem(cairo_t *cr, double cx, double cy, double R, bool hov)
-{
-	struct claude_hud *c = &H.cl;
-	double ch[3], e, act, sc;
-	orb_mood(hov, ch, &e, &act, &sc);
-	(void)sc;
-	/* la pose du logo (voir logo/emblem-export.c) ; on garde l'horloge pour les ailes */
-	double tt = c->t, sv[4] = { c->a1, c->a2, c->a3, c->t };
-	c->a1 = 0.9, c->a2 = 0.6, c->a3 = 5.1, c->t = 3;
-	act = 0.06;
-	cairo_save(cr);
-	cairo_translate(cr, cx, cy);
-	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-	orb_frame(cr, R, e, ch);
-
-	/* gloire : rayons alternés qui tournent lentement derrière la plume */
-	cairo_pattern_t *p = cairo_pattern_create_radial(0, 0, R * 0.08, 0, 0, R * 0.84);
-	cairo_pattern_add_color_stop_rgba(p, 0, ch[0], ch[1], ch[2], 0.10 + 0.22 * e);
-	cairo_pattern_add_color_stop_rgba(p, 0.55, ch[0], ch[1], ch[2], 0.03 + 0.08 * e);
-	cairo_pattern_add_color_stop_rgba(p, 1, ch[0], ch[1], ch[2], 0);
-	for (int i = 0; i < 24; i++) {
-		double an = -c->a1 * 0.5 + c->t * 0.03 + i * 2 * M_PI / 24;
-		double len = R * (i % 2 ? 0.56 : 0.84) * (1 + 0.07 * act * sin(c->t * 3 + i));
-		double hw = i % 2 ? 0.028 : 0.04;
-		cairo_move_to(cr, 0, 0);
-		cairo_line_to(cr, cos(an - hw) * len, sin(an - hw) * len);
-		cairo_line_to(cr, cos(an + hw) * len, sin(an + hw) * len);
-		cairo_close_path(cr);
-	}
-	cairo_set_source(cr, p);
-	cairo_fill(cr);
-	cairo_pattern_destroy(p);
-
-	const double pitch = -0.42;
-	const double yaw = 0.42 * sin(c->t * 0.33 - c->a2 * 0.25);
-	const double ar[2] = { 0.66, 0.62 }, at[2] = { -1.05, 0.22 };
-	const double ap[2] = { -c->a2 * 0.7 + 1.9, c->a3 * 0.35 + 4.1 };
-
-	for (int j = 0; j < 2; j++)
-		ring3d(cr, R, ar[j], 0, at[j], ap[j], pitch, false, j + 1, 0.45 + 0.4 * e, ch);
-
-	/* cœur : une lueur qui respire au milieu de la plume */
-	double pulse = 0.88 + 0.08 * sin(c->t * 2.2) + 0.18 * act * (0.5 + 0.5 * sin(c->t * 9));
-	double rc = R * 0.30 * pulse;
-	p = cairo_pattern_create_radial(0, 0, 0, 0, 0, rc);
-	cairo_pattern_add_color_stop_rgba(p, 0, 0.8 + 0.2 * ch[0], 0.8 + 0.2 * ch[1], 0.8 + 0.2 * ch[2], 0.1 + 0.35 * e);
-	cairo_pattern_add_color_stop_rgba(p, 0.4, ch[0], ch[1], ch[2], 0.05 + 0.18 * e);
-	cairo_pattern_add_color_stop_rgba(p, 1, ch[0], ch[1], ch[2], 0);
-	cairo_set_source(cr, p);
-	cairo_arc(cr, 0, 0, rc, 0, 2 * M_PI);
-	cairo_fill(cr);
-	cairo_pattern_destroy(p);
-
-	double hspin = c->a3 * 0.6 + c->t * 0.2;
-	pg_aureole(cr, R, hspin, false, e);
-	pg_feather(cr, R, yaw, tt, e, ch);
-	pg_aureole(cr, R, hspin, true, e);
-
-	for (int j = 0; j < 2; j++)
-		ring3d(cr, R, ar[j], 0, at[j], ap[j], pitch, true, j + 1, 0.45 + 0.4 * e, ch);
-	for (int j = 0; j < 2; j++) {
-		double u = c->a3 * (j ? 0.7 : -0.9) + j * 2.1;
-		struct v3 v = v3_view(ring_pt(ar[j], 0, at[j], ap[j], u), 0, pitch);
-		double x, y, sp = proj3(v, R, &x, &y), dep = (v.z / ar[j] + 1) / 2;
-		p = cairo_pattern_create_radial(x, y, 0, x, y, R * 0.045 * sp);
-		cairo_pattern_add_color_stop_rgba(p, 0, 1, 1, 1, (0.4 + 0.6 * dep) * (0.4 + 0.6 * e));
-		cairo_pattern_add_color_stop_rgba(p, 0.3, ch[0], ch[1], ch[2], (0.3 + 0.5 * dep) * (0.3 + 0.7 * e));
-		cairo_pattern_add_color_stop_rgba(p, 1, ch[0], ch[1], ch[2], 0);
-		cairo_set_source(cr, p);
-		cairo_arc(cr, x, y, R * 0.045 * sp, 0, 2 * M_PI);
-		cairo_fill(cr);
-	}
-
-	pg_inscription(cr, R, e, ch);
-	cairo_restore(cr);
-	c->a1 = sv[0], c->a2 = sv[1], c->a3 = sv[2], c->t = sv[3];
-}
-
-/* PLUME_AVATAR : l'emblème PLUME-GOD par défaut ; « jarvis » remet l'ancien globe holographique */
-static bool avatar_plume_god(void)
-{
-	static int g = -1;
-	if (g < 0) {
-		const char *v = getenv("PLUME_AVATAR");
-		g = !(v && !strcmp(v, "jarvis"));
-	}
-	return g;
-}
-
 static void claude_panel(cairo_t *cr, struct rect r, double vh, double fade)
 {
 	struct claude_hud *c = &H.cl;
@@ -2539,10 +2117,7 @@ static void claude_panel(cairo_t *cr, struct rect r, double vh, double fade)
 	double R = fmax(12, fmin(w, avail) / 2 * 0.97);
 	double cx = x + w / 2, cy = y + avail / 2;
 	bool hov = hypot(A.px - cx, A.py - cy) < R;
-	if (avatar_plume_god())
-		emblem(cr, cx, cy, R, hov);
-	else
-		orb(cr, cx, cy, R, hov);
+	orb(cr, cx, cy, R, hov);
 
 	/* repères latéraux façon visée */
 	rgba(cr, C_LINEDIM, 1);
