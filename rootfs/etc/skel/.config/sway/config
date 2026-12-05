@@ -63,7 +63,7 @@ bindsym $mod+a exec $menu
 bindsym $mod+b exec firefox
 bindsym $mod+e exec pcmanfm
 # poste de pilotage HUD : performances, fichiers, clavier
-# poste de pilotage : terminal HUD plein écran avec système, réseau, fichiers, clavier
+# poste de pilotage : terminal HUD (barre et dock visibles) avec système, réseau, fichiers, clavier
 bindsym $mod+x exec plume-term --hud -a plume-pilotage
 bindsym $mod+Shift+q kill
 bindsym $mod+Shift+c reload

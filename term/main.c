@@ -283,10 +283,9 @@ static void set_hud(bool on)
 	if (on) {
 		hud_init();
 		hud_tick();
-		xdg_toplevel_set_fullscreen(A.toplevel, NULL);
+		/* pas de plein écran : la barre du haut et le dock restent visibles */
 	} else {
 		hud_focus_files(false);
-		xdg_toplevel_unset_fullscreen(A.toplevel);
 	}
 	H.cache_dirty = true;
 	if (A.configured)
@@ -1195,7 +1194,7 @@ static void usage(const char *argv0)
 	       "  -f, --font-size PX  taille de la police (défaut %.0f)\n"
 	       "  -a, --app-id ID     identifiant de fenêtre (règles sway)\n"
 	       "  -T, --title TITRE\n"
-	       "  --hud               plein écran avec panneaux : système, réseau, Claude, fichiers, clavier\n"
+	       "  --hud               grande fenêtre avec panneaux : système, réseau, Claude, fichiers, clavier\n"
 	       "  -v, --version\n\n"
 	       "  Ctrl+Maj+T nouvel onglet · Ctrl+Maj+W fermer · Ctrl+Tab / Alt+1…9 changer\n"
 	       "  Ctrl+Maj+C copier · Ctrl+Maj+V coller · Maj+Page↑/↓ historique\n"

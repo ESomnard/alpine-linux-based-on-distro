@@ -87,7 +87,7 @@ traits cyan lumineux `#4fb8e0`, équerres dans les coins, police **JetBrains Mon
 | Gestionnaire de fenêtres | **sway** (mosaïque, marges, bordures cyan lumineuses) |
 | Barre du haut + dock | **plume-shell** (maison, ~80 Ko) : bureaux, fenêtre active, CPU en graphe, RAM, réseau, son, batterie, heure ; dock avec applis ouvertes et info-bulles |
 | Fond d'écran | **plume-wall** (maison) : grille, anneaux HUD, logo PLUME ; **plume-fonds** (maison, ~80 Ko) pour en changer : 6 autres fonds Plume, couleurs unies ou tes photos |
-| Poste de pilotage | **plume-term --hud** : le terminal en plein écran, entouré des performances (CPU, cœurs, RAM, swap, réseau, disques, processus), d'un **orbe CLAUDE façon JARVIS** qui s'anime quand tu parles à Claude Code, d'un explorateur de fichiers avec recherche et d'un clavier à l'écran — `Super + x` ou `◈` dans le dock |
+| Poste de pilotage | **plume-term --hud** : le terminal en grand (la barre du haut et le dock restent visibles), entouré des performances (CPU, cœurs, RAM, swap, réseau, disques, processus), d'un **orbe CLAUDE façon JARVIS** qui s'anime quand tu parles à Claude Code, d'un explorateur de fichiers avec recherche et d'un clavier à l'écran — `Super + x` ou `◈` dans le dock |
 | Mises à jour | **plume-maj** : la barre vérifie toute seule (2 min après l'ouverture de session, puis toutes les 6 h) et affiche **⬆ N MAJ** + une notification ; un clic ouvre la liste (ancienne → nouvelle version), puis met à jour les paquets Alpine **et** les applis Flathub ; prévient s'il faut redémarrer (nouveau noyau). En terminal : `plume-maj`, `plume-maj --liste`, `plume-maj -y` |
 | Son | **plume-son** (maison) : clic sur SON dans la barre → sortie et micro par défaut, volume de chaque appareil et de chaque application, muet ; clic du milieu = muet, molette = volume |
 | Bluetooth | **plume-bluetooth** (maison) : clic sur ᛒ BT dans la barre (si la machine a le Bluetooth) → appareils associés (connecter, déconnecter, oublier, batterie) et à proximité (associer en un clic : association, confiance, connexion) |
@@ -589,7 +589,7 @@ La touche `Super` est la touche Windows (⌘ sur Mac).
 | Clic sur le réseau | Ouvre le panneau wifi (`plume-wifi`) |
 | Clic sur `AZERTY` | Change de disposition |
 | Dock : clic / clic milieu | Affiche l'appli (ou la lance) / nouvelle fenêtre |
-| `Super + x` | Poste de pilotage : terminal plein écran + système, réseau, fichiers, clavier |
+| `Super + x` | Poste de pilotage : terminal en grand + système, réseau, fichiers, clavier |
 | `Super + Entrée` | Terminal (plume-term) |
 | `Super + Maj + Entrée` | Terminal de secours (foot) |
 | `Super + d` ou `Super + a` | Toutes les applications (grille) ; encore une fois pour fermer |
