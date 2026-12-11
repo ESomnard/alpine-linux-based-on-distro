@@ -15,8 +15,11 @@ SCANNER       := $(shell pkg-config --variable=wayland_scanner wayland-scanner 2
 LAYER_XML      = $(WLR_PROTOCOLS)/unstable/wlr-layer-shell-unstable-v1.xml
 XDG_XML        = $(WL_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml
 
-PROTO_H = wlr-layer-shell-unstable-v1-client-protocol.h xdg-shell-client-protocol.h
-OBJ = main.o draw.o ipc.o json.o sys.o menu.o alttab.o wlr-layer-shell-unstable-v1-protocol.o xdg-shell-protocol.o
+EXT_PROTOS     = ext-foreign-toplevel-list ext-image-capture-source ext-image-copy-capture
+
+PROTO_H = wlr-layer-shell-unstable-v1-client-protocol.h xdg-shell-client-protocol.h $(EXT_PROTOS:%=%-v1-client-protocol.h)
+OBJ = main.o draw.o ipc.o json.o sys.o menu.o alttab.o apercu.o wlr-layer-shell-unstable-v1-protocol.o xdg-shell-protocol.o \
+      $(EXT_PROTOS:%=%-v1-protocol.o)
 
 all: plume-shell
 
@@ -33,6 +36,12 @@ xdg-shell-client-protocol.h:
 	$(SCANNER) client-header $(XDG_XML) $@
 xdg-shell-protocol.c:
 	$(SCANNER) private-code $(XDG_XML) $@
+
+# aperçus des fenêtres (Alt + Tab)
+$(EXT_PROTOS:%=%-v1-client-protocol.h): %-v1-client-protocol.h:
+	$(SCANNER) client-header $(WL_PROTOCOLS)/staging/$*/$*-v1.xml $@
+$(EXT_PROTOS:%=%-v1-protocol.c): %-v1-protocol.c:
+	$(SCANNER) private-code $(WL_PROTOCOLS)/staging/$*/$*-v1.xml $@
 
 install: all
 	install -Dm755 plume-shell $(DESTDIR)$(PREFIX)/bin/plume-shell

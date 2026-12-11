@@ -5,7 +5,7 @@
  * pas de programme à lancer, la liste s'ouvre tout de suite. Elle prend le clavier
  * (surface layer-shell exclusive) pour savoir quand Alt est relâché.
  *   - Alt + Tab tapé vite : on revient sur la fenêtre d'avant, sans rien afficher ;
- *   - Alt tenu : la liste (la plus récente d'abord) ; Tab / Maj + Tab / flèches pour choisir,
+ *   - Alt tenu : la liste avec l'aperçu de chaque fenêtre (la plus récente d'abord) ; Tab / Maj + Tab / flèches pour choisir,
  *     Suppr ferme la fenêtre choisie, Échap annule, relâcher Alt y va. Un clic aussi.
  */
 #include "shell.h"
@@ -121,6 +121,10 @@ static void walk(struct json *n, struct at_win *out, int *cnt)
 		snprintf(w->title, sizeof w->title, "%s", json_str(n, "name"));
 		snprintf(w->ws, sizeof w->ws, "%s", walk_ws ? walk_ws : "");
 		w->focused = json_bool(n, "focused");
+		snprintf(w->ident, sizeof w->ident, "%s", json_str(n, "foreign_toplevel_identifier"));
+		struct json *r = json_get(n, "rect");
+		double rw = json_num(r, "width"), rh = json_num(r, "height");
+		w->ratio = rw > 0 && rh > 0 ? rw / rh : 1.6;
 	}
 	struct json *kids = json_get(n, "nodes");
 	for (struct json *c = kids ? kids->child : NULL; c; c = c->next)
@@ -335,6 +339,7 @@ void alttab_tick(void)
 	if (!A.shown && t - A.t0 >= AT_SHOW_DELAY) {
 		A.shown = true;
 		A.t_shown = t;
+		apercus_start();
 		mark_dirty(SURF_ALTTAB);
 	}
 	if (A.shown && t - A.t_shown < 0.2)

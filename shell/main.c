@@ -196,6 +196,8 @@ static void layer_configure(void *data, struct zwlr_layer_surface_v1 *l, uint32_
 
 static void destroy_surf(struct surf *s)
 {
+	if (s == &A.surf)
+		apercus_free();
 	for (int i = 0; i < 2; i++)
 		buffer_destroy(&s->buffers[i]);
 	if (s->layer) zwlr_layer_surface_v1_destroy(s->layer);
@@ -908,6 +910,8 @@ static uint32_t minv(uint32_t a, uint32_t b) { return a < b ? a : b; }
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t ver)
 {
 	(void)d;
+	if (apercu_global(r, name, iface))
+		return;
 	if (!strcmp(iface, wl_compositor_interface.name))
 		S.compositor = wl_registry_bind(r, name, &wl_compositor_interface, minv(ver, 4));
 	else if (!strcmp(iface, wl_shm_interface.name))
