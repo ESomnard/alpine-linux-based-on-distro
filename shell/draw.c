@@ -898,13 +898,12 @@ void draw_menu(struct output *o, cairo_t *cr, int W, int H)
 
 /* ============================ ALT + TAB ============================== */
 
-#define AT_CW 168  /* une carte par fenêtre */
-#define AT_CH 150
 #define AT_GAP 14
 #define AT_PAD 24
 #define AT_HEAD 50
 #define AT_FOOT 36
-#define AT_ICON 64
+#define AT_IN 10    /* marge dans une carte */
+#define AT_TITLE 34 /* icône + titre, au-dessus de l'aperçu */
 
 static void at_icon(cairo_t *cr, const struct at_win *w, double x, double y, double s, bool sel)
 {
@@ -942,13 +941,33 @@ void draw_alttab(cairo_t *cr, int W, int H)
 	cairo_set_source_rgba(cr, 2 / 255.0, 6 / 255.0, 11 / 255.0, 0.38);
 	cairo_paint(cr);
 
-	int cols = (W - 2 * AT_PAD - 40 + AT_GAP) / (AT_CW + AT_GAP);
-	if (cols < 1) cols = 1;
-	if (cols > A.n) cols = A.n;
-	int rows = (A.n + cols - 1) / cols;
-	double pw = cols * AT_CW + (cols - 1) * AT_GAP + 2 * AT_PAD;
-	if (pw < 460) pw = 460;
-	double ph = AT_HEAD + rows * AT_CH + (rows - 1) * AT_GAP + AT_FOOT + AT_PAD;
+	/* les cartes à la suite, ligne par ligne, chacune à la forme de sa fenêtre ;
+	 * trop de fenêtres pour l'écran : aperçus plus petits */
+	double cw[AT_MAX], rw[AT_MAX], th = AT_TH, pw, ph;
+	int row[AT_MAX], rows;
+	for (;; th *= 0.88) {
+		double k = th / AT_TH, max = W - 2 * AT_PAD - 40, widest = 0;
+		rows = 0;
+		rw[0] = -AT_GAP;
+		for (int i = 0; i < A.n; i++) {
+			double tw = A.w[i].ratio * th;
+			if (tw < AT_TW_MIN * k) tw = AT_TW_MIN * k;
+			if (tw > AT_TW_MAX * k) tw = AT_TW_MAX * k;
+			cw[i] = tw + 2 * AT_IN;
+			if (rw[rows] > 0 && rw[rows] + AT_GAP + cw[i] > max)
+				rw[++rows] = -AT_GAP;
+			row[i] = rows;
+			rw[rows] += AT_GAP + cw[i];
+			if (rw[rows] > widest) widest = rw[rows];
+		}
+		rows++;
+		pw = widest + 2 * AT_PAD;
+		if (pw < 720) pw = 720; /* la ligne d'aide tient en entier */
+		ph = AT_HEAD + rows * (AT_TITLE + th + AT_IN) + (rows - 1) * AT_GAP + AT_FOOT + AT_PAD;
+		if (ph <= H - 40 || th < 50)
+			break;
+	}
+	double ch = AT_TITLE + th + AT_IN;
 	double px = (W - pw) / 2, py = (H - ph) / 2;
 	if (py < 8) py = 8;
 
@@ -978,43 +997,62 @@ void draw_alttab(cairo_t *cr, int W, int H)
 	cairo_fill(cr);
 
 	/* les cartes, centrées ligne par ligne */
-	double gy = py + AT_HEAD + 12;
+	double gy = py + AT_HEAD + 12, x = 0;
 	for (int i = 0; i < A.n; i++) {
-		int r = i / cols, c = i % cols;
-		int in_row = r == rows - 1 ? A.n - r * cols : cols;
-		double rw = in_row * AT_CW + (in_row - 1) * AT_GAP;
-		double x = (W - rw) / 2 + c * (AT_CW + AT_GAP), y = gy + r * (AT_CH + AT_GAP);
+		x = i && row[i] == row[i - 1] ? x + cw[i - 1] + AT_GAP : (W - rw[row[i]]) / 2;
+		double y = gy + row[i] * (ch + AT_GAP);
 		const struct at_win *w = &A.w[i];
 		bool sel = i == A.sel;
-		A.hit[i] = (struct rect){ x, y, AT_CW, AT_CH };
+		A.hit[i] = (struct rect){ x, y, cw[i], ch };
 
-		rrect(cr, x, y, AT_CW, AT_CH, 12);
+		rrect(cr, x, y, cw[i], ch, 12);
 		cairo_set_source_rgba(cr, ACC_RGB, sel ? 0.14 : 0.035);
 		cairo_fill_preserve(cr);
 		if (sel) {
 			glow_stroke(cr, C_LINE, 1.6, 1);
 			bracket(cr, x + 4, y + 4, 1, 1, 12);
-			bracket(cr, x + AT_CW - 4, y + AT_CH - 4, -1, -1, 12);
+			bracket(cr, x + cw[i] - 4, y + ch - 4, -1, -1, 12);
 		} else {
 			rgba(cr, C_LINEDIM, 0.9);
 			cairo_set_line_width(cr, 1);
 			cairo_stroke(cr);
 		}
-		at_icon(cr, w, x + (AT_CW - AT_ICON) / 2.0, y + 16, AT_ICON, sel);
-		txt(cr, FONT, 12, PANGO_WEIGHT_SEMIBOLD, 0.06, sel ? C_BRIGHT : C_TEXT, 1, x + AT_CW / 2.0, y + 100, 1,
-		    AT_CW - 16, w->label);
-		txt(cr, FONT_SYM, 11, PANGO_WEIGHT_NORMAL, 0, sel ? C_TEXT : C_MUTED, 1, x + AT_CW / 2.0, y + 122, 1,
-		    AT_CW - 18, w->title);
+
+		/* icône + titre */
+		at_icon(cr, w, x + AT_IN, y + 7, 20, sel);
+		txt(cr, FONT_SYM, 11, PANGO_WEIGHT_SEMIBOLD, 0, sel ? C_BRIGHT : C_TEXT, 1, x + AT_IN + 28, y + 17, 0,
+		    cw[i] - 2 * AT_IN - 28, w->title[0] ? w->title : w->label);
+
+		/* l'aperçu, entier et centré ; à défaut une grande icône */
+		double tx = x + AT_IN, ty = y + AT_TITLE, tw_ = cw[i] - 2 * AT_IN;
+		cairo_save(cr);
+		rrect(cr, tx, ty, tw_, th, 6);
+		cairo_clip(cr);
+		rgba(cr, C_BG, 0.85);
+		cairo_paint(cr);
+		cairo_surface_t *img = apercu_image(w->ap);
+		if (img) {
+			double iw = cairo_image_surface_get_width(img), ih = cairo_image_surface_get_height(img);
+			double k = tw_ / iw < th / ih ? tw_ / iw : th / ih;
+			cairo_translate(cr, tx + (tw_ - iw * k) / 2, ty + (th - ih * k) / 2);
+			cairo_scale(cr, k, k);
+			cairo_set_source_surface(cr, img, 0, 0);
+			cairo_paint(cr);
+		} else {
+			double s = th * 0.45;
+			at_icon(cr, w, tx + (tw_ - s) / 2, ty + (th - s) / 2, s, sel);
+		}
+		cairo_restore(cr);
 		/* sur un autre bureau (ou réduite) : son numéro dans le coin */
 		if (w->ws[0] && strcmp(w->ws, A.cur_ws)) {
 			double bw = txt_w(cr, FONT, 10, PANGO_WEIGHT_BOLD, 0.04, w->ws) + 12;
-			rrect(cr, x + AT_CW - bw - 8, y + 8, bw, 18, 5);
+			rrect(cr, x + cw[i] - bw - AT_IN - 4, ty + 4, bw, 18, 5);
 			rgba(cr, C_BG, 0.9);
 			cairo_fill_preserve(cr);
 			rgba(cr, C_LINEDIM, 1);
 			cairo_set_line_width(cr, 1);
 			cairo_stroke(cr);
-			txt(cr, FONT, 10, PANGO_WEIGHT_BOLD, 0.04, C_LINE, 1, x + AT_CW - 8 - bw / 2, y + 17, 1, 0, w->ws);
+			txt(cr, FONT, 10, PANGO_WEIGHT_BOLD, 0.04, C_LINE, 1, x + cw[i] - AT_IN - 4 - bw / 2, ty + 13, 1, 0, w->ws);
 		}
 	}
 

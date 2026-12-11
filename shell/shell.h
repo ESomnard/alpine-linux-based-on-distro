@@ -252,6 +252,10 @@ void dock_relayout(void);
  *   relâcher Alt va sur la fenêtre choisie. */
 #define AT_MAX 32
 #define AT_SHOW_DELAY 0.15 /* s : un Alt + Tab plus rapide change de fenêtre sans afficher la liste */
+#define AT_TH 150      /* hauteur d'un aperçu */
+#define AT_TW_MIN 120  /* largeur d'un aperçu : selon la forme de la fenêtre, entre les deux */
+#define AT_TW_MAX 300
+struct apercu;
 struct at_win {
 	long id;
 	char app_id[64];
@@ -259,6 +263,9 @@ struct at_win {
 	char glyph[16];
 	char title[160];
 	char ws[32];
+	char ident[40];         /* identifiant ext-foreign-toplevel (pour l'aperçu) */
+	double ratio;           /* largeur / hauteur de la fenêtre */
+	struct apercu *ap;      /* son aperçu, NULL : seulement l'icône */
 	bool focused;
 };
 struct alttab {
@@ -281,6 +288,11 @@ void alttab_pointer(double x, double y, bool click);
 void alttab_tick(void);
 void alttab_poll(void);                    /* dans la boucle, hors des rappels Wayland */
 void draw_alttab(cairo_t *cr, int w, int h);
+/* apercu.c : l'image de chaque fenêtre de la liste */
+bool apercu_global(struct wl_registry *r, uint32_t name, const char *iface);
+void apercus_start(void);
+void apercus_free(void);
+cairo_surface_t *apercu_image(const struct apercu *a);
 /* main.c : la surface plein écran de la liste */
 void overlay_open(struct output *o);
 void overlay_close(void);
