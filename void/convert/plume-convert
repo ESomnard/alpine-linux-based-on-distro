@@ -1,0 +1,315 @@
+#!/usr/bin/python3
+"""
+plume-convert — convertir des fichiers (PDF vers ODT, documents, images, sons, vidéos).
+
+  plume-convert                         ouvre la fenêtre (glisser des fichiers dedans)
+  plume-convert FICHIER…                ouvre la fenêtre avec ces fichiers
+  plume-convert FICHIER… --vers odt [--dans DOSSIER]    sans fenêtre
+"""
+import argparse
+import os
+import subprocess
+import sys
+import threading
+
+ICI = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, ICI if os.path.exists(os.path.join(ICI, "moteur.py")) else os.path.join(ICI, "../lib/plume-convert"))
+import moteur
+
+
+def en_ligne(fichiers, vers, dossier):
+    code = 0
+    for f in fichiers:
+        try:
+            crees, av = moteur.convertir(f, vers, dossier)
+        except Exception as e:
+            print(f"plume-convert : {f} : {e}", file=sys.stderr)
+            code = 1
+            continue
+        print("\n".join(crees))
+        if av:
+            print(f"plume-convert : {f} : {av}", file=sys.stderr)
+    return code
+
+
+def accent():
+    """couleur choisie dans Apparence (plume-theme)"""
+    try:
+        with open(os.path.expanduser("~/.config/plume/theme.conf")) as f:
+            for l in f:
+                c = l.partition("=")[2].strip().lstrip("#")
+                if l.startswith("accent=") and len(c) == 6:
+                    int(c, 16)
+                    return "#" + c
+    except (OSError, ValueError):
+        pass
+    return "#4fb8e0"
+
+
+CSS = """
+window, .fond { background: #050a10; color: #ffffff; font-family: Inter, "DejaVu Sans"; }
+headerbar { background: #08131d; border: none; border-bottom: 1px solid alpha(@plume, .25); box-shadow: none; min-height: 48px; }
+headerbar .title { color: @plume; font-weight: bold; }
+button.pastille { min-width: 13px; min-height: 13px; padding: 0; margin: 0 3px; border-radius: 50%;
+  border: 1px solid; box-shadow: none; background-image: none; }
+.rouge { background-color: #ff5f57; border-color: #e0443e; }
+.jaune { background-color: #febc2e; border-color: #dea123; }
+.verte { background-color: #28c840; border-color: #1aab29; }
+.depot { border: 2px dashed alpha(@plume, .5); border-radius: 14px; background: alpha(@plume, .04); padding: 26px; }
+.depot:drop(active), .depot.survol { background: alpha(@plume, .16); border-color: @plume; }
+.carte { background: alpha(@plume, .06); border: 1px solid alpha(@plume, .2); border-radius: 10px; padding: 10px 14px; }
+.doux { color: #9fc3d6; }
+.ok { color: #5fd38d; }
+.attention { color: #febc2e; }
+.erreur { color: #ff6b6b; }
+button.plat, combobox button { background: alpha(white, .07); background-image: none; color: white; border: 1px solid alpha(@plume, .4);
+  border-radius: 8px; box-shadow: none; text-shadow: none; padding: 5px 14px; }
+button.plat:hover, combobox button:hover { background: alpha(white, .14); }
+button.principal { background: alpha(@plume, .28); }
+button.principal:hover { background: alpha(@plume, .45); }
+button.plat:disabled { opacity: .35; }
+menu, .menu { background: #08131d; color: white; }
+menuitem:hover { background: alpha(@plume, .3); }
+"""
+
+
+def fenetre(fichiers):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+
+    def bouton(texte, clic, *classes):
+        b = Gtk.Button(label=texte, valign=Gtk.Align.CENTER)
+        for c in ("plat",) + classes:
+            b.get_style_context().add_class(c)
+        b.connect("clicked", lambda _: clic())
+        return b
+
+    def etiquette(texte, *classes, **kw):
+        l = Gtk.Label(label=texte, xalign=kw.pop("xalign", 0), **kw)
+        for c in classes:
+            l.get_style_context().add_class(c)
+        return l
+
+    class Ligne(Gtk.Box):
+        """un fichier à convertir"""
+
+        def __init__(self, app, chemin):
+            super().__init__(spacing=12)
+            self.app, self.chemin, self.etat, self.crees = app, chemin, "pret", []
+            self.get_style_context().add_class("carte")
+            textes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            textes.pack_start(etiquette(os.path.basename(chemin), ellipsize=Pango.EllipsizeMode.MIDDLE), False, False, 0)
+            self.info = etiquette("", wrap=True, max_width_chars=60)
+            textes.pack_start(self.info, False, False, 0)
+            self.pack_start(textes, True, True, 0)
+            self.roue = Gtk.Spinner(no_show_all=True)
+            self.pack_start(self.roue, False, False, 0)
+            self.choix = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
+            for c in moteur.cibles(chemin):
+                self.choix.append(c, c.upper())
+            self.choix.set_active(0)
+            self.choix.connect("changed", lambda _: self.etat != "cours" and self.poser("pret", self.dossier()))
+            self.ouvrir = bouton("Ouvrir", self.montrer)
+            self.ouvrir.set_no_show_all(True)
+            self.oter = bouton("✕", lambda: app.oter(self))
+            for w in (self.choix, self.ouvrir, self.oter):
+                self.pack_start(w, False, False, 0)
+            if moteur.cibles(chemin):
+                self.poser("pret", self.dossier())
+            else:
+                self.choix.set_no_show_all(True)
+                self.poser("impossible", "Format non pris en charge", "erreur")
+
+        def dossier(self):
+            d, maison = os.path.dirname(self.chemin), os.path.expanduser("~")
+            return "~" + d[len(maison):] if d == maison or d.startswith(maison + "/") else d
+
+        def poser(self, etat, texte, classe="doux"):
+            self.etat = etat
+            self.info.set_text(texte)
+            ctx = self.info.get_style_context()
+            for c in ("doux", "ok", "attention", "erreur"):
+                ctx.remove_class(c)
+            ctx.add_class(classe)
+            cours = etat == "cours"
+            self.roue.set_visible(cours)
+            (self.roue.start if cours else self.roue.stop)()
+            self.ouvrir.set_visible(etat == "fini")
+            self.choix.set_sensitive(not cours)
+            self.oter.set_sensitive(not cours)
+            self.app.maj()
+
+        def montrer(self):
+            # plusieurs images : on ouvre leur dossier
+            f = self.crees[0] if len(self.crees) == 1 else os.path.dirname(self.crees[0])
+            subprocess.Popen(["xdg-open", f], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def fini(self, crees, av, err):
+            if err:
+                self.poser("pret", err, "erreur")
+            else:
+                self.crees = crees
+                quoi = os.path.basename(crees[0]) if len(crees) == 1 else f"{len(crees)} images"
+                self.poser("fini", av or f"✓ {quoi}", "attention" if av else "ok")
+
+    class App(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id="org.plume.convert", flags=Gio.ApplicationFlags.HANDLES_OPEN)
+            self.win = None
+            self.lignes = []
+            self.travail = False
+
+        def do_activate(self):
+            if not self.win:
+                self.construire()
+            self.win.present()
+
+        def do_open(self, fichiers, n, indice):
+            self.do_activate()
+            self.ajouter([f.get_path() for f in fichiers if f.get_path()])
+
+        def construire(self):
+            style = Gtk.CssProvider()
+            style.load_from_data(f"@define-color plume {accent()};\n{CSS}".encode())
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+            w = self.win = Gtk.ApplicationWindow(application=self, title="Plume Convert", icon_name="plume-convert")
+            w.set_default_size(760, 560)
+            barre = Gtk.HeaderBar(title="Plume Convert")
+            pastilles = Gtk.Box(valign=Gtk.Align.CENTER)
+            for coul, bulle, clic in (("rouge", "Fermer", w.close), ("jaune", "Réduire", self.reduire), ("verte", "Plein écran", self.plein)):
+                b = Gtk.Button(tooltip_text=bulle, valign=Gtk.Align.CENTER, can_focus=False)
+                for c in ("pastille", coul):
+                    b.get_style_context().add_class(c)
+                b.connect("clicked", lambda _, f=clic: f())
+                pastilles.add(b)
+            barre.pack_start(pastilles)
+            barre.pack_end(bouton("Choisir des fichiers", self.choisir))
+            w.set_titlebar(barre)
+
+            boite = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=20)
+            depot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            depot.get_style_context().add_class("depot")
+            depot.add(etiquette("Glisse tes fichiers ici", xalign=0.5))
+            depot.add(etiquette("PDF, documents, images, sons, vidéos", "doux", xalign=0.5))
+            self.depot = depot
+            boite.pack_start(depot, False, False, 0)
+            self.liste = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            self.liste.get_style_context().add_class("fond")
+            defile = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            defile.add(self.liste)
+            boite.pack_start(defile, True, True, 0)
+            bas = Gtk.Box(spacing=10)
+            bas.pack_start(etiquette("Le résultat va à côté du fichier d'origine.", "doux"), False, False, 0)
+            self.go = bouton("Convertir", self.convertir, "principal")
+            self.vider = bouton("Vider", self.tout_oter)
+            bas.pack_end(self.go, False, False, 0)
+            bas.pack_end(self.vider, False, False, 0)
+            boite.pack_start(bas, False, False, 0)
+            w.add(boite)
+
+            w.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
+            w.drag_dest_add_uri_targets()
+            w.connect("drag-motion", lambda *_: depot.get_style_context().add_class("survol"))
+            w.connect("drag-leave", lambda *_: depot.get_style_context().remove_class("survol"))
+            w.connect("drag-data-received", self.depose)
+            w.connect("key-press-event", self.touche)
+            self.maj()
+            w.show_all()
+
+        def reduire(self):
+            subprocess.Popen(["swaymsg", "-q", f"[pid={os.getpid()}] move scratchpad"])
+
+        def plein(self):
+            subprocess.Popen(["swaymsg", "-q", f"[pid={os.getpid()}] fullscreen toggle"])
+
+        def touche(self, _, ev):
+            if ev.state & Gdk.ModifierType.CONTROL_MASK:
+                if ev.keyval == Gdk.KEY_o:
+                    self.choisir()
+                elif ev.keyval in (Gdk.KEY_q, Gdk.KEY_w):
+                    self.win.close()
+                else:
+                    return False
+                return True
+            return False
+
+        def depose(self, _w, _ctx, _x, _y, donnees, _i, _t):
+            self.ajouter([f.get_path() for f in map(Gio.File.new_for_uri, donnees.get_uris()) if f.get_path()])
+
+        def choisir(self):
+            d = Gtk.FileChooserNative.new("Fichiers à convertir", self.win, Gtk.FileChooserAction.OPEN, "Ajouter", "Annuler")
+            d.set_select_multiple(True)
+            if d.run() == Gtk.ResponseType.ACCEPT:
+                self.ajouter(d.get_filenames())
+            d.destroy()
+
+        def ajouter(self, chemins):
+            for c in chemins:
+                c = os.path.abspath(c)
+                if os.path.isfile(c) and c not in [l.chemin for l in self.lignes]:
+                    l = Ligne(self, c)
+                    self.lignes.append(l)
+                    self.liste.pack_start(l, False, False, 0)
+                    l.show_all()
+            self.maj()
+
+        def oter(self, ligne):
+            self.lignes.remove(ligne)
+            self.liste.remove(ligne)
+            self.maj()
+
+        def tout_oter(self):
+            for l in list(self.lignes):
+                self.oter(l)
+
+        def maj(self):
+            self.go.set_sensitive(not self.travail and any(l.etat == "pret" for l in self.lignes))
+            self.vider.set_sensitive(not self.travail and bool(self.lignes))
+
+        def convertir(self):
+            file = [(l, l.choix.get_active_id()) for l in self.lignes if l.etat == "pret"]
+            self.travail = True
+            for l, _ in file:
+                l.poser("cours", "En attente…")
+            threading.Thread(target=self.fil, args=(file,), daemon=True).start()
+
+        def fil(self, file):
+            for l, vers in file:
+                GLib.idle_add(l.poser, "cours", "Conversion…")
+                crees, av, err = [], None, None
+                try:
+                    crees, av = moteur.convertir(l.chemin, vers)
+                except Exception as e:
+                    err = str(e) or type(e).__name__
+                GLib.idle_add(l.fini, crees, av, err)
+            GLib.idle_add(self.termine)
+
+        def termine(self):
+            self.travail = False
+            self.maj()
+
+    GLib.set_prgname("plume-convert")  # app_id Wayland, pour le dock
+    if not Gtk.init_check()[0]:
+        print("plume-convert : pas d'écran (utilise --vers FORMAT)", file=sys.stderr)
+        return 1
+    return App().run(["plume-convert"] + [os.path.abspath(f) for f in fichiers])
+
+
+def main():
+    p = argparse.ArgumentParser(prog="plume-convert", description="Convertir des fichiers (PDF vers ODT, documents, images, sons, vidéos).")
+    p.add_argument("fichiers", nargs="*")
+    p.add_argument("--vers", metavar="FORMAT", help="format voulu (odt, pdf, png…) : convertit sans ouvrir de fenêtre")
+    p.add_argument("--dans", metavar="DOSSIER", help="où mettre le résultat (par défaut : à côté du fichier)")
+    a = p.parse_args()
+    if a.vers:
+        if not a.fichiers:
+            p.error("il manque le fichier à convertir")
+        return en_ligne(a.fichiers, a.vers, a.dans)
+    return fenetre(a.fichiers)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

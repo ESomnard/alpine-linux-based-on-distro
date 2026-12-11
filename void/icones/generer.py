@@ -103,6 +103,9 @@ icon('plume-capture', '#6366f1', '#0ea5e9', '''    <path d="M30 44v-8a6 6 0 0 1 
     <path d="M57 70l21-30M71 70L50 40" stroke-width="5"/>''')
 icon('plume-transfert', '#22c55e', '#0369a1', '''    <path d="M36 52h52M74 38l14 14-14 14" stroke-width="7"/>
     <path d="M92 78H40M54 64L40 78l14 14" stroke-width="7"/>''', (0, 1, 1, 0))
+icon('plume-convert', '#f43f5e', '#7c3aed', '''    <path d="M36 32h22l12 12v22H36z" fill="#fff" fill-opacity=".18" stroke-width="6"/>
+    <path d="M78 58h14v38H58V82" stroke-width="6"/>
+    <path d="M70 78h12M77 71l7 7-7 7" stroke-width="5"/>''')
 icon('plume-maj', '#10b981', '#0e7490', '''    <circle cx="64" cy="64" r="32" stroke-width="6"/>
     <path d="M64 82V48M50 60l14-14 14 14"/>''')
 icon('plume-corbeille', '#9aa5b4', '#4b5563', '''    <path d="M40 46h48l-4 46a6 6 0 0 1-6 5H50a6 6 0 0 1-6-5z" fill="#fff" fill-opacity=".16"/>

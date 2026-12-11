@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Plume Convert
+Comment=Convertir des fichiers : PDF vers ODT, documents, images, sons, vidéos
+Exec=plume-convert %F
+Icon=plume-convert
+Terminal=false
+Categories=Utility;
+Keywords=convertir;conversion;pdf;odt;docx;image;format;
