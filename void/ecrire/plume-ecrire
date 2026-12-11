@@ -1,0 +1,610 @@
+#!/usr/bin/python3
+"""
+plume-ecrire — traitement de texte de Plume Linux (documents ODT).
+
+  plume-ecrire [FICHIER]
+
+La page est une vue WebKit (page.html) ; odt.py lit et écrit les fichiers. Les autres formats
+(DOCX, PDF, RTF…) passent par plume-convert et s'enregistrent en ODT.
+"""
+import base64
+import hashlib
+import html
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ICI = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, ICI if os.path.exists(os.path.join(ICI, "odt.py")) else os.path.join(ICI, "../lib/plume-ecrire"))
+import odt
+
+import gi
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango, WebKit2
+
+DONNEES = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "plume-ecrire")
+CONVERTIBLES = ("docx", "doc", "rtf", "pdf", "html", "htm")
+IMAGES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/svg+xml": "svg"}
+
+
+def accent():
+    try:
+        with open(os.path.expanduser("~/.config/plume/theme.conf")) as f:
+            for l in f:
+                c = l.partition("=")[2].strip().lstrip("#")
+                if l.startswith("accent=") and re.fullmatch(r"[0-9a-fA-F]{6}", c):
+                    return "#" + c
+    except OSError:
+        pass
+    return "#4fb8e0"
+
+
+CSS = """
+window { background: #050a10; color: white; font-family: Inter, "DejaVu Sans"; }
+headerbar { background: #08131d; border: none; box-shadow: none; min-height: 46px; }
+headerbar .title { color: @plume; font-weight: bold; }
+button.pastille { min-width: 13px; min-height: 13px; padding: 0; margin: 0 3px; border-radius: 50%; border: 1px solid;
+  box-shadow: none; background-image: none; }
+.rouge { background-color: #ff5f57; border-color: #e0443e; }
+.jaune { background-color: #febc2e; border-color: #dea123; }
+.verte { background-color: #28c840; border-color: #1aab29; }
+headerbar button.plat { background: alpha(white, .07); background-image: none; color: white; border: 1px solid alpha(@plume, .4);
+  border-radius: 8px; box-shadow: none; text-shadow: none; padding: 4px 12px; }
+headerbar button.plat:hover { background: alpha(white, .15); }
+"""
+
+
+class Fenetre(Gtk.ApplicationWindow):
+    def __init__(self, app, fichier=None):
+        super().__init__(application=app, title="Plume Écrire", icon_name="plume-ecrire")
+        self.set_default_size(1180, 820)
+        self.chemin = None          # fichier ODT ouvert (None = jamais enregistré)
+        self.nom = "Sans titre"
+        self.dossier_choix = None
+        self.modifie = self.numeros = self.occupe = False
+        self.version = 0            # monte à chaque modification
+        self.copie_faite = False
+        self.mtime = None
+        self.doc = None
+        self.tmp = tempfile.mkdtemp(prefix="plume-ecrire-")
+        self.secours = os.path.join(DONNEES, "recuperation", f"{os.getpid()}-{int(time.time())}")
+        self.construire()
+        self.connect("delete-event", self.fermer)
+        self.connect("destroy", self.detruit)
+        GLib.timeout_add_seconds(30, self.secourir)
+        if fichier:
+            self.ouvrir(fichier)
+        else:
+            self.charger(odt.Document())
+
+    # ------------------------------------------------------------ fenêtre
+
+    def construire(self):
+        self.barre = Gtk.HeaderBar()
+        boite = Gtk.Box(valign=Gtk.Align.CENTER)
+        for coul, bulle, clic in (("rouge", "Fermer", self.close), ("jaune", "Réduire", lambda: self.sway("move scratchpad")),
+                                  ("verte", "Plein écran", lambda: self.sway("fullscreen toggle"))):
+            b = Gtk.Button(tooltip_text=bulle, valign=Gtk.Align.CENTER, can_focus=False)
+            for c in ("pastille", coul):
+                b.get_style_context().add_class(c)
+            b.connect("clicked", lambda _, f=clic: f())
+            boite.add(b)
+        self.barre.pack_start(boite)
+        for texte, bulle, clic in (("Nouveau", "Ctrl+N", self.nouveau), ("Ouvrir", "Ctrl+O", self.choisir), ("Enregistrer", "Ctrl+S", self.enregistrer)):
+            self.barre.pack_start(self.bouton(texte, bulle, clic))
+        menu = Gtk.Menu()
+        for texte, clic in (("Enregistrer sous…", self.enregistrer_sous), ("Exporter en PDF…", self.exporter),
+                            ("Imprimer…", self.imprimer)):
+            i = Gtk.MenuItem(label=texte)
+            i.connect("activate", lambda _, f=clic: f())
+            menu.append(i)
+        self.m_num = Gtk.CheckMenuItem(label="Numéros de page (visibles à l'impression ODT)")
+        self.m_num.connect("toggled", self.basculer_numeros)
+        menu.append(self.m_num)
+        menu.show_all()
+        mb = Gtk.MenuButton(label="Plus", popup=menu, can_focus=False)
+        mb.get_style_context().add_class("plat")
+        self.barre.pack_end(mb)
+        self.set_titlebar(self.barre)
+
+        ucm = WebKit2.UserContentManager()
+        ucm.register_script_message_handler("plume")
+        ucm.connect("script-message-received::plume", self.message)
+        ctx = WebKit2.WebContext.new_ephemeral()
+        ctx.set_spell_checking_enabled(True)
+        ctx.set_spell_checking_languages(["fr_FR"])
+        self.vue = WebKit2.WebView(web_context=ctx, user_content_manager=ucm)
+        s = self.vue.get_settings()
+        s.set_property("enable-developer-extras", False)
+        s.set_property("enable-back-forward-navigation-gestures", False)
+        self.vue.connect("decide-policy", self.politique)
+        self.vue.connect("context-menu", self.menu_souris)
+        self.vue.connect("web-process-terminated", self.plante)
+        self.vue.set_background_color(Gdk.RGBA(0.04, 0.08, 0.11, 1))
+        self.add(self.vue)
+        self.show_all()
+
+    def bouton(self, texte, bulle, clic):
+        b = Gtk.Button(label=texte, tooltip_text=bulle, valign=Gtk.Align.CENTER, can_focus=False)
+        b.get_style_context().add_class("plat")
+        b.connect("clicked", lambda _: clic())
+        return b
+
+    def sway(self, cmd):
+        try:
+            subprocess.Popen(["swaymsg", "-q", f"[pid={os.getpid()}] {cmd}"])
+        except OSError:
+            pass
+
+    def titre(self):
+        t = ("• " if self.modifie else "") + self.nom
+        self.barre.set_title(t)
+        self.set_title(f"{t} — Plume Écrire")
+
+    def politique(self, _v, dec, genre):
+        """on ne quitte jamais le document"""
+        if genre in (WebKit2.PolicyDecisionType.NAVIGATION_ACTION, WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION):
+            if dec.get_navigation_action().get_request().get_uri() != self.uri:
+                dec.ignore()
+                return True
+        return False
+
+    def menu_souris(self, _v, menu, *_):
+        # ni « recharger » ni navigation : seulement couper / copier / coller et l'orthographe
+        A = WebKit2.ContextMenuAction
+        garde = {A.CUT, A.COPY, A.PASTE, A.DELETE, A.SELECT_ALL, A.SPELLING_GUESS, A.NO_GUESSES_FOUND, A.IGNORE_SPELLING, A.LEARN_SPELLING}
+        for i in list(menu.get_items()):
+            if not i.is_separator() and i.get_stock_action() not in garde:
+                menu.remove(i)
+        return False
+
+    def plante(self, *_):
+        self.alerte("La page a planté", "Relance Plume Écrire : la dernière copie de secours te sera proposée.")
+
+    def alerte(self, titre, texte="", genre=Gtk.MessageType.ERROR):
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=genre, buttons=Gtk.ButtonsType.OK, text=titre, secondary_text=texte)
+        d.run()
+        d.destroy()
+
+    def question(self, titre, texte, *boutons):
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION, text=titre, secondary_text=texte)
+        for i, b in enumerate(boutons):
+            d.add_button(b, i)
+        d.set_default_response(len(boutons) - 1)
+        r = d.run()
+        d.destroy()
+        return r
+
+    # ------------------------------------------------------------ charger
+
+    def charger(self, doc):
+        dossier = os.path.join(self.tmp, secrets.token_hex(4))
+        os.makedirs(dossier)
+        corps = doc.html(dossier)
+        with open(next(p for p in (os.path.join(ICI, "page.html"), os.path.join(ICI, "../lib/plume-ecrire/page.html")) if os.path.exists(p)), encoding="utf-8") as f:
+            page = f.read()
+        p = doc.page()
+        polices = sorted({f.get_name() for f in self.get_pango_context().list_families()} - {"Monospace", "Sans", "Serif", "System-ui"})
+        rempl = {"NONCE": secrets.token_hex(16), "ACCENT": accent(), "CSS": doc.css(), "DOC": corps, "PAGE": json.dumps(p),
+                 "POLICES": json.dumps(polices).replace("<", "\\u003c"), **{k.upper(): f"{v:.1f}" for k, v in p.items()}}
+        page = re.sub(r"@([A-Z]+)@", lambda m: rempl.get(m[1], m[0]), page)
+        chemin = os.path.join(dossier, "page.html")
+        with open(chemin, "w", encoding="utf-8") as f:
+            f.write(page)
+        self.doc, self.dossier, self.p = doc, dossier, p
+        self.uri = GLib.filename_to_uri(chemin)
+        self.modifie = False
+        self.numeros = doc.a_un_pied()
+        self.m_num.handler_block_by_func(self.basculer_numeros)
+        self.m_num.set_active(self.numeros)
+        self.m_num.set_sensitive(not self.numeros)
+        self.m_num.handler_unblock_by_func(self.basculer_numeros)
+        self.vue.load_uri(self.uri)
+        self.titre()
+
+    def lire(self, f):
+        """ouvre f ; True si réussi"""
+        f = os.path.abspath(f)
+        ext = os.path.splitext(f)[1][1:].lower()
+        try:
+            self.nom = os.path.basename(f)
+            self.dossier_choix = os.path.dirname(f)
+            if ext == "txt":
+                with open(f, encoding="utf-8", errors="replace") as t:
+                    doc = odt.Document.depuis_texte(t.read())
+            elif ext in CONVERTIBLES:
+                if not shutil.which("plume-convert"):
+                    raise odt.Erreur("Il faut Plume Convert pour ouvrir ce format.")
+                with tempfile.TemporaryDirectory(dir=self.tmp) as d:
+                    r = subprocess.run(["plume-convert", f, "--vers", "odt", "--dans", d], capture_output=True, text=True, timeout=600)
+                    prod = [os.path.join(d, x) for x in os.listdir(d)]
+                    if r.returncode or not prod:
+                        raise odt.Erreur(r.stderr.strip().split(" : ", 2)[-1] or "Conversion impossible.")
+                    doc = odt.Document(prod[0])
+            else:
+                doc = odt.Document(f)
+            self.charger(doc)
+        except (odt.Erreur, OSError, subprocess.TimeoutExpired) as e:
+            self.alerte(f"Impossible d'ouvrir « {os.path.basename(f)} »", str(e))
+            return False
+        except Exception as e:
+            self.alerte(f"Impossible d'ouvrir « {os.path.basename(f)} »", f"Document non compris ({type(e).__name__} : {e}).")
+            return False
+        natif = ext in ("odt",)
+        self.chemin = f if natif else None
+        self.mtime = os.stat(f).st_mtime if natif else None
+        self.copie_faite = False
+        if not natif:
+            self.nom = os.path.splitext(self.nom)[0] + ".odt"
+        self.titre()
+        return True
+
+    def ouvrir(self, f):
+        if not self.lire(f) and self.doc is None:
+            self.chemin, self.nom = None, "Sans titre"
+            self.charger(odt.Document())
+
+    def nouveau(self):
+        subprocess.Popen([sys.executable, os.path.realpath(__file__)], start_new_session=True)
+
+    def choisir(self):
+        d = Gtk.FileChooserNative.new("Ouvrir un document", self, Gtk.FileChooserAction.OPEN, "Ouvrir", "Annuler")
+        f = Gtk.FileFilter()
+        f.set_name("Documents")
+        for e in ("odt", "ott", "txt") + CONVERTIBLES:
+            f.add_pattern("*." + e)
+            f.add_pattern("*." + e.upper())
+        d.add_filter(f)
+        if self.dossier_choix:
+            d.set_current_folder(self.dossier_choix)
+        c = d.get_filename() if d.run() == Gtk.ResponseType.ACCEPT else None
+        d.destroy()
+        if not c:
+            return
+        if self.chemin is None and not self.modifie and self.nom == "Sans titre":
+            self.ouvrir(c)      # document vierge : on prend sa place
+        else:
+            subprocess.Popen([sys.executable, os.path.realpath(__file__), c], start_new_session=True)
+
+    # ------------------------------------------------------------ messages de la page
+
+    def js(self, code, suite=None):
+        def fini(vue, res):
+            try:
+                v = vue.evaluate_javascript_finish(res)
+                r = v.to_string() if v else ""
+            except GLib.Error as e:
+                r = None
+                print("plume-ecrire :", e.message, file=sys.stderr)
+            if suite:
+                suite(r)
+        self.vue.evaluate_javascript(code, -1, None, None, None, fini)
+
+    def message(self, _m, res):
+        try:
+            m = json.loads(res.get_js_value().to_string())
+        except ValueError:
+            return
+        t = m.get("t")
+        if t == "modif":
+            self.version += 1
+            if not self.modifie:
+                self.modifie = True
+                self.titre()
+        elif t == "touche":
+            f = {"s": self.enregistrer, "Ss": self.enregistrer_sous, "o": self.choisir, "n": self.nouveau, "p": self.imprimer,
+                 "w": self.close, "q": self.close}.get(m.get("k"))
+            if f:
+                GLib.idle_add(lambda: f() and False)
+        elif t == "image":
+            GLib.idle_add(self.choisir_image)
+        elif t == "coller":
+            b = re.match(r"data:([\w/+.-]+);base64,", m.get("d", ""))
+            if b and b[1] in IMAGES:
+                try:
+                    self.poser_image(base64.b64decode(m["d"][b.end():]), IMAGES[b[1]])
+                except ValueError:
+                    pass
+        elif t == "lien" and re.match(r"(https?:|mailto:)", m.get("u") or "", re.I):
+            try:
+                Gio.AppInfo.launch_default_for_uri(m["u"], None)
+            except GLib.Error as e:
+                self.alerte("Impossible d'ouvrir le lien", e.message)
+
+    def choisir_image(self):
+        d = Gtk.FileChooserNative.new("Insérer une image", self, Gtk.FileChooserAction.OPEN, "Insérer", "Annuler")
+        f = Gtk.FileFilter()
+        f.set_name("Images")
+        for e in ("png", "jpg", "jpeg", "gif", "webp", "svg"):
+            f.add_pattern("*." + e)
+            f.add_pattern("*." + e.upper())
+        d.add_filter(f)
+        c = d.get_filename() if d.run() == Gtk.ResponseType.ACCEPT else None
+        d.destroy()
+        if c:
+            try:
+                with open(c, "rb") as g:
+                    self.poser_image(g.read(), os.path.splitext(c)[1][1:].lower().replace("jpeg", "jpg"))
+            except OSError as e:
+                self.alerte("Image illisible", e.strerror or "")
+        return False
+
+    def poser_image(self, octets, ext):
+        if ext not in IMAGES.values():
+            return
+        nom = hashlib.sha1(octets).hexdigest()[:16] + "." + ext
+        with open(os.path.join(self.dossier, "images", nom), "wb") as f:
+            f.write(octets)
+        self.js(f"poserImage('images/{nom}')")
+
+    def basculer_numeros(self, i):
+        self.numeros = i.get_active()
+        self.modifie = True
+        self.version += 1
+        self.titre()
+
+    # ------------------------------------------------------------ enregistrer
+
+    def ecrire(self, chemin, suite, principal=True):
+        """récupère la page puis écrit l'ODT ; suite(True / False)"""
+        version = self.version
+
+        def recu(x):
+            ok = False
+            try:
+                if not x:
+                    raise odt.Erreur("La page ne répond pas.")
+                if principal:
+                    self.copie_origine(chemin)
+                self.doc.enregistrer(x, chemin, self.numeros)
+                ok = True
+            except Exception as e:
+                if principal:
+                    self.alerte("Le document n'a pas été enregistré", str(e) if isinstance(e, odt.Erreur) else f"{type(e).__name__} : {e}")
+                else:
+                    print("plume-ecrire : copie de secours :", e, file=sys.stderr)
+            if ok and principal:
+                self.chemin, self.nom = chemin, os.path.basename(chemin)
+                self.dossier_choix = os.path.dirname(chemin)
+                self.mtime = os.stat(chemin).st_mtime
+                self.modifie = self.version != version    # tapé pendant l'enregistrement
+                if not self.modifie:
+                    self.oublier_secours()
+                self.titre()
+            if suite:
+                suite(ok)
+        self.js("contenu()", recu)
+
+    def copie_origine(self, chemin):
+        """avant le premier enregistrement par-dessus un fichier existant : on en garde une copie"""
+        if self.copie_faite or not os.path.exists(chemin):
+            self.copie_faite = True
+            return
+        d = os.path.join(DONNEES, "sauvegardes")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        base, ext = os.path.splitext(os.path.basename(chemin))
+        shutil.copy2(chemin, os.path.join(d, f"{base} {time.strftime('%Y-%m-%d %Hh%Mm%S')}{ext}"))
+        anciennes = sorted((os.path.join(d, f) for f in os.listdir(d)), key=os.path.getmtime)
+        for f in anciennes[:-50]:
+            os.unlink(f)
+        self.copie_faite = True
+
+    def enregistrer(self, suite=None):
+        if not self.chemin:
+            return self.enregistrer_sous(suite)
+        try:
+            change = os.stat(self.chemin).st_mtime != self.mtime
+        except OSError:
+            change = False
+        if change and self.question("Ce fichier a été modifié ailleurs", "Un autre programme l'a changé depuis l'ouverture.",
+                                    "Annuler", "Remplacer quand même") != 1:
+            if suite:
+                suite(False)
+            return
+        self.ecrire(self.chemin, suite)
+
+    def demander_fichier(self, titre, ext):
+        d = Gtk.FileChooserNative.new(titre, self, Gtk.FileChooserAction.SAVE, "Enregistrer", "Annuler")
+        d.set_do_overwrite_confirmation(True)
+        dossier = self.dossier_choix or GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) or os.path.expanduser("~")
+        d.set_current_folder(dossier)
+        d.set_current_name(os.path.splitext(self.nom)[0] + "." + ext)
+        c = d.get_filename() if d.run() == Gtk.ResponseType.ACCEPT else None
+        d.destroy()
+        if c and not c.lower().endswith("." + ext):
+            c += "." + ext
+            if os.path.exists(c) and self.question("Ce fichier existe déjà", os.path.basename(c), "Annuler", "Remplacer") != 1:
+                c = None
+        return c
+
+    def enregistrer_sous(self, suite=None):
+        c = self.demander_fichier("Enregistrer le document", "odt")
+        if not c:
+            if suite:
+                suite(False)
+            return
+        if c != self.chemin:
+            self.copie_faite = False
+        self.ecrire(c, suite)
+
+    def exporter(self):
+        c = self.demander_fichier("Exporter en PDF", "pdf")
+        if not c:
+            return
+        if shutil.which("plume-convert") and (shutil.which("soffice") or shutil.which("libreoffice")):
+            # avec LibreOffice : en-têtes, notes et numéros de page compris
+            d = tempfile.mkdtemp(dir=self.tmp)
+            f = os.path.join(d, "doc.odt")
+
+            def ecrit(ok):
+                if ok:
+                    threading.Thread(target=convertit, daemon=True).start()
+
+            def convertit():
+                r = subprocess.run(["plume-convert", f, "--vers", "pdf", "--dans", d], capture_output=True, text=True)
+                err = r.stderr.strip()
+                try:
+                    shutil.copyfile(os.path.join(d, "doc.pdf"), c)
+                    err = ""
+                except OSError as e:
+                    err = err or e.strerror
+                GLib.idle_add(self.pdf_fini, c, err)
+            self.ecrire(f, ecrit, principal=False)
+            return
+        op = self.impression()
+        r = Gtk.PrintSettings()
+        import gettext
+        r.set_printer(gettext.dgettext("gtk30", "Print to File"))
+        r.set(Gtk.PRINT_SETTINGS_OUTPUT_URI, GLib.filename_to_uri(c))
+        r.set(Gtk.PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf")
+        op.set_print_settings(r)
+        rate = []
+        op.connect("failed", lambda _, e: rate.append(e.message))
+        op.connect("finished", lambda _: self.pdf_fini(c, rate[0] if rate else ""))
+        op.print_()
+        self.op = op
+
+    def pdf_fini(self, c, err):
+        if err or not os.path.exists(c):
+            self.alerte("Le PDF n'a pas été créé", err)
+        else:
+            self.js("avis(" + json.dumps("PDF créé : " + os.path.basename(c)).replace("<", "\\u003c") + ")")
+        return False
+
+    def impression(self):
+        op = WebKit2.PrintOperation.new(self.vue)
+        ps = Gtk.PageSetup()
+        pt = lambda v: v * 0.75
+        ps.set_paper_size(Gtk.PaperSize.new_custom("plume", "Plume", pt(self.p["w"]), pt(self.p["h"]), Gtk.Unit.POINTS)
+                          if abs(self.p["w"] - 793.7) > 2 or abs(self.p["h"] - 1122.5) > 2 else Gtk.PaperSize.new("iso_a4"))
+        ps.set_top_margin(pt(self.p["t"]), Gtk.Unit.POINTS)
+        ps.set_bottom_margin(pt(self.p["b"]), Gtk.Unit.POINTS)
+        ps.set_left_margin(pt(self.p["l"]), Gtk.Unit.POINTS)
+        ps.set_right_margin(pt(self.p["r"]), Gtk.Unit.POINTS)
+        op.set_page_setup(ps)
+        return op
+
+    def imprimer(self):
+        self.op = self.impression()
+        self.op.run_dialog(self)
+
+    # ------------------------------------------------------------ copie de secours, fermeture
+
+    def secourir(self):
+        if self.tmp is None:
+            return False
+        if self.modifie and not self.occupe and getattr(self, "v_secours", None) != self.version:
+            self.occupe = True
+            os.makedirs(os.path.dirname(self.secours), mode=0o700, exist_ok=True)
+            v = self.version
+
+            def fini(ok):
+                self.occupe = False
+                if self.tmp is None or not self.modifie:    # enregistré ou fermé entre-temps
+                    self.oublier_secours()
+                elif ok:
+                    self.v_secours = v
+                    with open(self.secours + ".json", "w") as f:
+                        json.dump({"pid": os.getpid(), "chemin": self.chemin, "nom": self.nom}, f)
+            self.ecrire(self.secours + ".odt", fini, principal=False)
+        return True
+
+    def oublier_secours(self):
+        for e in (".json", ".odt"):
+            try:
+                os.unlink(self.secours + e)
+            except OSError:
+                pass
+
+    def fermer(self, *_):
+        if not self.modifie:
+            return False
+        r = self.question(f"Enregistrer « {self.nom} » ?", "Les modifications seront perdues sinon.", "Ne pas enregistrer", "Annuler", "Enregistrer")
+        if r == 0:
+            return False
+        if r == 2:
+            self.enregistrer(lambda ok: ok and not self.modifie and self.destroy())
+        return True
+
+    def detruit(self, *_):
+        self.oublier_secours()
+        if self.tmp:
+            shutil.rmtree(self.tmp, ignore_errors=True)
+            self.tmp = None
+
+    def recuperer(self):
+        """documents laissés par un plantage"""
+        d = os.path.join(DONNEES, "recuperation")
+        for n in sorted(os.listdir(d)) if os.path.isdir(d) else ():
+            if not n.endswith(".json"):
+                continue
+            base = os.path.join(d, n[:-5])
+            try:
+                with open(base + ".json") as f:
+                    m = json.load(f)
+                with open(f"/proc/{int(m['pid'])}/cmdline", "rb") as f:
+                    if b"plume-ecrire" in f.read():
+                        continue        # encore ouvert dans une autre fenêtre
+            except (FileNotFoundError, ProcessLookupError):
+                pass
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if not os.path.exists(base + ".odt"):
+                os.unlink(base + ".json")
+                continue
+            r = self.question(f"Récupérer « {m.get('nom')} » ?", "Plume Écrire s'est arrêté sans enregistrer ce document.", "Plus tard", "Jeter", "Récupérer")
+            if r == 2 and self.lire(base + ".odt"):
+                self.chemin, self.nom, self.dossier_choix = None, str(m.get("nom") or "Récupéré.odt"), None
+                if m.get("chemin"):
+                    self.dossier_choix = os.path.dirname(m["chemin"])
+                self.modifie = True
+                self.version += 1
+                self.titre()
+                # le vieux secours part seulement quand le nôtre existe
+                self.secours = base
+                return False
+            if r == 1:
+                for e in (".json", ".odt"):
+                    if os.path.exists(base + e):
+                        os.unlink(base + e)
+        return False
+
+
+class App(Gtk.Application):
+    def __init__(self, fichier):
+        super().__init__(application_id="org.plume.ecrire", flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.fichier = fichier
+
+    def do_activate(self):
+        st = Gtk.CssProvider()
+        st.load_from_data(f"@define-color plume {accent()};\n{CSS}".encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), st, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+        self.f = Fenetre(self, self.fichier)
+        self.f.present()
+        if not self.fichier:
+            GLib.timeout_add(600, self.f.recuperer)
+
+
+def main():
+    if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
+        print(__doc__.strip())
+        return 0
+    GLib.set_prgname("plume-ecrire")    # app_id Wayland, pour le dock
+    if not Gtk.init_check()[0]:
+        print("plume-ecrire : pas d'écran", file=sys.stderr)
+        return 1
+    return App(os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else None).run([])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

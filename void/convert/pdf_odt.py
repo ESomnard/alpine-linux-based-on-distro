@@ -97,7 +97,10 @@ def _famille(nom):
     nom = re.sub(r"^[A-Z]{6}\+", "", nom)
     base = re.split(r"[-,]", nom)[0]
     base = re.sub(r"(PSMT|PS|MT)$", "", base)
-    base = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", base)
+    if not base.startswith("DejaVu"):
+        base = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", base)
+    else:
+        base = re.sub(r"^DejaVu(?=\w)", "DejaVu ", base)
     return base or "Liberation Sans"
 
 

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Plume Écrire
+Comment=Traitement de texte : ouvrir et modifier des documents ODT
+Exec=plume-ecrire %f
+Icon=plume-ecrire
+Terminal=false
+Categories=Office;WordProcessor;
+MimeType=application/vnd.oasis.opendocument.text;
+Keywords=word;texte;odt;document;lettre;traitement;écrire;
