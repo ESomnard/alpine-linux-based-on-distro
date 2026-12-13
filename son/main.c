@@ -317,6 +317,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	setlocale(LC_ALL, "");
+	setlocale(LC_NUMERIC, "C"); /* « 0.30 » pour wpctl, pas « 0,30 » */
 	signal(SIGPIPE, SIG_IGN);
 
 	A.display = wl_display_connect(NULL);
