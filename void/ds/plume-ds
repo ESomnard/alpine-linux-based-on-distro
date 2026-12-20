@@ -1,0 +1,217 @@
+#!/usr/bin/python3
+"""Plume DS : choisit le jeu, attend le téléphone en Bluetooth et lance le moteur."""
+import array, io, os, signal, socket, subprocess, sys, urllib.request, zipfile
+import dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+UUID = "7d1f5c2e-3b64-4c0a-9a51-706c756d6564"  # le même que dans l'app Android
+ICI = os.path.dirname(os.path.realpath(__file__))
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "plume-ds")
+EXT_DS = (".nds", ".dsi", ".srl", ".ids")
+EXT_3DS = (".3ds", ".3dsx", ".cci", ".cxi", ".app", ".z3ds", ".zcci", ".zcxi", ".z3dsx", ".elf", ".axf")
+
+
+class Refus(dbus.DBusException):
+    _dbus_error_name = "org.bluez.Error.Rejected"
+
+
+class Profil(dbus.service.Object):
+    cacher = None
+
+    def __init__(self, bus, chemin, ctl):
+        super().__init__(bus, chemin)
+        self.ctl = ctl
+
+    @dbus.service.method("org.bluez.Profile1", in_signature="oha{sv}", out_signature="")
+    def NewConnection(self, appareil, fd, props):
+        fd = fd.take()
+        try:
+            self.ctl.sendmsg([b"F"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [fd]))])
+            print("Téléphone connecté", flush=True)
+            if self.cacher:
+                GLib.idle_add(self.cacher)
+        finally:
+            os.close(fd)
+
+    @dbus.service.method("org.bluez.Profile1", in_signature="o", out_signature="")
+    def RequestDisconnection(self, appareil):
+        pass
+
+    @dbus.service.method("org.bluez.Profile1", in_signature="", out_signature="")
+    def Release(self):
+        pass
+
+
+class Agent(dbus.service.Object):
+    """Demande confirmation à l'écran avant d'associer un téléphone."""
+    dlg = None
+
+    def __init__(self, bus, chemin):
+        super().__init__(bus, chemin)
+        self.bus = bus
+
+    def demander(self, appareil, texte, ok, ko):
+        try:
+            p = dbus.Interface(self.bus.get_object("org.bluez", appareil), "org.freedesktop.DBus.Properties")
+            nom = str(p.Get("org.bluez.Device1", "Alias"))
+        except dbus.DBusException:
+            nom = str(appareil)
+        self.fermer()
+        self.dlg = subprocess.Popen(["zenity", "--question", "--no-markup", "--title=Plume DS", f"--text=Associer « {nom} » ?\n{texte}"])
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, self.dlg.pid,
+                             lambda pid, statut: ok() if os.waitstatus_to_exitcode(statut) == 0 else ko(Refus("refusé")))
+
+    def fermer(self):
+        if self.dlg:
+            try:
+                os.kill(self.dlg.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            self.dlg = None
+
+    @dbus.service.method("org.bluez.Agent1", in_signature="ou", out_signature="", async_callbacks=("ok", "ko"))
+    def RequestConfirmation(self, appareil, code, ok, ko):
+        self.demander(appareil, f"Le téléphone doit afficher le code {code:06d}", ok, ko)
+
+    @dbus.service.method("org.bluez.Agent1", in_signature="o", out_signature="", async_callbacks=("ok", "ko"))
+    def RequestAuthorization(self, appareil, ok, ko):
+        self.demander(appareil, "", ok, ko)
+
+    @dbus.service.method("org.bluez.Agent1", in_signature="os", out_signature="")
+    def AuthorizeService(self, appareil, uuid):
+        # Android peut aussi proposer ses propres services : seul le nôtre est accepté
+        if uuid.lower() != UUID:
+            raise Refus("service non utilisé")
+
+    @dbus.service.method("org.bluez.Agent1", in_signature="", out_signature="")
+    def Cancel(self):
+        self.fermer()
+
+    @dbus.service.method("org.bluez.Agent1", in_signature="", out_signature="")
+    def Release(self):
+        pass
+
+
+def bluetooth(ctl):
+    """Publie le service Bluetooth et renvoie la fonction qui remet tout comme avant."""
+    bus = dbus.SystemBus()
+    objets = dbus.Interface(bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager").GetManagedObjects()
+    chemin = next((c for c, i in objets.items() if "org.bluez.Adapter1" in i), None)
+    if not chemin:
+        raise RuntimeError("aucun adaptateur Bluetooth")
+    props = dbus.Interface(bus.get_object("org.bluez", chemin), "org.freedesktop.DBus.Properties")
+    lire = lambda n: props.Get("org.bluez.Adapter1", n)
+    ecrire = lambda n, v: props.Set("org.bluez.Adapter1", n, v)
+    racine = bus.get_object("org.bluez", "/org/bluez")
+    gere = dbus.Interface(racine, "org.bluez.ProfileManager1")
+    agents = dbus.Interface(racine, "org.bluez.AgentManager1")
+    bus._plume = (Profil(bus, "/plume/ds/profil", ctl), Agent(bus, "/plume/ds/agent"))
+    gere.RegisterProfile("/plume/ds/profil", UUID, dbus.Dictionary({
+        "Name": "Plume DS", "Role": "server", "Channel": dbus.UInt16(22),
+        "RequireAuthentication": True, "RequireAuthorization": False}, signature="sv"))
+    agents.RegisterAgent("/plume/ds/agent", "DisplayYesNo")
+    agents.RequestDefaultAgent("/plume/ds/agent")
+    avant = {n: lire(n) for n in ("Powered", "Pairable", "Discoverable", "DiscoverableTimeout")}
+    ecrire("Powered", True)
+    ecrire("DiscoverableTimeout", dbus.UInt32(0))
+    ecrire("Pairable", True)
+    ecrire("Discoverable", True)
+
+    def cacher():
+        try:
+            ecrire("Discoverable", False)
+            ecrire("Pairable", False)
+        except dbus.DBusException as e:
+            print(f"Bluetooth : {e.get_dbus_message()}", file=sys.stderr)
+        return False
+    bus._plume[0].cacher = cacher
+    print(f"Bluetooth prêt. Nom du PC : {lire('Alias')}", flush=True)
+
+    def ranger():
+        for n in ("Discoverable", "Pairable", "DiscoverableTimeout", "Powered"):
+            try:
+                ecrire(n, avant[n])
+            except dbus.DBusException as e:
+                print(f"Bluetooth ({n}) : {e.get_dbus_message()}", file=sys.stderr)
+    return ranger
+
+
+def erreur(texte):
+    print(texte, file=sys.stderr)
+    subprocess.run(["zenity", "--error", "--no-markup", "--title=Plume DS", f"--text={texte}"], stderr=subprocess.DEVNULL)
+
+
+def telecharger(coeur):
+    """Premier lancement : télécharge le cœur d'émulation (melonDS DS ou Azahar) depuis libretro."""
+    nom = os.path.basename(coeur)
+    url = f"https://buildbot.libretro.com/nightly/linux/x86_64/latest/{nom}.zip"
+    attente = subprocess.Popen(["zenity", "--progress", "--pulsate", "--no-cancel", "--auto-close", "--title=Plume DS",
+                                f"--text=Premier lancement : téléchargement de {nom.split('_')[0]}…"], stdin=subprocess.PIPE)
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r:
+            donnees = r.read()
+        os.makedirs(os.path.dirname(coeur), exist_ok=True)
+        zipfile.ZipFile(io.BytesIO(donnees)).extract(nom, os.path.dirname(coeur))
+        return True
+    except (OSError, zipfile.BadZipFile, KeyError) as e:
+        attente.terminate()
+        erreur(f"Impossible de télécharger {nom} ({e}). Vérifie la connexion internet.")
+        return False
+    finally:
+        if attente.poll() is None:
+            attente.stdin.close()
+            attente.terminate()
+
+
+def main():
+    args = sys.argv[1:]
+    sans_bt = "--sans-bluetooth" in args
+    args = [a for a in args if a != "--sans-bluetooth"]
+    rom = next((a for a in args if a.lower().endswith(EXT_DS + EXT_3DS)), None)
+    if not rom:
+        filtre = " ".join("*" + e + " *" + e.upper() for e in EXT_DS + EXT_3DS)
+        r = subprocess.run(["zenity", "--file-selection", "--title=Choisis un jeu DS ou 3DS", f"--file-filter=Jeux DS / 3DS | {filtre}"],
+                           capture_output=True, text=True)
+        rom = r.stdout.strip()
+        if not rom:
+            return 1
+        args.append(rom)
+    if not os.path.isfile(rom):
+        erreur(f"Jeu introuvable : {rom}")
+        return 1
+    coeur = os.path.join(DATA, "cores", "melondsds_libretro.so" if rom.lower().endswith(EXT_DS) else "azahar_libretro.so")
+    moteur = os.path.join(ICI, "pc", "plume-ds-moteur")
+    if not os.path.exists(coeur) and not telecharger(coeur):
+        return 1
+    for f, aide in ((moteur, "lance make pc"),):
+        if not os.path.exists(f):
+            erreur(f"Il manque {f} : {aide}")
+            return 1
+
+    DBusGMainLoop(set_as_default=True)
+    boucle = GLib.MainLoop()
+    ici, la = socket.socketpair()
+    ranger = None
+    if not sans_bt:
+        try:
+            ranger = bluetooth(ici)
+        except (dbus.DBusException, RuntimeError) as e:
+            print(f"Bluetooth indisponible ({e}) : jeu au clavier et à la souris", file=sys.stderr)
+    code = 1
+    try:
+        jeu = subprocess.Popen([moteur, "--core", coeur, "--controle", str(la.fileno()), *args], pass_fds=[la.fileno()])
+        la.close()
+        fin = []
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, jeu.pid, lambda pid, s: (fin.append(os.waitstatus_to_exitcode(s)), boucle.quit()))
+        for s in (signal.SIGINT, signal.SIGTERM):
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, s, lambda: (os.kill(jeu.pid, signal.SIGTERM), True)[1])
+        boucle.run()
+        code = fin[0]
+    finally:
+        if ranger:
+            ranger()
+    return code if code >= 0 else 1
+
+
+sys.exit(main())

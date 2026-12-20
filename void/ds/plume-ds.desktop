@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Plume DS
+Comment=Jeux DS et 3DS, l'écran du bas sur le téléphone
+Exec=plume-ds %f
+Icon=plume-ds
+Terminal=false
+Categories=Game;Emulator;
+StartupWMClass=plume-ds

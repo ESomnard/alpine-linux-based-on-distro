@@ -13,7 +13,7 @@ echo "==> Outils de compilation"
 xbps-install -Syu xbps >/dev/null 2>&1 || true
 xbps-install -Sy gcc make pkg-config wayland-devel wayland-protocols cairo-devel pango-devel \
 	libxkbcommon-devel gtk+3-devel pam-devel libvterm-devel librsvg-devel gdk-pixbuf-devel dejavu-fonts-ttf \
-	openssl openssl-devel qrencode-devel curl unzip >/dev/null
+	openssl openssl-devel qrencode-devel curl unzip SDL2-devel libjpeg-turbo-devel libglvnd-devel >/dev/null
 
 # clé de signature Void (créée une seule fois, gardée dans cles/, jamais publiée)
 KEY=$W/cles/plume-void.pem
@@ -80,6 +80,8 @@ EXTRA='install -m755 /tmp/b/INSTALL "$D/INSTALL"'
 paquet plume-connect void/connect "Plume Connect : le téléphone Android relié au PC (notifications, batterie, presse-papier, fichiers)" "$RT libssl3>=0 xdg-user-dirs>=0 wl-clipboard>=0 libnotify>=0"
 paquet plume-convert void/convert "Plume Convert : convertir des fichiers (documents, tableurs, présentations, PDF, images, sons, vidéos)" "python3>=0 python3-gobject>=0 python3-cairo>=0 gtk+3>=0 pango>=0 gdk-pixbuf>=0 poppler>=0 ffmpeg>=0 xdg-utils>=0" noarch
 paquet plume-ecrire void/ecrire "Plume Écrire : traitement de texte (documents ODT)" "python3>=0 python3-gobject>=0 gtk+3>=0 libwebkit2gtk41>=0 hunspell-fr_FR>=0 plume-convert>=0" noarch
+# Plume DS : pas dans plume-bureau, s'installe depuis la Logithèque (cœurs d'émulation téléchargés au premier lancement)
+paquet plume-ds void/ds "Plume DS : jeux DS et 3DS, l'écran du bas et les boutons sur le téléphone Android (Bluetooth)" "SDL2>=0 libjpeg-turbo>=0 librsvg>=0 cairo>=0 libglvnd>=0 python3-dbus>=0 python3-gobject>=0 zenity>=0 bluez>=0"
 paquet plume-taches void/taches "Gestionnaire des tâches : applications, processus, performances (Ctrl+Maj+Échap)" "$RT jq>=0 sway>=0"
 paquet plume-alimentation void/alimentation "Écran Éteindre, Redémarrer, Veille, Déconnexion, Verrouiller" "$RT"
 paquet plume-icones-bureau void/bureau "Fichiers du Bureau sur le bureau (ouvrir, renommer, corbeille…)" "$RT librsvg>=0 gdk-pixbuf>=0 xdg-utils>=0 wl-clipboard>=0"

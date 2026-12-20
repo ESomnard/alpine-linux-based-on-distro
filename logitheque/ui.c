@@ -29,10 +29,10 @@ static double HEADER_H = 64.0;
 #define STATUS_H 40.0
 #define MARGIN   24.0
 
-static const char *CATS[] = { "Internet", "Bureautique", "Multimédia", "Graphisme",
+static const char *CATS[] = { "Plume", "Internet", "Bureautique", "Multimédia", "Graphisme",
 			      "Jeux", "Développement", "Utilitaires", "Système" };
-static const char *CAT_GLYPH[] = { "◎", "▤", "▶", "▣", "◆", "⌘", "⚙", "◈" };
-static const uint32_t CAT_COL[] = { 0x4fb8e0, C_OK, C_PURP, C_PINK, C_WARN, C_CYAN, 0x9fe4ff, C_MUTED };
+static const char *CAT_GLYPH[] = { "✦", "◎", "▤", "▶", "▣", "◆", "⌘", "⚙", "◈" };
+static const uint32_t CAT_COL[] = { 0xff9f43, 0x4fb8e0, C_OK, C_PURP, C_PINK, C_WARN, C_CYAN, 0x9fe4ff, C_MUTED };
 #define NCATS (int)(sizeof CATS / sizeof CATS[0])
 
 /* paquets dont Plume a besoin : jamais proposés à la suppression */
@@ -320,6 +320,8 @@ static void load_protected(void)
 static bool is_protected(const char *name)
 {
 	load_protected();
+	if (!strcmp(name, "plume-ds"))
+		return false; /* appli Plume en option (Logithèque), pas une pièce du bureau */
 	char k[160];
 	snprintf(k, sizeof k, " %s ", name);
 	static const char *prefixes[] = { "linux-", "alpine-", "apk-", "musl", "busybox", "openrc", "ca-certificates",
@@ -459,6 +461,14 @@ static double flathub_banner(cairo_t *cr, double x, double y, double w)
 	return 64 + 18;
 }
 
+static bool cat_has_entries(const char *cat)
+{
+	for (int i = 0; i < A.ncatalog; i++)
+		if (!strcmp(A.catalog[i].cat, cat))
+			return true;
+	return false;
+}
+
 static double view_explore(cairo_t *cr, double x, double y, double w)
 {
 	double y0 = y;
@@ -466,6 +476,8 @@ static double view_explore(cairo_t *cr, double x, double y, double w)
 	double cx = x;
 	for (int i = -1; i < NCATS; i++) {
 		const char *label = i < 0 ? "Tout" : CATS[i];
+		if (i >= 0 && !cat_has_entries(label))
+			continue; /* ex. « Plume » sur Alpine, où ces paquets n'existent pas */
 		char buf[64];
 		snprintf(buf, sizeof buf, "%s%s%s", i < 0 ? "" : CAT_GLYPH[i], i < 0 ? "" : " ", label);
 		double cw = 18 + 8.2 * (double)strlen(buf);
