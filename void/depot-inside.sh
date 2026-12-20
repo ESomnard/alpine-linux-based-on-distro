@@ -78,7 +78,7 @@ EXTRA='install -m755 /tmp/b/INSTALL "$D/INSTALL"'
 paquet plume-transfert void/transfert "Plume Transfert : envoyer de très gros fichiers entre le PC et le téléphone (reprise, chiffré)" "$RT libssl3>=0 libqrencode>=0 xdg-user-dirs>=0"
 EXTRA='install -m755 /tmp/b/INSTALL "$D/INSTALL"'
 paquet plume-connect void/connect "Plume Connect : le téléphone Android relié au PC (notifications, batterie, presse-papier, fichiers)" "$RT libssl3>=0 xdg-user-dirs>=0 wl-clipboard>=0 libnotify>=0"
-paquet plume-convert void/convert "Plume Convert : convertir des fichiers (PDF vers ODT, documents, images, sons, vidéos)" "python3>=0 python3-gobject>=0 python3-cairo>=0 gtk+3>=0 gdk-pixbuf>=0 poppler>=0 xdg-utils>=0" noarch
+paquet plume-convert void/convert "Plume Convert : convertir des fichiers (documents, tableurs, présentations, PDF, images, sons, vidéos)" "python3>=0 python3-gobject>=0 python3-cairo>=0 gtk+3>=0 pango>=0 gdk-pixbuf>=0 poppler>=0 ffmpeg>=0 xdg-utils>=0" noarch
 paquet plume-ecrire void/ecrire "Plume Écrire : traitement de texte (documents ODT)" "python3>=0 python3-gobject>=0 gtk+3>=0 libwebkit2gtk41>=0 hunspell-fr_FR>=0 plume-convert>=0" noarch
 paquet plume-taches void/taches "Gestionnaire des tâches : applications, processus, performances (Ctrl+Maj+Échap)" "$RT jq>=0 sway>=0"
 paquet plume-alimentation void/alimentation "Écran Éteindre, Redémarrer, Veille, Déconnexion, Verrouiller" "$RT"

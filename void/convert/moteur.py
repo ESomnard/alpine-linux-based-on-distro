@@ -1,4 +1,10 @@
-"""Plume Convert — quel outil pour quelle conversion, et la conversion elle-même."""
+"""Plume Convert — quel outil pour quelle conversion, et la conversion elle-même.
+
+Tout est fait ici, sans LibreOffice : documents (doc.py), tableurs (tableur.py), présentations
+(diapos.py, pptx_pdf.py), PDF vers ODT (pdf_odt.py), images (GdkPixbuf). Seuls les sons et vidéos
+passent par ffmpeg, et les PDF par poppler. Les très vieux formats Office (.doc, .xls, .ppt)
+demandent LibreOffice s'il est installé.
+"""
 import os
 import shutil
 import subprocess
@@ -14,13 +20,15 @@ IMAGE = ("png", "jpg", "jpeg", "bmp", "tif", "tiff", "gif", "webp", "avif", "svg
 AUDIO = ("mp3", "ogg", "opus", "flac", "wav", "m4a", "aac", "wma")
 VIDEO = ("mp4", "mkv", "webm", "avi", "mov", "wmv", "flv", "mpg", "mpeg")
 
+ANCIENS = ("doc", "xls", "ppt")  # formats binaires d'avant 2007 : LibreOffice seulement
+
 # formats proposés, les plus utiles d'abord
 CIBLES = [
-    (("pdf",), ("odt", "docx", "txt", "html", "png", "jpg")),
-    (TEXTE, ("pdf", "odt", "docx", "rtf", "txt", "html")),
-    (TABLEUR, ("pdf", "ods", "xlsx", "csv")),
-    (DIAPOS, ("pdf", "odp", "pptx")),
-    (IMAGE, ("pdf", "png", "jpg", "tiff", "bmp")),
+    (("pdf",), ("odt", "docx", "rtf", "txt", "html", "png", "jpg")),
+    (TEXTE, ("pdf", "odt", "docx", "rtf", "txt", "html", "png", "jpg")),
+    (TABLEUR, ("pdf", "ods", "xlsx", "csv", "html", "odt", "docx", "png")),
+    (DIAPOS, ("pdf", "pptx", "odp", "png", "jpg", "odt", "docx", "txt", "html")),
+    (IMAGE, ("pdf", "png", "jpg", "tiff", "bmp", "odt", "docx")),
     (AUDIO, ("mp3", "ogg", "flac", "wav", "m4a")),
     (VIDEO, ("mp4", "mkv", "webm", "mp3")),
 ]
@@ -62,7 +70,8 @@ def _outil(cmd, quoi, sortie):
 def _office(entree, sortie, vers, d):
     office = shutil.which("soffice") or shutil.which("libreoffice")
     if not office:
-        raise Erreur("Cette conversion a besoin de LibreOffice : installe-le avec la Logithèque.")
+        moderne = {"doc": "DOCX", "xls": "XLSX", "ppt": "PPTX"}.get(extension(entree), "un format récent")
+        raise Erreur(f"Ancien format Office : enregistre-le d'abord en {moderne} (ou installe LibreOffice avec la Logithèque).")
     filtre = {"txt": "txt:Text (encoded):UTF8", "csv": "csv:Text - txt - csv (StarCalc):44,34,76,1",
               "html": "html:XHTML Writer File:UTF8" if extension(entree) not in TABLEUR else "html",
               "docx": "docx:MS Word 2007 XML"}.get(vers, vers)
@@ -122,10 +131,11 @@ def _media(entree, sortie, vers):
 def _pdf(entree, sortie, vers, d):
     if vers == "odt":
         return pdf_odt.convertir(entree, sortie)
-    if vers == "docx":
+    if vers in ("docx", "rtf"):
+        import doc
         odt = os.path.join(d, "doc.odt")
         av = pdf_odt.convertir(entree, odt)
-        _office(odt, sortie, "docx", d)
+        doc.ecrire(doc.lire_odt(odt), sortie, vers)
         return av
     if vers == "txt":
         _outil(["pdftotext", "-enc", "UTF-8", entree, sortie], "poppler", sortie)
@@ -134,6 +144,32 @@ def _pdf(entree, sortie, vers, d):
     if vers == "html":
         _outil(["pdftohtml", "-s", "-noframes", "-dataurls", "-q", entree, sortie], "poppler", sortie)
     return None
+
+
+def _maison(entree, e, sortie, vers):
+    """documents, tableurs et présentations, avec nos propres modules"""
+    titre = os.path.splitext(os.path.basename(entree))[0]
+    if e in TEXTE:
+        import doc
+        doc.ecrire(doc.lire(entree, e), sortie, vers, titre=titre)
+        return None
+    if e in TABLEUR:
+        import tableur
+        return tableur.convertir(entree, e, sortie, vers, titre)
+    if e == "pptx" and vers == "pdf":
+        import pptx_pdf  # rendu direct, le plus fidèle
+        return pptx_pdf.convertir(entree, sortie)
+    import diapos
+    return diapos.convertir(entree, e, sortie, vers)
+
+
+def _image_doc(entree, sortie, vers):
+    import doc
+    with open(entree, "rb") as f:
+        im = doc.image(f.read())
+    if im is None:
+        raise Erreur("Image illisible.")
+    doc.ecrire([doc.Para([doc.Run(image=im)], align="c")], sortie, vers)
 
 
 def _pdf_images(entree, vers, d):
@@ -177,12 +213,29 @@ def convertir(entree, vers, dossier=None):
             produits = _pdf_images(entree, vers, d)
         elif e == "pdf":
             av = _pdf(entree, sortie, vers, d)
+        elif e in IMAGE and vers in ("odt", "docx"):
+            _image_doc(entree, sortie, vers)
         elif e in IMAGE:
             _image(entree, sortie, vers)
         elif e in AUDIO + VIDEO:
             _media(entree, sortie, vers)
+        elif e in ANCIENS:
+            if vers in ("png", "jpg"):
+                pdf = os.path.join(d, "inter.pdf")
+                _office(entree, pdf, "pdf", d)
+                produits = _pdf_images(pdf, vers, d)
+            else:
+                _office(entree, sortie, vers, d)
+        elif vers in ("png", "jpg"):
+            # une image par page : on passe par un PDF
+            pdf = os.path.join(d, "inter.pdf")
+            av = _maison(entree, e, pdf, "pdf")
+            produits = _pdf_images(pdf, vers, d)
         else:
-            _office(entree, sortie, vers, d)
+            try:
+                av = _maison(entree, e, sortie, vers)
+            except (KeyError, IndexError, ValueError, AttributeError, TypeError, UnicodeError) as err:
+                raise Erreur(f"Fichier illisible ou d'un genre inattendu ({type(err).__name__}).")
         crees = []
         for i, p in enumerate(produits, 1):
             c = _libre(dossier, f"{nom} - page {i:0{len(str(len(produits)))}d}" if len(produits) > 1 else nom, vers)

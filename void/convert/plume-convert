@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """
-plume-convert — convertir des fichiers (PDF vers ODT, documents, images, sons, vidéos).
+plume-convert — convertir des fichiers (documents, tableurs, présentations, PDF, images, sons, vidéos), sans LibreOffice.
 
   plume-convert                         ouvre la fenêtre (glisser des fichiers dedans)
   plume-convert FICHIER…                ouvre la fenêtre avec ces fichiers
@@ -193,7 +193,7 @@ def fenetre(fichiers):
             depot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             depot.get_style_context().add_class("depot")
             depot.add(etiquette("Glisse tes fichiers ici", xalign=0.5))
-            depot.add(etiquette("PDF, documents, images, sons, vidéos", "doux", xalign=0.5))
+            depot.add(etiquette("Documents, tableurs, présentations, PDF, images, sons, vidéos", "doux", xalign=0.5))
             self.depot = depot
             boite.pack_start(depot, False, False, 0)
             self.liste = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -299,7 +299,7 @@ def fenetre(fichiers):
 
 
 def main():
-    p = argparse.ArgumentParser(prog="plume-convert", description="Convertir des fichiers (PDF vers ODT, documents, images, sons, vidéos).")
+    p = argparse.ArgumentParser(prog="plume-convert", description="Convertir des fichiers (documents, tableurs, présentations, PDF, images, sons, vidéos).")
     p.add_argument("fichiers", nargs="*")
     p.add_argument("--vers", metavar="FORMAT", help="format voulu (odt, pdf, png…) : convertit sans ouvrir de fenêtre")
     p.add_argument("--dans", metavar="DOSSIER", help="où mettre le résultat (par défaut : à côté du fichier)")

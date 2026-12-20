@@ -7,6 +7,10 @@ install:
 	install -Dm755 plume-convert $(DESTDIR)$(PREFIX)/bin/plume-convert
 	install -Dm644 moteur.py $(DESTDIR)$(PREFIX)/lib/plume-convert/moteur.py
 	install -Dm644 pdf_odt.py $(DESTDIR)$(PREFIX)/lib/plume-convert/pdf_odt.py
+	install -Dm644 pptx_pdf.py $(DESTDIR)$(PREFIX)/lib/plume-convert/pptx_pdf.py
+	install -Dm644 doc.py $(DESTDIR)$(PREFIX)/lib/plume-convert/doc.py
+	install -Dm644 tableur.py $(DESTDIR)$(PREFIX)/lib/plume-convert/tableur.py
+	install -Dm644 diapos.py $(DESTDIR)$(PREFIX)/lib/plume-convert/diapos.py
 	install -Dm644 plume-convert.desktop $(DESTDIR)$(PREFIX)/share/applications/plume-convert.desktop
 
 clean:
