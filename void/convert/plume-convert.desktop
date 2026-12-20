@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Plume Convert
-Comment=Convertir des fichiers : documents, tableurs, présentations, PDF, images, sons, vidéos
+Comment=Convertir des fichiers (documents, tableurs, présentations, PDF, images, sons, vidéos) et des textes en audio
 Exec=plume-convert %F
 Icon=plume-convert
 Terminal=false
 Categories=Utility;
-Keywords=convertir;conversion;pdf;odt;docx;xlsx;ods;pptx;odp;csv;rtf;image;format;
+Keywords=convertir;conversion;pdf;odt;docx;xlsx;ods;pptx;odp;csv;rtf;image;format;audio;voix;mp3;lire;texte;tts;

@@ -78,7 +78,7 @@ EXTRA='install -m755 /tmp/b/INSTALL "$D/INSTALL"'
 paquet plume-transfert void/transfert "Plume Transfert : envoyer de très gros fichiers entre le PC et le téléphone (reprise, chiffré)" "$RT libssl3>=0 libqrencode>=0 xdg-user-dirs>=0"
 EXTRA='install -m755 /tmp/b/INSTALL "$D/INSTALL"'
 paquet plume-connect void/connect "Plume Connect : le téléphone Android relié au PC (notifications, batterie, presse-papier, fichiers)" "$RT libssl3>=0 xdg-user-dirs>=0 wl-clipboard>=0 libnotify>=0"
-paquet plume-convert void/convert "Plume Convert : convertir des fichiers (documents, tableurs, présentations, PDF, images, sons, vidéos)" "python3>=0 python3-gobject>=0 python3-cairo>=0 gtk+3>=0 pango>=0 gdk-pixbuf>=0 poppler>=0 ffmpeg>=0 xdg-utils>=0" noarch
+paquet plume-convert void/convert "Plume Convert : convertir des fichiers (documents, tableurs, présentations, PDF, images, sons, vidéos) et des textes en audio" "python3>=0 python3-gobject>=0 python3-cairo>=0 gtk+3>=0 pango>=0 gdk-pixbuf>=0 poppler>=0 ffmpeg>=0 xdg-utils>=0" noarch
 paquet plume-ecrire void/ecrire "Plume Écrire : traitement de texte (documents ODT)" "python3>=0 python3-gobject>=0 gtk+3>=0 libwebkit2gtk41>=0 hunspell-fr_FR>=0 plume-convert>=0" noarch
 # Plume DS : pas dans plume-bureau, s'installe depuis la Logithèque (cœurs d'émulation téléchargés au premier lancement)
 paquet plume-ds void/ds "Plume DS : jeux DS et 3DS, l'écran du bas et les boutons sur le téléphone Android (Bluetooth)" "SDL2>=0 libjpeg-turbo>=0 librsvg>=0 cairo>=0 libglvnd>=0 python3-dbus>=0 python3-gobject>=0 zenity>=0 bluez>=0"

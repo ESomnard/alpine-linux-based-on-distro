@@ -7,7 +7,7 @@
 # --- Plume : les applications faites pour Plume Linux ---
 Plume Transfert | Plume | plume-transfert | | | Envoyer de très gros fichiers entre le PC et le téléphone (reprise, chiffré)
 Plume Connect | Plume | plume-connect | | | Le téléphone Android relié au PC : notifications, batterie, presse-papier, fichiers
-Plume Convert | Plume | plume-convert | | | Convertir documents, tableurs, PDF, images, sons et vidéos
+Plume Convert | Plume | plume-convert | | | Convertir documents, tableurs, PDF, images, sons et vidéos ; textes en audio
 Plume Écrire | Plume | plume-ecrire | | | Traitement de texte (documents ODT)
 Plume Capture | Plume | plume-capture | | | Capture d'écran : zone, fenêtre, écran, forme libre, vidéo
 Gestionnaire des tâches | Plume | plume-taches | | | Applications, processus et performances (Ctrl+Maj+Échap)

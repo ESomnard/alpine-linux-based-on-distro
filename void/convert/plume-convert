@@ -4,6 +4,7 @@ plume-convert — convertir des fichiers (documents, tableurs, présentations, P
 
   plume-convert                         ouvre la fenêtre (glisser des fichiers dedans)
   plume-convert FICHIER…                ouvre la fenêtre avec ces fichiers
+  plume-convert --audio [TEXTE]         ouvre « Texte en audio » (lire un texte avec Piper, hors ligne)
   plume-convert FICHIER… --vers odt [--dans DOSSIER]    sans fenêtre
 """
 import argparse
@@ -15,6 +16,7 @@ import threading
 ICI = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, ICI if os.path.exists(os.path.join(ICI, "moteur.py")) else os.path.join(ICI, "../lib/plume-convert"))
 import moteur
+import parole
 
 
 def en_ligne(fichiers, vers, dossier):
@@ -70,10 +72,21 @@ button.principal:hover { background: alpha(@plume, .45); }
 button.plat:disabled { opacity: .35; }
 menu, .menu { background: #08131d; color: white; }
 menuitem:hover { background: alpha(@plume, .3); }
+.cote { background: #08131d; border-right: 1px solid alpha(@plume, .2); padding: 10px 0; }
+.cote row { padding: 10px 14px; margin: 2px 8px; border-radius: 8px; color: #9fc3d6; }
+.cote row:hover { background: alpha(@plume, .1); }
+.cote row:selected { background: alpha(@plume, .24); color: #ffffff; }
+.titre { font-size: 17px; font-weight: bold; }
+textview, textview text { background: transparent; color: #ffffff; caret-color: @plume; font-size: 14px; }
+scale highlight { background: @plume; }
+scale trough { background: alpha(white, .12); }
+progressbar progress { background: @plume; }
+progressbar trough { background: alpha(white, .1); }
+check:checked { background-color: @plume; }
 """
 
 
-def fenetre(fichiers):
+def fenetre(fichiers, audio=False):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
@@ -154,6 +167,172 @@ def fenetre(fichiers):
                 quoi = os.path.basename(crees[0]) if len(crees) == 1 else f"{len(crees)} images"
                 self.poser("fini", av or f"✓ {quoi}", "attention" if av else "ok")
 
+    class PageAudio(Gtk.Box):
+        """écrire ou ouvrir un texte, choisir les voix et la vitesse, créer un MP3 (Piper, hors ligne)"""
+
+        def __init__(self, app):
+            super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=20)
+            self.app, self.source, self.cree, self.travail = app, None, None, False
+            self.add(etiquette("Texte en audio", "titre"))
+            self.add(etiquette("Écris un texte ou ouvre un fichier (TXT, PDF, ODT, DOCX…), une phrase par ligne. "
+                               "Les voix marchent sans Internet.", "doux", wrap=True))
+
+            self.vue = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=12, right_margin=12,
+                                    top_margin=10, bottom_margin=10)
+            self.tampon = self.vue.get_buffer()
+            self.tampon.connect("changed", lambda _: self.maj())
+            defile = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            defile.get_style_context().add_class("carte")
+            defile.add(self.vue)
+            self.pack_start(defile, True, True, 0)
+
+            ligne = Gtk.Box(spacing=8)
+            ligne.pack_start(bouton("Ouvrir un fichier…", self.choisir), False, False, 0)
+            ligne.pack_start(bouton("Effacer", lambda: self.tampon.set_text("")), False, False, 0)
+            self.compte = etiquette("", "doux")
+            ligne.pack_end(self.compte, False, False, 0)
+            self.add(ligne)
+
+            g = Gtk.Grid(column_spacing=12, row_spacing=10)
+            noms = [v[0] for v in parole.VOIX]
+
+            def combo(actif):
+                c = Gtk.ComboBoxText(hexpand=True)
+                for n in noms:
+                    c.append_text(n)
+                c.set_active(actif)
+                c.connect("changed", lambda _: self.maj())
+                return c
+
+            g.attach(etiquette("Voix", "doux"), 0, 0, 1, 1)
+            self.voix1 = combo(0)
+            g.attach(self.voix1, 1, 0, 1, 1)
+            self.dialogue = Gtk.CheckButton(label="Dialogue à deux voix (une ligne sur deux)")
+            self.dialogue.connect("toggled", lambda _: self.maj())
+            g.attach(self.dialogue, 2, 0, 2, 1)
+            self.lab2 = etiquette("Deuxième voix", "doux")
+            g.attach(self.lab2, 0, 1, 1, 1)
+            self.voix2 = combo(1)
+            g.attach(self.voix2, 1, 1, 1, 1)
+
+            g.attach(etiquette("Vitesse", "doux"), 0, 2, 1, 1)
+            self.vitesse = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -50, 100, 10)
+            self.vitesse.set_value(0)
+            self.vitesse.set_draw_value(False)
+            for v, t in ((-50, "lent"), (0, "normal"), (100, "rapide")):
+                self.vitesse.add_mark(v, Gtk.PositionType.BOTTOM, t)
+            self.vitesse.connect("value-changed", lambda _: self.maj())
+            g.attach(self.vitesse, 1, 2, 2, 1)
+            self.lab_vitesse = etiquette("", "doux")
+            g.attach(self.lab_vitesse, 3, 2, 1, 1)
+
+            self.cyr = Gtk.CheckButton(label="Ignorer le texte en cyrillique (traduction sur la même ligne)")
+            self.cyr.connect("toggled", lambda _: self.maj())
+            g.attach(self.cyr, 0, 3, 3, 1)
+            self.format = Gtk.ComboBoxText(halign=Gtk.Align.END)
+            self.format.append("mp3", "MP3")
+            self.format.append("wav", "WAV")
+            self.format.set_active_id("mp3")
+            g.attach(self.format, 3, 3, 1, 1)
+            self.add(g)
+
+            bas = Gtk.Box(spacing=10)
+            self.info = etiquette("", "doux", ellipsize=Pango.EllipsizeMode.END)
+            bas.pack_start(self.info, True, True, 0)
+            self.roue = Gtk.Spinner(no_show_all=True)
+            bas.pack_start(self.roue, False, False, 0)
+            self.ouvrir = bouton("Ouvrir", self.montrer)
+            self.ouvrir.set_no_show_all(True)
+            self.go = bouton("Créer l'audio", self.creer, "principal")
+            bas.pack_end(self.go, False, False, 0)
+            bas.pack_end(self.ouvrir, False, False, 0)
+            self.add(bas)
+            self.maj()
+
+        def lignes(self):
+            debut, fin = self.tampon.get_bounds()
+            return parole.repliques(self.tampon.get_text(debut, fin, False), self.cyr.get_active())
+
+        def maj(self):
+            n = len(self.lignes())
+            self.compte.set_text(f"{n} ligne{'s' if n > 1 else ''}" if n else "")
+            d = self.dialogue.get_active()
+            self.voix2.set_sensitive(d)
+            self.lab2.set_sensitive(d)
+            v = int(self.vitesse.get_value())
+            self.lab_vitesse.set_text("normale" if v == 0 else f"{v:+d} %")
+            self.go.set_sensitive(n > 0 and not self.travail)
+
+        def poser(self, texte, classe="doux"):
+            ctx = self.info.get_style_context()
+            for c in ("doux", "ok", "attention", "erreur"):
+                ctx.remove_class(c)
+            ctx.add_class(classe)
+            self.info.set_text(texte)
+            self.info.set_tooltip_text(texte)
+
+        def choisir(self):
+            d = Gtk.FileChooserNative.new("Texte à lire", self.app.win, Gtk.FileChooserAction.OPEN, "Ouvrir", "Annuler")
+            if d.run() == Gtk.ResponseType.ACCEPT:
+                self.charger(d.get_filename())
+            d.destroy()
+
+        def charger(self, chemin):
+            try:
+                self.tampon.set_text(parole.texte_de(chemin))
+                self.source = chemin
+                self.poser(f"Ouvert : {os.path.basename(chemin)}")
+            except Exception as e:
+                self.poser(str(e) or type(e).__name__, "erreur")
+
+        def creer(self):
+            fmt = self.format.get_active_id()
+            d = Gtk.FileChooserNative.new("Enregistrer l'audio", self.app.win, Gtk.FileChooserAction.SAVE, "Enregistrer", "Annuler")
+            d.set_do_overwrite_confirmation(True)
+            nom = os.path.splitext(os.path.basename(self.source))[0] if self.source else "texte"
+            d.set_current_name(f"{nom}.{fmt}")
+            d.set_current_folder(os.path.dirname(self.source) if self.source else os.path.expanduser("~"))
+            ok = d.run() == Gtk.ResponseType.ACCEPT
+            sortie = d.get_filename()
+            d.destroy()
+            if not ok or not sortie:
+                return
+            if not sortie.lower().endswith("." + fmt):
+                sortie += "." + fmt
+            voix = [self.voix1.get_active()] + ([self.voix2.get_active()] if self.dialogue.get_active() else [])
+            vitesse = 1 + self.vitesse.get_value() / 100
+            self.travail = True
+            self.ouvrir.hide()
+            self.roue.show()
+            self.roue.start()
+            self.poser("Préparation…")
+            self.maj()
+            threading.Thread(target=self.fil, args=(self.lignes(), voix, sortie, vitesse), daemon=True).start()
+
+        def fil(self, lignes, voix, sortie, vitesse):
+            err = None
+            try:
+                parole.creer(lignes, voix, sortie, vitesse, progres=lambda t: GLib.idle_add(self.poser, t))
+            except Exception as e:
+                err = str(e) or type(e).__name__
+            GLib.idle_add(self.fini, sortie, voix, err)
+
+        def fini(self, sortie, voix, err):
+            self.travail = False
+            self.roue.stop()
+            self.roue.hide()
+            if err:
+                self.poser(err, "erreur")
+            else:
+                self.cree = sortie
+                self.poser(f"✓ {os.path.basename(sortie)} — à citer si tu le publies : {parole.credits(voix)}", "ok")
+                self.ouvrir.show()
+            self.maj()
+
+        def montrer(self):
+            subprocess.Popen(["xdg-open", self.cree], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     class App(Gtk.Application):
         def __init__(self):
             super().__init__(application_id="org.plume.convert", flags=Gio.ApplicationFlags.HANDLES_OPEN)
@@ -168,7 +347,12 @@ def fenetre(fichiers):
 
         def do_open(self, fichiers, n, indice):
             self.do_activate()
-            self.ajouter([f.get_path() for f in fichiers if f.get_path()])
+            chemins = [f.get_path() for f in fichiers if f.get_path()]
+            if self.sur_audio():
+                if chemins:
+                    self.audio.charger(chemins[0])
+            else:
+                self.ajouter(chemins)
 
         def construire(self):
             style = Gtk.CssProvider()
@@ -186,7 +370,10 @@ def fenetre(fichiers):
                 b.connect("clicked", lambda _, f=clic: f())
                 pastilles.add(b)
             barre.pack_start(pastilles)
-            barre.pack_end(bouton("Choisir des fichiers", self.choisir))
+            self.bouton_choisir = bouton("Choisir des fichiers", self.choisir)
+            self.bouton_choisir.set_no_show_all(True)
+            self.bouton_choisir.show()
+            barre.pack_end(self.bouton_choisir)
             w.set_titlebar(barre)
 
             boite = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=20)
@@ -208,7 +395,30 @@ def fenetre(fichiers):
             bas.pack_end(self.go, False, False, 0)
             bas.pack_end(self.vider, False, False, 0)
             boite.pack_start(bas, False, False, 0)
-            w.add(boite)
+
+            # barre latérale : convertir des fichiers, ou transformer un texte en audio
+            self.pile = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+            self.pile.add_named(boite, "fichiers")
+            self.audio = PageAudio(self)
+            self.pile.add_named(self.audio, "audio")
+            cote = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
+            cote.get_style_context().add_class("cote")
+            for nom, icone, texte in (("fichiers", "document-open-symbolic", "Convertir des fichiers"),
+                                      ("audio", "audio-volume-high-symbolic", "Texte en audio")):
+                r = Gtk.ListBoxRow()
+                r.nom = nom
+                b = Gtk.Box(spacing=10)
+                b.pack_start(Gtk.Image.new_from_icon_name(icone, Gtk.IconSize.MENU), False, False, 0)
+                b.pack_start(etiquette(texte), False, False, 0)
+                r.add(b)
+                cote.add(r)
+            cote.connect("row-selected", lambda _, r: r and self.aller(r.nom))
+            cote.select_row(cote.get_row_at_index(1 if audio else 0))
+            racine = Gtk.Box()
+            racine.pack_start(cote, False, False, 0)
+            racine.pack_start(self.pile, True, True, 0)
+            w.add(racine)
+            w.set_default_size(900, 620)
 
             w.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
             w.drag_dest_add_uri_targets()
@@ -219,6 +429,13 @@ def fenetre(fichiers):
             self.maj()
             w.show_all()
 
+        def aller(self, nom):
+            self.pile.set_visible_child_name(nom)
+            self.bouton_choisir.set_visible(nom == "fichiers")
+
+        def sur_audio(self):
+            return self.pile.get_visible_child_name() == "audio"
+
         def reduire(self):
             subprocess.Popen(["swaymsg", "-q", f"[pid={os.getpid()}] move scratchpad"])
 
@@ -228,7 +445,7 @@ def fenetre(fichiers):
         def touche(self, _, ev):
             if ev.state & Gdk.ModifierType.CONTROL_MASK:
                 if ev.keyval == Gdk.KEY_o:
-                    self.choisir()
+                    self.audio.choisir() if self.sur_audio() else self.choisir()
                 elif ev.keyval in (Gdk.KEY_q, Gdk.KEY_w):
                     self.win.close()
                 else:
@@ -237,7 +454,12 @@ def fenetre(fichiers):
             return False
 
         def depose(self, _w, _ctx, _x, _y, donnees, _i, _t):
-            self.ajouter([f.get_path() for f in map(Gio.File.new_for_uri, donnees.get_uris()) if f.get_path()])
+            chemins = [f.get_path() for f in map(Gio.File.new_for_uri, donnees.get_uris()) if f.get_path()]
+            if self.sur_audio():
+                if chemins:
+                    self.audio.charger(chemins[0])
+            else:
+                self.ajouter(chemins)
 
         def choisir(self):
             d = Gtk.FileChooserNative.new("Fichiers à convertir", self.win, Gtk.FileChooserAction.OPEN, "Ajouter", "Annuler")
@@ -303,12 +525,13 @@ def main():
     p.add_argument("fichiers", nargs="*")
     p.add_argument("--vers", metavar="FORMAT", help="format voulu (odt, pdf, png…) : convertit sans ouvrir de fenêtre")
     p.add_argument("--dans", metavar="DOSSIER", help="où mettre le résultat (par défaut : à côté du fichier)")
+    p.add_argument("--audio", action="store_true", help="ouvrir « Texte en audio » (lire un texte, hors ligne)")
     a = p.parse_args()
     if a.vers:
         if not a.fichiers:
             p.error("il manque le fichier à convertir")
         return en_ligne(a.fichiers, a.vers, a.dans)
-    return fenetre(a.fichiers)
+    return fenetre(a.fichiers, a.audio)
 
 
 if __name__ == "__main__":
