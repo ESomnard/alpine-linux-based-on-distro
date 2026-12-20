@@ -31,6 +31,12 @@ if [ "${1:-}" = --verifier ]; then
 	if [ "$(findmnt -no FSTYPE / 2>/dev/null)" = btrfs ] && command -v plume-retour >/dev/null; then
 		plume-retour nettoyer >/dev/null 2>&1 || true
 	fi
+	# corbeilles : ce qui y est depuis plus de 7 jours est supprimé
+	if command -v plume-corbeille >/dev/null; then
+		for h in /home/*; do
+			[ -d "$h/.local/share/Trash" ] && HOME=$h plume-corbeille --auto >/dev/null 2>&1 || true
+		done
+	fi
 	exit 0
 fi
 

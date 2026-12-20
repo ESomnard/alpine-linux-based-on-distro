@@ -2,9 +2,25 @@
 # Plume (Void) — la corbeille (au bout du dock).
 #   plume-corbeille            l'ouvrir dans Fichiers
 #   plume-corbeille --vider    la vider (après confirmation)
+#   plume-corbeille --auto     supprime ce qui est dans la corbeille depuis plus de 7 jours
+#                              (fait tout seul par plume-maj --verifier, toutes les 6 h)
 set -u
 T="$HOME/.local/share/Trash"
 case "${1:-}" in
+--auto)
+	# date du .trashinfo = moment où l'élément a été mis à la corbeille
+	[ -d "$T/info" ] || exit 0
+	find "$T/info" -maxdepth 1 -name '*.trashinfo' -mtime +"$((${PLUME_CORBEILLE_JOURS:-7} - 1))" 2>/dev/null |
+		while IFS= read -r i; do
+			n=$(basename "$i" .trashinfo)
+			rm -rf "$T/files/$n" && rm -f "$i"
+		done
+	# éléments sans .trashinfo (corbeille abîmée) : supprimés aussi quand ils sont vieux
+	find "$T/files" -mindepth 1 -maxdepth 1 -mtime +"$((${PLUME_CORBEILLE_JOURS:-7} - 1))" 2>/dev/null |
+		while IFS= read -r f; do
+			[ -e "$T/info/$(basename "$f").trashinfo" ] || rm -rf "$f"
+		done
+	;;
 --vider)
 	n=$(ls -A "$T/files" 2>/dev/null | wc -l)
 	if [ "$n" -eq 0 ]; then
