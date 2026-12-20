@@ -5,6 +5,8 @@
 #   sudo plume-retour restaurer N         remet le système dans l'état de l'instantané N
 #                                         (tes fichiers personnels, /home, ne bougent pas), puis redémarrage
 #   sudo plume-retour supprimer N
+#   sudo plume-retour nettoyer           supprime les instantanés automatiques de plus de 7 jours
+#                                         (fait tout seul par plume-maj --verifier, toutes les 6 h)
 #   sudo plume-retour --disque /dev/sdX3 restaurer N   depuis la clé USB live, si Plume ne démarre plus
 #                                         (disque chiffré : d'abord « sudo cryptsetup open /dev/sdX4 plume »,
 #                                          puis --disque /dev/mapper/plume)
@@ -16,6 +18,7 @@
 # Si /boot est séparé (disque chiffré), son contenu est sauvegardé avec l'instantané et remis aussi.
 set -eu
 GARDER=${PLUME_RETOUR_GARDER:-6}     # instantanés automatiques gardés
+JOURS=${PLUME_RETOUR_JOURS:-7}       # âge maximum d'un instantané automatique
 TOP=/run/plume-btrfs                 # racine du disque btrfs (sous-volume 5)
 DEV=""
 
@@ -114,6 +117,17 @@ restaurer() {
 	echo "Redémarre maintenant : sudo reboot"
 }
 
+nettoyer() {
+	# instantanés automatiques de plus de $JOURS jours (date du fichier info, écrit à la création)
+	racine_btrfs
+	for i in $(find "$TOP/@snapshots" -mindepth 2 -maxdepth 2 -name info -mtime +"$((JOURS - 1))" 2>/dev/null); do
+		grep -q '^AUTO=oui' "$i" || continue
+		d=$(dirname "$i")
+		btrfs -q subvolume delete "$d/racine" && rm -rf "${d:?}" && echo "Instantané ${d##*/} supprimé (plus de $JOURS jours)."
+	done
+	fin
+}
+
 supprimer() {
 	n=${1:?numéro}
 	racine_btrfs
@@ -130,5 +144,6 @@ creer) creer "${2:-}" ;;
 --auto) creer "${2:-avant mise à jour}" auto ;;
 restaurer) restaurer "${2:-}" "${3:-}" ;;
 supprimer) supprimer "${2:-}" ;;
-*) echo "Usage : plume-retour [creer \"description\" | restaurer N | supprimer N] [--disque DEV]" >&2; exit 2 ;;
+nettoyer) nettoyer ;;
+*) echo "Usage : plume-retour [creer \"description\" | restaurer N | supprimer N | nettoyer] [--disque DEV]" >&2; exit 2 ;;
 esac
