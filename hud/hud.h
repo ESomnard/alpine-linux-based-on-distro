@@ -28,6 +28,7 @@
 
 #define HUD_MAX_ATTEMPTS 5
 #define HUD_LOCKOUT_SECONDS 30
+#define HUD_MAX_DOIGTS 5            /* doigts refusés avant que seul le mot de passe compte */
 #define HUD_LOG_MAX 8
 #define HUD_FPS 20
 
@@ -135,6 +136,10 @@ struct hud {
 	bool authenticating;
 	pid_t auth_pid;
 	int auth_fd;
+	/* empreinte digitale (verrou) : un doigt suffit, pendant que le mot de passe peut se taper */
+	pid_t doigt_pid;
+	int doigt_fd;               /* -1 : personne n'attend de doigt */
+	bool doigt_lance, doigt;    /* doigt : le lecteur attend, on le dit à l'écran */
 
 	struct sysinfo_hud sys;
 	double last_sys;
@@ -148,6 +153,7 @@ double now_s(void);
 void hud_log(struct hud *h, int kind, const char *fmt, ...);
 void hud_set_msg(struct hud *h, int kind, const char *fmt, ...);
 void hud_auth_done(struct hud *h, int result, const char *desc);
+void hud_doigt(struct hud *h, char quoi);
 
 /* sys.c */
 void sys_init(struct hud *h);
@@ -161,5 +167,7 @@ void draw_frame(struct hud *h, struct output *o, cairo_t *cr, int w, int h_px);
 /* auth.c */
 int auth_start(struct hud *h);
 void auth_finish(struct hud *h);
+void doigt_start(struct hud *h);
+void doigt_news(struct hud *h);
 
 #endif

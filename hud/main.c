@@ -61,7 +61,7 @@ static void default_msg(void)
 	if (H.mode == MODE_GREETER)
 		hud_set_msg(&H, MSG_NORMAL, "Identifiez-vous pour ouvrir une session");
 	else
-		hud_set_msg(&H, MSG_NORMAL, "Entrez votre mot de passe pour continuer");
+		hud_set_msg(&H, MSG_NORMAL, H.doigt ? "Mot de passe, ou doigt sur le lecteur" : "Entrez votre mot de passe pour continuer");
 }
 
 /* ------------------------------------------------------------------ */
@@ -707,6 +707,8 @@ void hud_auth_done(struct hud *h, int result, const char *desc)
 {
 	h->authenticating = false;
 	explicit_bzero(h->pw, sizeof h->pw);
+	if (h->unlocking) /* déjà ouvert par l'empreinte, pendant que le mot de passe se vérifiait */
+		return;
 	double t = now_s();
 	if (result == 0) {
 		hud_set_msg(h, MSG_OK, "ACCÈS AUTORISÉ");
@@ -736,6 +738,24 @@ void hud_auth_done(struct hud *h, int result, const char *desc)
 	}
 }
 
+/* nouvelles du lecteur d'empreintes (lettres : voir auth.c) */
+void hud_doigt(struct hud *h, char quoi)
+{
+	if (h->unlocking)
+		return;
+	h->doigt = quoi == 'A' || quoi == 'N';
+	if (quoi == 'O') {
+		hud_auth_done(h, 0, NULL);
+	} else if (quoi == 'N' || quoi == 'T') {
+		h->shake_start = now_s();
+		hud_log(h, MSG_ERR, quoi == 'N' ? "Empreinte refusée" : "Trop d'empreintes refusées — mot de passe obligatoire");
+		hud_set_msg(h, MSG_ERR, quoi == 'N' ? "Doigt non reconnu — réessayez, ou tapez le mot de passe"
+						    : "Trop d'essais au doigt : tapez le mot de passe");
+	} else if (h->msg_kind == MSG_NORMAL && !h->authenticating) {
+		default_msg();
+	}
+}
+
 static double last_tick;
 static bool in_lockout;
 
@@ -750,6 +770,8 @@ static void on_tick(void)
 		H.last_sys = t;
 	}
 	sys_animate(&H, dt);
+	if (H.locked && !H.doigt_lance) /* (après « -f », qui change de processus) */
+		doigt_start(&H);
 
 	if (t < H.locked_until) {
 		in_lockout = true;
@@ -816,7 +838,7 @@ int main(int argc, char **argv)
 		}
 	}
 	signal(SIGPIPE, SIG_IGN);
-	H.auth_fd = -1;
+	H.auth_fd = H.doigt_fd = -1;
 	wl_list_init(&H.outputs);
 
 	H.display = wl_display_connect(NULL);
@@ -891,13 +913,14 @@ int main(int argc, char **argv)
 			H.exit_code = 1;
 			break;
 		}
-		struct pollfd fds[4] = {
+		struct pollfd fds[5] = { /* un fd de -1 est ignoré */
 			{ .fd = wl_display_get_fd(H.display), .events = POLLIN },
 			{ .fd = tick_fd, .events = POLLIN },
 			{ .fd = H.repeat_fd, .events = POLLIN },
 			{ .fd = H.auth_fd, .events = POLLIN },
+			{ .fd = H.doigt_fd, .events = POLLIN },
 		};
-		int n = poll(fds, H.auth_fd >= 0 ? 4 : 3, -1);
+		int n = poll(fds, 5, -1);
 		if (n < 0) {
 			wl_display_cancel_read(H.display);
 			if (errno == EINTR)
@@ -932,6 +955,8 @@ int main(int argc, char **argv)
 		}
 		if (H.auth_fd >= 0 && (fds[3].revents & (POLLIN | POLLHUP)))
 			auth_finish(&H);
+		if (H.doigt_fd >= 0 && (fds[4].revents & (POLLIN | POLLHUP)))
+			doigt_news(&H);
 	}
 	explicit_bzero(H.pw, sizeof H.pw);
 	wl_display_flush(H.display);

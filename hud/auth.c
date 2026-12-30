@@ -4,6 +4,7 @@
  *
  *   verrou / test : PAM, service « plume-hud » (/etc/pam.d/plume-hud)
  *   greeter       : protocole IPC de greetd (JSON sur la socket $GREETD_SOCK)
+ *   empreinte     : PAM, service « plume-hud-empreinte » (pam_fprintd), au verrouillage seulement
  *
  * Résultat renvoyé au parent par un tube : 1 octet (0 = OK, 1 = mauvais mot de
  * passe, 2 = autre erreur) suivi d'un message facultatif.
@@ -15,7 +16,9 @@
 #include <security/pam_appl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -289,4 +292,88 @@ void auth_finish(struct hud *h)
 		hud_auth_done(h, 2, "erreur interne");
 	else
 		hud_auth_done(h, (unsigned char)buf[0], buf + 1);
+}
+
+/* ------------------------ empreinte digitale ------------------------ */
+
+/* Un 2e processus attend un doigt, sans gêner le mot de passe. Seulement au verrouillage : à l'allumage du PC, le mot
+ * de passe reste nécessaire, il ouvre aussi le trousseau des applis (comme Touch ID sur Mac).
+ * Il envoie une lettre par nouvelle : A le lecteur attend un doigt · N doigt refusé · O doigt reconnu ·
+ * T trop de refus · F pas (ou plus) de lecteur, ou aucun doigt enregistré */
+#define DOIGT_PAM "plume-hud-empreinte"
+
+static int doigt_conv(int n, const struct pam_message **msg, struct pam_response **resp, void *data)
+{
+	struct pam_response *r = calloc(n, sizeof *r);
+	if (!r)
+		return PAM_BUF_ERR;
+	for (int i = 0; i < n; i++)
+		if (msg[i]->msg_style == PAM_TEXT_INFO) { /* « Placez votre doigt sur le lecteur » */
+			*((int *)data + 1) = 1;
+			write_all(*(int *)data, "A", 1);
+		}
+	*resp = r;
+	return PAM_SUCCESS;
+}
+
+void doigt_start(struct hud *h)
+{
+	int p[2];
+	h->doigt_lance = true;
+	if (h->mode != MODE_LOCK || access("/etc/pam.d/" DOIGT_PAM, R_OK) != 0 || pipe2(p, O_CLOEXEC) < 0)
+		return;
+	pid_t parent = getpid(), pid = fork();
+	if (pid != 0) {
+		close(p[1]);
+		if (pid < 0)
+			close(p[0]);
+		else
+			h->doigt_fd = p[0], h->doigt_pid = pid;
+		return;
+	}
+	close(p[0]);
+	explicit_bzero(h->pw, sizeof h->pw);
+	prctl(PR_SET_PDEATHSIG, SIGTERM); /* déverrouillé par le mot de passe : le lecteur s'éteint aussi */
+	if (getppid() != parent)
+		_exit(0);
+	int data[2] = { p[1], 0 }; /* le tube ; le lecteur a-t-il déjà attendu un doigt ? */
+	/* pas de lecteur : la réponse est immédiate, on n'insiste pas ; mais après une veille, il met un moment à revenir */
+	for (int refus = 0, vides = 0; vides < (data[1] ? 20 : 4);) {
+		pam_handle_t *ph = NULL;
+		struct pam_conv conv = { doigt_conv, data };
+		double t = now_s();
+		int rc = pam_start(DOIGT_PAM, h->user, &conv, &ph);
+		if (rc == PAM_SUCCESS)
+			rc = pam_authenticate(ph, 0);
+		pam_end(ph, rc);
+		if (rc == PAM_SUCCESS) {
+			write_all(p[1], "O", 1);
+			_exit(0);
+		}
+		if (rc == PAM_MAXTRIES) { /* un doigt posé, pas le bon */
+			if (++refus >= HUD_MAX_DOIGTS) {
+				write_all(p[1], "T", 1);
+				_exit(0);
+			}
+			write_all(p[1], "N", 1);
+		} else if (now_s() - t < 5) {
+			vides++;
+			sleep(3);
+		}
+	}
+	write_all(p[1], "F", 1);
+	_exit(0);
+}
+
+void doigt_news(struct hud *h)
+{
+	char c;
+	if (read(h->doigt_fd, &c, 1) != 1)
+		c = 'F';
+	if (c == 'O' || c == 'T' || c == 'F') {
+		close(h->doigt_fd);
+		h->doigt_fd = -1;
+		waitpid(h->doigt_pid, NULL, 0);
+	}
+	hud_doigt(h, c);
 }
