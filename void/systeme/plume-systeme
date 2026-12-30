@@ -1,0 +1,965 @@
+#!/usr/bin/python3
+"""
+plume-systeme — réglages du système de Plume Linux (Void), au même endroit que sous Windows ou Mac.
+
+  plume-systeme [comptes | defaut | demarrage | stockage | clavier | souris | energie | partage | parefeu |
+                 apropos]
+  plume-systeme --appliquer      remet les réglages clavier / souris enregistrés
+
+Ouvert depuis Paramètres. Ce qui touche au système passe par systeme-admin (mot de passe demandé).
+"""
+import functools
+import glob
+import json
+import os
+import pwd
+import grp
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import unicodedata
+
+ICI = os.path.dirname(os.path.realpath(__file__))
+LIB = os.environ.get("PLUME_LIB") or (ICI if os.path.exists(os.path.join(ICI, "plume_gtk.py")) else "/usr/lib/plume")
+sys.path.insert(0, LIB)
+from plume_gtk import (CONF, Fenetre, GLib, Gtk, admin, application, bouton, commande, en_fond, lancer, style,  # noqa: E402
+                       texte)
+from gi.repository import Gio  # noqa: E402
+
+ADMIN = os.path.join(LIB, "systeme-admin")
+MAISON = os.path.expanduser("~")
+MOI = pwd.getpwuid(os.getuid()).pw_name
+SWAY = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(MAISON, ".config"), "sway", "entrees.conf")
+AUTO = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(MAISON, ".config"), "autostart")
+
+
+def taille(o):
+    for u in ("octets", "Ko", "Mo", "Go", "To"):
+        if o < 1024 or u == "To":
+            return f"{o:.0f} {u}" if u in ("octets", "Ko", "Mo") or o >= 100 else f"{o:.1f} {u}".replace(".", ",")
+        o /= 1024
+
+
+def lire(chemin, defaut=""):
+    try:
+        with open(chemin, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return defaut
+
+
+# ------------------------------------------------------------ empreintes digitales (fprintd)
+
+DOIGTS = [(f"{c}-{d}", f"{n} {cote}") for c, cote in (("right", "droit"), ("left", "gauche")) for d, n in
+          (("index-finger", "Index"), ("thumb", "Pouce"), ("middle-finger", "Majeur"), ("ring-finger", "Annulaire"), ("little-finger", "Auriculaire"))]
+POSES = {"enroll-stage-passed": "Bien. Relève le doigt, puis repose-le en le décalant un peu.", "enroll-swipe-too-short": "Trop court : glisse tout le doigt.",
+         "enroll-too-fast": "Trop vite : recommence plus lentement.", "enroll-finger-not-centered": "Pose le milieu du doigt."}
+REFUS = {"enroll-duplicate": "Ce doigt est déjà enregistré.", "enroll-data-full": "Le lecteur est plein : efface d'abord des doigts.",
+         "enroll-disconnected": "Le lecteur ne répond plus.", "PermissionDenied": "Il faut ton mot de passe pour enregistrer un doigt.",
+         "AlreadyInUse": "Le lecteur est déjà utilisé : réessaie dans un instant."}
+
+
+@functools.lru_cache(None)
+def bus_systeme():
+    """gardé ouvert : fprintd rend le lecteur dès que la connexion qui l'a réservé se ferme"""
+    return Gio.bus_get_sync(Gio.BusType.SYSTEM)
+
+
+def fprint(lecteur, methode, *args, delai=10, interface=None):
+    """appel à fprintd (lecteur None : son gestionnaire) ; lève GLib.Error"""
+    return bus_systeme().call_sync(
+        "net.reactivated.Fprint", lecteur or "/net/reactivated/Fprint/Manager", interface or "net.reactivated.Fprint." + ("Device" if lecteur else "Manager"),
+        methode, GLib.Variant(f"({'s' * len(args)})", args), None, Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, delai * 1000, None).unpack()
+
+
+def doigts():
+    """(lecteur, doigts enregistrés) ; None sans lecteur d'empreintes"""
+    try:
+        lecteur, = fprint(None, "GetDefaultDevice")
+    except GLib.Error:
+        return None
+    try:
+        return lecteur, fprint(lecteur, "ListEnrolledFingers", MOI)[0]
+    except GLib.Error:   # aucun
+        return lecteur, []
+
+
+def refus(e):
+    """la raison, en français, d'une erreur de fprintd"""
+    print("fprintd :", e.message, file=sys.stderr)
+    return next((t for n, t in REFUS.items() if n in str(e)), "Le lecteur d'empreintes ne répond pas comme prévu : réessaie.")
+
+
+# ------------------------------------------------------------ clavier et souris (sway)
+
+ENTREES = {"claviers": ["fr", "us"], "delai": 400, "vitesse": 30, "souris_vitesse": 0.0, "souris_adaptee": True,
+           "souris_naturel": False, "gaucher": False, "molette": 1.0, "pave_vitesse": 0.0, "pave_toucher": True,
+           "pave_naturel": True, "pave_frappe": True, "curseur": 24}
+
+
+def entrees():
+    e = dict(ENTREES)
+    try:
+        with open(os.path.join(CONF, "entrees.json")) as f:
+            lu = json.load(f)
+        e.update({k: v for k, v in lu.items() if k in e and isinstance(v, type(e[k]))})
+    except (OSError, ValueError, AttributeError):
+        pass
+    e["claviers"] = [c for c in e["claviers"] if re.fullmatch(r"[a-z]{2,8}(\([a-z0-9_-]+\))?", str(c))][:4] or ["fr"]
+    return e
+
+
+def dispositions(claviers):
+    """« fr », « ch(fr) » -> (« fr,ch », « ,fr »)"""
+    noms, var = zip(*((c.partition("(")[0], c.partition("(")[2].rstrip(")")) for c in claviers))
+    return ",".join(noms), ",".join(var)
+
+
+def commandes_sway(e):
+    noms, var = dispositions(e["claviers"])
+    on = {True: "enabled", False: "disabled"}
+    # d'abord sans variante : xkb refuse plus de variantes que de dispositions, même un instant
+    c = ["input type:keyboard xkb_variant ''", f"input type:keyboard xkb_layout {noms}"]
+    c += [f"input type:keyboard xkb_variant '{var}'"] if var.strip(",") else []
+    c += ["input type:keyboard xkb_options grp:alt_shift_toggle",
+          f"input type:keyboard repeat_delay {e['delai']}", f"input type:keyboard repeat_rate {e['vitesse']}"]
+    c += [f"input type:pointer pointer_accel {e['souris_vitesse']:.2f}",
+          f"input type:pointer accel_profile {'adaptive' if e['souris_adaptee'] else 'flat'}",
+          f"input type:pointer natural_scroll {on[e['souris_naturel']]}",
+          f"input type:pointer left_handed {on[e['gaucher']]}",
+          f"input type:pointer scroll_factor {e['molette']:.2f}",
+          f"input type:touchpad pointer_accel {e['pave_vitesse']:.2f}",
+          f"input type:touchpad tap {on[e['pave_toucher']]}",
+          f"input type:touchpad natural_scroll {on[e['pave_naturel']]}",
+          f"input type:touchpad dwt {on[e['pave_frappe']]}",
+          f"seat * xcursor_theme default {e['curseur']}"]
+    return c
+
+
+def garder(e, appliquer=True):
+    os.makedirs(CONF, exist_ok=True)
+    os.makedirs(os.path.dirname(SWAY), exist_ok=True)
+    for chemin, contenu in ((os.path.join(CONF, "entrees.json"), json.dumps(e, ensure_ascii=False, indent=1) + "\n"),
+                            (SWAY, "# Plume — clavier, souris, pavé tactile : écrit par Paramètres (plume-systeme).\n"
+                             + "\n".join(commandes_sway(e)) + "\n")):
+        with open(chemin + ".tmp", "w") as f:
+            f.write(contenu)
+        os.replace(chemin + ".tmp", chemin)
+    if appliquer:
+        for c in commandes_sway(e):
+            commande("swaymsg", "-q", "--", c, delai=5)
+
+
+def liste_claviers():
+    """[(code, nom)] d'après xkeyboard-config, en français quand la traduction existe"""
+    import gettext
+    tr = gettext.translation("xkeyboard-config", fallback=True).gettext
+    r, partie = [], ""
+    for ligne in lire("/usr/share/X11/xkb/rules/evdev.lst").splitlines():
+        if ligne.startswith("!"):
+            partie = ligne[1:].strip()
+            continue
+        code, _, nom = ligne.strip().partition(" ")
+        nom = nom.strip()
+        if partie == "layout" and code != "custom":
+            r.append((code, tr(nom)))
+        elif partie == "variant":
+            dispo, _, nom = nom.partition(": ")
+            r.append((f"{dispo}({code})", tr(nom)))
+    return sorted(((c, n[:1].upper() + n[1:]) for c, n in r), key=lambda x: sans_accents(x[1]))
+
+
+def sans_accents(s):
+    return "".join(c for c in unicodedata.normalize("NFD", s.lower()) if unicodedata.category(c) != "Mn")
+
+
+# ------------------------------------------------------------ fenêtre
+
+PAGES = [("comptes", "Comptes", "system-users"), ("defaut", "Applications par défaut", ""), ("demarrage", "Au démarrage", ""),
+         ("stockage", "Stockage", ""), ("clavier", "Langue et clavier", ""), ("souris", "Souris et pavé tactile", ""), ("energie", "Énergie", ""),
+         ("partage", "Partage de connexion", ""), ("parefeu", "Pare-feu", ""), ("apropos", "À propos", "")]
+
+DEFAUTS = [
+    ("Navigateur web", ["x-scheme-handler/https", "x-scheme-handler/http", "text/html"]),
+    ("Courrier électronique", ["x-scheme-handler/mailto"]),
+    ("Images", ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/tiff", "image/heif", "image/avif"]),
+    ("Vidéos", ["video/mp4", "video/x-matroska", "video/webm", "video/quicktime", "video/x-msvideo", "video/mpeg"]),
+    ("Musique", ["audio/mpeg", "audio/flac", "audio/ogg", "audio/x-wav", "audio/mp4", "audio/x-vorbis+ogg"]),
+    ("PDF", ["application/pdf"]),
+    ("Texte", ["text/plain", "text/markdown"]),
+    ("Documents", ["application/vnd.oasis.opendocument.text"]),
+    ("Archives (zip…)", ["application/zip", "application/x-7z-compressed", "application/x-tar", "application/x-compressed-tar",
+                         "application/x-xz-compressed-tar", "application/vnd.rar", "application/gzip"]),
+    ("Dossiers", ["inode/directory"]),
+]
+
+LANGUES = [("fr_FR", "Français (France)"), ("fr_CH", "Français (Suisse)"), ("fr_BE", "Français (Belgique)"), ("fr_CA", "Français (Canada)"),
+           ("en_US", "English (US)"), ("en_GB", "English (UK)"), ("de_DE", "Deutsch"), ("es_ES", "Español"), ("it_IT", "Italiano"),
+           ("pt_PT", "Português (Portugal)"), ("pt_BR", "Português (Brasil)"), ("nl_NL", "Nederlands"), ("pl_PL", "Polski"),
+           ("zh_CN", "中文（简体）"), ("ja_JP", "日本語"), ("ar_MA", "العربية"), ("ru_RU", "Русский"), ("tr_TR", "Türkçe")]
+
+
+class Systeme(Fenetre):
+    def __init__(self, app, args):
+        super().__init__(app, "Réglages du système", "plume-systeme", 980, 680)
+        h = Gtk.Box()
+        self.menu = Gtk.ListBox(width_request=230)
+        for _, nom, _ in PAGES:
+            self.menu.add(texte(nom, plier=False))
+        self.menu.connect("row-selected", lambda _, r: r and self.ouvrir(PAGES[r.get_index()][0]))
+        cote = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "cote")
+        cote.pack_start(self.menu, True, True, 8)
+        h.pack_start(cote, False, False, 0)
+        self.vue = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        h.pack_start(self.vue, True, True, 0)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        v.pack_start(h, True, True, 0)
+        self.etat = style(texte(""), "doux")
+        self.etat.set_property("margin", 8)
+        self.etat.set_no_show_all(True)   # seulement s'il y a quelque chose à dire
+        v.pack_start(self.etat, False, False, 0)
+        self.add(v)
+        self.page = None
+        self.arguments(args)
+
+    def arguments(self, args):
+        noms = [p[0] for p in PAGES]
+        i = noms.index(args[0]) if args and args[0] in noms else (0 if self.page is None else None)
+        if i is not None:
+            self.menu.select_row(self.menu.get_row_at_index(i))
+
+    def ouvrir(self, nom):
+        self.page = nom
+        self.dire("")
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=22)
+        v.add(style(texte(next(p[1] for p in PAGES if p[0] == nom)), "grand"))
+        getattr(self, "page_" + nom)(v)
+        ancien = self.vue.get_child()
+        if ancien:
+            self.vue.remove(ancien)
+        self.vue.add(v)
+        v.show_all()
+        titre = next(p[1] for p in PAGES if p[0] == nom)
+        self.set_title(titre)
+        self.barre.set_title(titre)
+
+    def dire(self, t, erreur=False):
+        self.etat.set_text(t.strip().splitlines()[-1] if t.strip() else "")
+        self.etat.set_visible(bool(t.strip()))
+        for c in ("erreur", "doux"):
+            self.etat.get_style_context().remove_class(c)
+        style(self.etat, "erreur" if erreur else "doux")
+
+    def fait(self, page):
+        """fin d'une action d'administrateur : message, puis page relue (si on y est encore)"""
+        def fini(code, sortie):
+            if self.page == page:
+                self.ouvrir(page)
+            self.dire(sortie or ("" if code == 0 else "Annulé."), code != 0)
+        return fini
+
+    def systeme(self, *args, entree=None):
+        self.dire("En cours…")
+        admin(ADMIN, *args, entree=entree, fini=self.fait(self.page))
+
+    @staticmethod
+    def carte(parent, titre, detail, *widgets):
+        c = style(Gtk.Box(spacing=12), "carte")
+        t = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, spacing=2)
+        t.add(texte(titre))
+        if detail:
+            t.add(style(texte(detail), "doux"))
+        c.pack_start(t, True, True, 0)
+        for w in reversed(widgets):
+            c.pack_end(w, False, False, 0)
+            if isinstance(w, (Gtk.Scale, Gtk.ComboBox)):   # la molette fait défiler la page : elle ne change pas le réglage sous le pointeur
+                w.connect("scroll-event", lambda w, _: w.stop_emission_by_name("scroll-event"))
+        parent.add(c)
+        return c
+
+    @staticmethod
+    def inter(actif, clic):
+        s = Gtk.Switch(active=actif, valign=Gtk.Align.CENTER)
+        s.connect("notify::active", lambda w, _: clic(w.get_active()))
+        return s
+
+    # -------------------------------------------------------- comptes
+
+    def page_comptes(self, v):
+        adm = set(grp.getgrnam("wheel").gr_mem)
+        auto = re.search(r'^\[initial_session\][^\[]*^user = "(.+)"', lire("/etc/greetd/config.toml"), re.M | re.S)
+        auto = auto[1] if auto else None
+        for p in sorted(pwd.getpwall(), key=lambda p: p.pw_uid):
+            if not 1000 <= p.pw_uid < 60000:
+                continue
+            nom = p.pw_gecos.split(",")[0] or p.pw_name
+            admn, moi = p.pw_name in adm, p.pw_name == MOI
+            boutons = [bouton("Mot de passe…", lambda n=p.pw_name: self.mdp(n))]
+            if not moi:
+                boutons += [bouton("Rendre standard" if admn else "Rendre administrateur",
+                                   lambda n=p.pw_name, a=admn: self.systeme("compte-admin", n, "off" if a else "on")),
+                            bouton("Supprimer…", lambda n=p.pw_name: self.supprimer(n), "danger")]
+            self.carte(v, nom + (" (toi)" if moi else ""), f"{p.pw_name} · {'Administrateur' if admn else 'Standard'}"
+                       + (" · connexion automatique" if auto == p.pw_name else ""), *boutons)
+        ligne = Gtk.Box(spacing=8)
+        ligne.add(bouton("+ Ajouter un compte", self.ajouter, "principal"))
+        v.add(ligne)
+        place = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)   # rien de plus sur un PC sans lecteur d'empreintes
+        v.add(place)
+        en_fond(doigts, lambda r: r and place.get_parent() and self.carte_doigts(place, *r))
+        self.carte(v, "Me connecter automatiquement", "Au démarrage, ta session s'ouvre sans mot de passe. À éviter sur un portable. "
+                   "Les mots de passe enregistrés seront demandés à la première utilisation.",
+                   self.inter(auto == MOI, lambda a: self.systeme("connexion-auto", MOI if a else "non")))
+
+    def formulaire(self, titre, champs, valider):
+        """petite boîte : champs = [(nom, widget)] ; valider() renvoie un message d'erreur ou None.
+        Renvoie les valeurs des champs (None si annulé) : une fois la boîte fermée, les champs sont vides."""
+        d = Gtk.Dialog(title=titre, transient_for=self, modal=True)
+        d.add_button("Annuler", 0)
+        style(d.add_button("Valider", 1), "principal")
+        d.set_default_response(1)
+        g = Gtk.Grid(row_spacing=10, column_spacing=12, margin=18)
+        for i, (nom, w) in enumerate(champs):
+            g.attach(texte(nom, plier=False), 0, i, 1, 1)
+            w.set_hexpand(True)
+            if isinstance(w, Gtk.Entry):
+                w.set_activates_default(True)
+            g.attach(w, 1, i, 1, 1)
+        err = style(texte(""), "erreur")
+        g.attach(err, 0, len(champs), 2, 1)
+        d.get_content_area().add(g)
+        d.show_all()
+        valeurs = None
+        while d.run() == 1:
+            m = valider()
+            if not m:
+                valeurs = [w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_active_id() if isinstance(w, Gtk.ComboBox) else w.get_text()
+                           for _, w in champs]
+                break
+            err.set_text(m)
+        d.destroy()
+        return valeurs
+
+    @staticmethod
+    def secrets():
+        return [Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD) for _ in "12"]
+
+    @staticmethod
+    def verifier_mdp(a, b):
+        if len(a.get_text()) < 4:
+            return "Mot de passe trop court (4 caractères au moins)."
+        return None if a.get_text() == b.get_text() else "Les deux mots de passe sont différents."
+
+    def ajouter(self):
+        complet, ident, (m1, m2), adm = Gtk.Entry(), Gtk.Entry(), self.secrets(), Gtk.CheckButton(label="Peut installer des logiciels et régler le PC")
+        complet.connect("changed", lambda _: ident.set_text(re.sub(r"[^a-z0-9]", "", sans_accents(complet.get_text()).split(" ")[0])))
+
+        def valider():
+            if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", ident.get_text()):
+                return "Identifiant : minuscules et chiffres, sans espace."
+            return self.verifier_mdp(m1, m2)
+        r = self.formulaire("Nouveau compte", [("Nom complet", complet), ("Identifiant", ident), ("Mot de passe", m1),
+                                               ("Encore une fois", m2), ("Administrateur", adm)], valider)
+        if r:
+            self.dire("Création…")
+            admin(ADMIN, "compte-ajouter", r[1], r[0], "admin" if r[4] else "standard", entree=r[2] + "\n", fini=self.fait("comptes"))
+
+    def mdp(self, nom):
+        m1, m2 = self.secrets()
+        if nom != MOI:
+            r = self.formulaire(f"Mot de passe de {nom}", [("Nouveau", m1), ("Encore une fois", m2)], lambda: self.verifier_mdp(m1, m2))
+            if r:
+                admin(ADMIN, "compte-mdp", nom, entree=r[0] + "\n", fini=self.fait("comptes"))
+            return
+        # le mien : par « passwd », avec l'actuel. Lui seul change aussi celui du trousseau, où les applis gardent leurs
+        # mots de passe (pam_gnome_keyring) ; sinon il resterait fermé à la prochaine connexion
+        r = self.formulaire("Mon mot de passe", [("Actuel", self.secrets()[0]), ("Nouveau", m1), ("Encore une fois", m2)], lambda: self.verifier_mdp(m1, m2))
+        if not r:
+            return
+
+        def fini(x):
+            code, s = x
+            self.fait("comptes")(code, "Mot de passe changé." if code == 0 else "Le mot de passe actuel n'est pas le bon." if "Authentication failure" in s
+                                 else "C'est déjà ton mot de passe." if "not been changed" in s else s)
+        self.dire("En cours…")
+        en_fond(lambda: commande("env", "LC_ALL=C", "passwd", entree=f"{r[0]}\n{r[1]}\n{r[1]}\n"), fini)
+
+    def carte_doigts(self, place, lecteur, deja):
+        boutons = [bouton("Ajouter un doigt…", lambda: self.ajouter_doigt(lecteur, deja))] if len(deja) < len(DOIGTS) else []
+        if deja:
+            boutons.append(bouton("Tout effacer", lambda: self.effacer_doigts(lecteur), "danger"))
+        self.carte(place, "Empreinte digitale", ("Enregistré : " + ", ".join(n for d, n in DOIGTS if d in deja) + ".\n" if deja else "")
+                   + "Un doigt sur le lecteur déverrouille l'écran. À l'allumage du PC, le mot de passe reste demandé : il ouvre aussi ceux que "
+                   "gardent tes applis.", *boutons)
+        place.show_all()
+
+    def ajouter_doigt(self, lecteur, deja):
+        """petite boîte : choisir le doigt, puis le poser autant de fois que le lecteur le demande"""
+        bus = bus_systeme()
+        d = Gtk.Dialog(title="Ajouter un doigt", transient_for=self, modal=True)
+        d.add_button("Fermer", 0)
+        debut = style(d.add_button("Commencer", 1), "principal")
+        d.set_default_response(1)
+        choix = Gtk.ComboBoxText()
+        for i, n in DOIGTS:
+            if i not in deja:
+                choix.append(i, n)
+        choix.set_active(0)
+        info, barre = texte("Choisis un doigt, puis « Commencer »."), Gtk.ProgressBar()
+        info.set_width_chars(46)
+        info.set_max_width_chars(46)
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=18)
+        for w in (choix, info, barre):
+            b.add(w)
+        d.get_content_area().add(b)
+        d.show_all()
+        e = {"ouvert": True, "pris": False, "signal": 0, "pose": 0, "poses": 1}
+
+        def montrer(t, erreur=False, encore=False):
+            info.set_text(t)
+            (info.get_style_context().add_class if erreur else info.get_style_context().remove_class)("erreur")
+            debut.set_sensitive(encore)
+            choix.set_sensitive(encore)
+
+        def rendre():   # le lecteur est libéré, quoi qu'il arrive
+            if e["signal"]:
+                bus.signal_unsubscribe(e["signal"])
+            for m in ("EnrollStop", "Release") if e["pris"] else ():
+                try:
+                    fprint(lecteur, m)
+                except GLib.Error:
+                    pass
+            e.update(pris=False, signal=0)
+
+        def suite(_bus, _de, _objet, _interface, _signal, valeurs):
+            resultat, fini = valeurs.unpack()
+            if resultat == "enroll-stage-passed":
+                e["pose"] += 1
+            if not fini:
+                barre.set_fraction(min(e["pose"] / e["poses"], 1))
+                montrer(POSES.get(resultat, "Pas bien lu. Relève le doigt, puis repose-le."))
+                return
+            rendre()
+            if resultat == "enroll-completed":
+                barre.set_fraction(1)
+                montrer("C'est fait : ce doigt déverrouille l'écran.")
+            else:
+                montrer(REFUS.get(resultat, "Le doigt n'a pas pu être enregistré : recommence."), erreur=True, encore=True)
+
+        def prendre(doigt):
+            try:
+                fprint(lecteur, "Claim", "")
+                e["pris"] = True
+                e["poses"] = max(fprint(lecteur, "Get", "net.reactivated.Fprint.Device", "num-enroll-stages", interface="org.freedesktop.DBus.Properties")[0], 1)
+                fprint(lecteur, "EnrollStart", doigt, delai=180)   # le temps de donner son mot de passe
+            except GLib.Error as x:
+                return x
+
+        def pris(erreur):
+            if not e["ouvert"]:
+                rendre()
+            elif erreur:
+                rendre()
+                montrer(refus(erreur), erreur=True, encore=True)
+            elif not e["pose"]:
+                montrer("Pose ton doigt sur le lecteur, puis relève-le.")
+        while d.run() == 1:
+            e["pose"] = 0
+            barre.set_fraction(0)
+            montrer("Ton mot de passe est demandé, pour être sûr que c'est toi.")
+            e["signal"] = bus.signal_subscribe("net.reactivated.Fprint", "net.reactivated.Fprint.Device", "EnrollStatus", lecteur, None,
+                                               Gio.DBusSignalFlags.NONE, suite)
+            en_fond(lambda doigt=choix.get_active_id(): prendre(doigt), pris)
+        e["ouvert"] = False
+        rendre()
+        d.destroy()
+        self.ouvrir("comptes")
+
+    def effacer_doigts(self, lecteur):
+        def travail():
+            try:
+                fprint(lecteur, "Claim", "")
+                try:
+                    fprint(lecteur, "DeleteEnrolledFingers2", delai=180)
+                finally:
+                    fprint(lecteur, "Release")
+                return 0, "Doigts effacés."
+            except GLib.Error as x:
+                return 1, refus(x)
+        self.dire("En cours…")
+        en_fond(travail, lambda r: self.fait("comptes")(*r))
+
+    def supprimer(self, nom):
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING, text=f"Supprimer le compte {nom} ?",
+                              secondary_text="Tu peux garder son dossier personnel, ou l'effacer définitivement.")
+        for i, t in enumerate(("Annuler", "Garder ses fichiers", "Tout effacer")):
+            style(d.add_button(t, i), *["danger"] * (i == 2))
+        r = d.run()
+        d.destroy()
+        if r in (1, 2):
+            self.systeme("compte-supprimer", nom, "garder" if r == 1 else "effacer")
+
+    # -------------------------------------------------------- applications par défaut
+
+    def page_defaut(self, v):
+        v.add(style(texte("L'application qui s'ouvre quand tu double-cliques un fichier ou un lien."), "doux"))
+        for nom, types in DEFAUTS:
+            applis = {}
+            for t in types:
+                for a in Gio.AppInfo.get_recommended_for_type(t) + Gio.AppInfo.get_all_for_type(t):
+                    if a.get_id():
+                        applis.setdefault(a.get_id(), a)
+            choix = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
+            actuel = Gio.AppInfo.get_default_for_type(types[0], False)
+            for i, a in applis.items():
+                choix.append(i, a.get_name())
+            if actuel:
+                choix.set_active_id(actuel.get_id())
+            choix.connect("changed", lambda c, a=applis, t=types, n=nom: self.par_defaut(a[c.get_active_id()], t, n))
+            self.carte(v, nom, "" if applis else "Aucune application installée : cherche dans la Logithèque.", *([choix] if applis else []))
+
+    def par_defaut(self, appli, types, nom):
+        try:
+            for t in types:
+                appli.set_as_default_for_type(t)
+            self.dire(f"{nom} : {appli.get_name()}")
+        except GLib.Error as e:
+            self.dire(e.message, True)
+
+    # -------------------------------------------------------- au démarrage
+
+    def page_demarrage(self, v):
+        v.add(style(texte("Ces applications s'ouvrent toutes seules à l'ouverture de ta session."), "doux"))
+        fichiers = sorted(glob.glob(os.path.join(AUTO, "*.desktop")))
+        for f in fichiers:
+            k = GLib.KeyFile()
+            try:
+                k.load_from_file(f, GLib.KeyFileFlags.KEEP_COMMENTS | GLib.KeyFileFlags.KEEP_TRANSLATIONS)
+                nom = k.get_locale_string("Desktop Entry", "Name", None)
+            except GLib.Error:
+                continue
+
+            def vrai(cle, defaut, k=k):
+                try:
+                    return k.get_boolean("Desktop Entry", cle)
+                except GLib.Error:
+                    return defaut
+
+            def basculer(actif, f=f, k=k, nom=nom):
+                k.set_boolean("Desktop Entry", "Hidden", not actif)
+                k.set_boolean("Desktop Entry", "X-GNOME-Autostart-enabled", actif)
+                k.save_to_file(f)
+                self.dire(f"{nom} : {'s’ouvrira' if actif else 'ne s’ouvrira plus'} au démarrage.")
+
+            def enlever(f=f):
+                os.unlink(f)
+                self.ouvrir("demarrage")
+            self.carte(v, nom, "", self.inter(not vrai("Hidden", False) and vrai("X-GNOME-Autostart-enabled", True), basculer),
+                       bouton("Retirer", enlever))
+        if not fichiers:
+            v.add(texte("Aucune pour l'instant."))
+        ligne = Gtk.Box()
+        ligne.add(bouton("+ Ajouter une application", self.ajouter_demarrage, "principal"))
+        v.add(ligne)
+
+    def ajouter_demarrage(self):
+        applis = sorted((a for a in Gio.AppInfo.get_all() if a.should_show() and a.get_filename()), key=lambda a: sans_accents(a.get_name()))
+        choix = Gtk.ComboBoxText()
+        for i, a in enumerate(applis):
+            choix.append(str(i), a.get_name())
+        r = self.formulaire("Ouvrir au démarrage", [("Application", choix)], lambda: None if choix.get_active_id() else "Choisis une application.")
+        if r:
+            a = applis[int(r[0])]
+            os.makedirs(AUTO, exist_ok=True)
+            shutil.copyfile(a.get_filename(), os.path.join(AUTO, a.get_id()))
+            self.ouvrir("demarrage")
+
+    # -------------------------------------------------------- stockage
+
+    def page_stockage(self, v):
+        def disque(chemin, nom):
+            d = shutil.disk_usage(chemin)
+            c = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "carte")
+            c.add(texte(f"{nom} : {taille(d.free)} libres sur {taille(d.total)}"))
+            c.add(Gtk.ProgressBar(fraction=d.used / d.total if d.total else 0))
+            v.add(c)
+        disque("/", "Ce PC")
+        # santé des disques (relevée chaque jour par plume-entretien)
+        for ligne in lire("/var/lib/plume/disques").splitlines():
+            nom, modele, etat, detail = (ligne.split("|") + [""] * 4)[:4]
+            if etat == "ok":
+                self.carte(v, modele, "En bonne santé" + (f" · {detail}" if detail else ""))
+            else:
+                c = self.carte(v, modele, None, bouton("Sauvegarder mes fichiers…", lambda: lancer("plume-sauvegarde"), "principal"))
+                c.get_children()[0].add(style(texte(("Va tomber en panne. " if etat == "danger" else "À surveiller. ") + detail), "erreur"))
+        for m in sorted(set(glob.glob("/run/media/*/*") + glob.glob("/media/*/*"))):
+            if os.path.ismount(m):
+                try:
+                    disque(m, os.path.basename(m))
+                except OSError:
+                    pass
+        if shutil.which("gnome-disks"):
+            self.carte(v, "Disques et clés USB", "Formater, vérifier, créer une image, écrire une ISO sur une clé.",
+                       bouton("Ouvrir Disques", lambda: lancer("gnome-disks")))
+        v.add(style(texte("Ce qui prend de la place"), "section"))
+        boite = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        boite.add(style(texte("Calcul en cours…"), "doux"))
+        v.add(boite)
+
+        cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(MAISON, ".cache")
+        part = os.path.join(MAISON, ".local/share")
+        postes = [("Système et applications", ["/usr", "/opt"], None),
+                  ("Applications Flathub", [os.path.join(part, "flatpak"), "/var/lib/flatpak", os.path.join(MAISON, ".var/app")], ("Nettoyer", self.net_flatpak)),
+                  ("Jeux Steam", [os.path.join(part, "Steam"), os.path.join(MAISON, ".steam/steam/steamapps")], None),
+                  *((n, [d], None) for n, d in ((os.path.basename(d), d) for d in self.dossiers())),
+                  ("Corbeille", [os.path.join(part, "Trash")], ("Vider…", lambda: lancer("plume-corbeille", "--vider"))),
+                  ("Fichiers temporaires des applications", [cache], ("Nettoyer", lambda: self.net_cache(cache))),
+                  ("Paquets téléchargés", ["/var/cache/xbps"], ("Nettoyer", lambda: self.systeme("cache-nettoyer")))]
+
+        def mesurer():
+            r = []
+            for nom, chemins, act in postes:
+                uniques = list({os.path.realpath(c) for c in chemins if os.path.isdir(c)})
+                if not uniques:
+                    continue
+                _, s = commande("du", "-sxcB1", *uniques, delai=120)
+                m = re.search(r"^(\d+)\s+total$", s, re.M)
+                if m and int(m[1]) > 1 << 20:
+                    r = sorted(r + [(int(m[1]), nom, act)], key=lambda x: -x[0])
+                    GLib.idle_add(afficher, r, None)
+            GLib.idle_add(afficher, r, commande("vkpurge", "list")[1].split() if shutil.which("vkpurge") else [])
+
+        def afficher(mesures, noyaux):   # au fur et à mesure : un gros dossier peut prendre une minute
+            if self.page != "stockage" or boite.get_parent() is None:
+                return
+            for w in boite.get_children():
+                boite.remove(w)
+            haut = max((o for o, _, _ in mesures), default=1)
+            for o, nom, act in mesures:
+                c = self.carte(boite, nom, taille(o), *([bouton(act[0], act[1])] if act else []))
+                c.pack_start(Gtk.ProgressBar(fraction=o / haut, valign=Gtk.Align.CENTER, width_request=180), False, False, 0)
+            if noyaux:
+                self.carte(boite, "Anciens noyaux", f"{len(noyaux)} noyau(x) qui ne servent plus : {', '.join(noyaux)}",
+                           bouton("Supprimer", lambda: self.systeme("noyaux-nettoyer")))
+            if noyaux is None:
+                boite.add(style(texte("Calcul en cours…"), "doux"))
+            boite.show_all()
+        en_fond(mesurer)
+
+    @staticmethod
+    def dossiers():
+        r = [GLib.get_user_special_dir(d) for d in (GLib.UserDirectory.DIRECTORY_DOCUMENTS, GLib.UserDirectory.DIRECTORY_DOWNLOAD,
+             GLib.UserDirectory.DIRECTORY_PICTURES, GLib.UserDirectory.DIRECTORY_MUSIC, GLib.UserDirectory.DIRECTORY_VIDEOS,
+             GLib.UserDirectory.DIRECTORY_DESKTOP)]
+        return [d for d in dict.fromkeys(r) if d and os.path.realpath(d) != MAISON]
+
+    def net_flatpak(self):
+        self.dire("Nettoyage…")
+        en_fond(lambda: commande("flatpak", "uninstall", "--user", "--unused", "-y", "--noninteractive", delai=300),
+                lambda r: self.fait("stockage")(r[0], r[1] or "Terminé."))
+
+    def net_cache(self, cache):
+        if not self.question("Vider les fichiers temporaires ?", "Miniatures et caches des applications fermées ou non : elles les refont au besoin. "
+                             "Ferme ton navigateur avant.", "Vider"):
+            return
+
+        def vider():
+            for n in os.listdir(cache):
+                p = os.path.join(cache, n)
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+            return 0, "Fichiers temporaires supprimés."
+        en_fond(vider, lambda r: self.fait("stockage")(*r))
+
+    # -------------------------------------------------------- langue et clavier
+
+    def page_clavier(self, v):
+        self.e = entrees()
+        noms = dict(liste_claviers())
+        v.add(style(texte("Claviers (Alt + Maj pour passer de l'un à l'autre ; le premier est utilisé à l'ouverture)"), "section"))
+        for i, c in enumerate(self.e["claviers"]):
+            w = []
+            if i:
+                w.append(bouton("Mettre en premier", lambda i=i: self.claviers([self.e["claviers"][i]] + self.e["claviers"][:i] + self.e["claviers"][i + 1:])))
+            if len(self.e["claviers"]) > 1:
+                w.append(bouton("Retirer", lambda i=i: self.claviers(self.e["claviers"][:i] + self.e["claviers"][i + 1:])))
+            self.carte(v, noms.get(c, c), c, *w)
+        ligne = Gtk.Box(spacing=8)
+        if len(self.e["claviers"]) < 4:   # xkb : quatre dispositions au plus
+            ligne.add(bouton("+ Ajouter un clavier", lambda: self.ajouter_clavier(noms), "principal"))
+        ligne.add(bouton("Utiliser aussi à l'écran de connexion", lambda: self.systeme("clavier-connexion", *dispositions(self.e["claviers"]))))
+        v.add(ligne)
+        v.add(style(texte("Répétition des touches"), "section"))
+        self.reglette(v, "Attente avant de répéter", "delai", 150, 1000, 50, "ms")
+        self.reglette(v, "Vitesse de répétition", "vitesse", 5, 60, 1, "par seconde")
+        v.add(style(texte("Langue et heure"), "section"))
+        lang = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
+        for c, n in LANGUES:
+            lang.append(c + ".UTF-8", n)
+        actuelle = re.search(r"^LANG=(\S+)", lire("/etc/locale.conf"), re.M)
+        if actuelle:
+            lang.set_active_id(actuelle[1])
+        lang.connect("changed", lambda c: self.systeme("langue", c.get_active_id()))
+        self.carte(v, "Langue du système", "Celle des applications. Les outils Plume sont en français.", lang)
+        fuseau = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
+        zones = sorted({ligne.split("\t")[2] for ligne in lire("/usr/share/zoneinfo/zone.tab").splitlines() if ligne[:1] not in ("#", "")})
+        ici = os.path.realpath("/etc/localtime").partition("/zoneinfo/")[2]
+        for z in sorted(set(zones + ([ici] if ici else []))):
+            fuseau.append(z, z.replace("_", " "))
+        fuseau.set_active_id(ici)
+        fuseau.connect("changed", lambda c: admin("plume-heure", "fuseau", c.get_active_id(), fini=self.fait("clavier")))
+        self.carte(v, "Fuseau horaire", "", fuseau)
+
+    def claviers(self, liste):
+        self.e["claviers"] = liste
+        garder(self.e)
+        self.ouvrir("clavier")
+
+    def ajouter_clavier(self, noms):
+        choix, cherche = Gtk.ComboBoxText(), Gtk.SearchEntry(placeholder_text="français, bépo, suisse…")
+
+        def remplir(*_):
+            q = sans_accents(cherche.get_text())
+            choix.remove_all()
+            for c, n in noms.items():
+                if c not in self.e["claviers"] and q in sans_accents(n + " " + c):
+                    choix.append(c, f"{n}  ({c})")
+            choix.set_active(0)
+        cherche.connect("search-changed", remplir)
+        remplir()
+        r = self.formulaire("Ajouter un clavier", [("Chercher", cherche), ("Clavier", choix)], lambda: None if choix.get_active_id() else "Aucun clavier trouvé.")
+        if r:
+            self.claviers(self.e["claviers"] + [r[1]])
+
+    def reglette(self, v, nom, cle, bas, haut, pas, unite=""):
+        r = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, bas, haut, pas)
+        r.set_size_request(280, -1)
+        r.set_value(self.e[cle])
+        attente = [0]
+
+        def pose():
+            attente[0] = 0
+            x = r.get_value()
+            self.e[cle] = int(x) if isinstance(ENTREES[cle], int) else round(x, 2)
+            garder(self.e)
+            return False
+
+        def bouge(_):
+            if attente[0]:
+                GLib.source_remove(attente[0])
+            attente[0] = GLib.timeout_add(250, pose)
+        r.connect("value-changed", bouge)
+        self.carte(v, nom, unite, r)
+
+    def case(self, v, nom, detail, cle):
+        def pose(a):
+            self.e[cle] = a
+            garder(self.e)
+        self.carte(v, nom, detail, self.inter(self.e[cle], pose))
+
+    # -------------------------------------------------------- souris
+
+    def page_souris(self, v):
+        self.e = entrees()
+        v.add(style(texte("Souris"), "section"))
+        self.reglette(v, "Vitesse du pointeur", "souris_vitesse", -1, 1, 0.05)
+        self.case(v, "Accélération", "Le pointeur va plus loin quand on bouge vite. À couper pour les jeux de tir.", "souris_adaptee")
+        self.reglette(v, "Vitesse de la molette", "molette", 0.25, 4, 0.25)
+        self.case(v, "Défilement naturel", "Le contenu suit la molette, comme sur Mac.", "souris_naturel")
+        self.case(v, "Gaucher", "Échange les boutons gauche et droit.", "gaucher")
+        self.reglette(v, "Taille du pointeur", "curseur", 16, 96, 8, "Les applications déjà ouvertes la prennent quand on les relance.")
+        v.add(style(texte("Pavé tactile"), "section"))
+        self.reglette(v, "Vitesse du pointeur", "pave_vitesse", -1, 1, 0.05)
+        self.case(v, "Toucher pour cliquer", "Un doigt : clic. Deux doigts : clic droit.", "pave_toucher")
+        self.case(v, "Défilement naturel", "Le contenu suit les doigts.", "pave_naturel")
+        self.case(v, "Ignorer pendant la frappe", "La paume ne déplace pas le pointeur quand tu écris.", "pave_frappe")
+
+    # -------------------------------------------------------- énergie
+
+    def page_energie(self, v):
+        def choix(titre, detail, options, actuel, faire):
+            c = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
+            for cle, nom in options:
+                c.append(cle, nom)
+            if not c.set_active_id(actuel):   # réglé à la main : montré tel quel
+                c.append(actuel, minutes(actuel))
+                c.set_active_id(actuel)
+            c.connect("changed", lambda w: faire(w.get_active_id()))
+            self.carte(v, titre, detail, c)
+
+        def minutes(n):
+            return "Jamais" if n == "0" else "1 heure" if n == "60" else f"{n} minutes"
+
+        batterie = commande("plume-batterie", "--portable")[0] == 0
+        if batterie:
+            self.carte(v, commande("plume-batterie", "--etat")[1].splitlines()[0], "Mode économie automatique à 20 %, alerte à 10 %, veille à 5 %.")
+        code, mode = commande("powerprofilesctl", "get")
+        if code == 0:
+            liste = commande("powerprofilesctl", "list")[1]
+            choix("Mode d'énergie", "Économie : plus d'autonomie. Performance : jeux et gros calculs.",
+                  [(m, n) for m, n in (("power-saver", "Économie"), ("balanced", "Équilibré"), ("performance", "Performance")) if m + ":" in liste],
+                  mode.strip(), lambda m: en_fond(lambda: commande("powerprofilesctl", "set", m), lambda r: self.dire(r[1], r[0] != 0)))
+
+        d = dict(re.findall(r"(\w+)=(\d+)", lire(os.path.join(CONF, "veille.conf"))))
+        choix("Verrouiller l'écran", "Quand tu ne touches plus à rien ; il s'éteint 5 minutes plus tard.",
+              [(n, minutes(n)) for n in ("0", "5", "10", "15", "30", "60")], d.get("VERROU", "5"), lambda n: lancer("plume-veille", n))
+        if batterie:
+            choix("Mettre en veille, sur batterie", "Pas pendant une vidéo ou de la musique. Capot fermé : tout de suite, sauf avec un écran externe.",
+                  [(n, minutes(n)) for n in ("0", "5", "10", "20", "30", "60")], d.get("DODO", "20"), lambda n: lancer("plume-veille", "--batterie", n))
+
+        _, s = commande("plume-veille-prolongee")
+        actif = "ACTIVE" in s and "INACTIVE" not in s
+        self.carte(v, "Veille prolongée" + (" " + s[s.index("("):].strip() if actif else ""),
+                   "Ta session est écrite sur le disque et le PC s'éteint tout à fait ; au démarrage, tout revient. Utile quand la batterie se "
+                   "vide, ou pour plusieurs jours. Prend sur le disque autant de place que ta mémoire.",
+                   self.inter(actif, lambda a: (self.dire("En cours… (une minute)"),
+                                                admin("plume-veille-prolongee", "activer" if a else "desactiver", fini=self.fait("energie")))))
+
+    # -------------------------------------------------------- partage de connexion
+
+    def page_partage(self, v):
+        _, s = commande("plume-partage")
+        actif = "Partage : ACTIF" in s
+        try:
+            r = json.loads(lire("/etc/plume/partage.json"))
+        except ValueError:   # jamais servi : un nom reconnaissable, un mot de passe au hasard
+            r = getattr(self, "partage", None) or {
+                "nom": "Plume" if os.uname().nodename.lower() == "plume" else "Plume " + os.uname().nodename[:20], "mdp": "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(10))}
+        self.partage = r
+        nom = Gtk.Entry(text=r["nom"], max_length=32, width_chars=26)
+        mdp = Gtk.Entry(text=r["mdp"], max_length=63, width_chars=26)
+
+        def demarrer(*_):
+            self.partage = {"nom": nom.get_text().strip(), "mdp": mdp.get_text()}
+            self.dire("Démarrage de la borne…")
+            admin("plume-partage", "demarrer", self.partage["nom"], entree=self.partage["mdp"] + "\n", fini=self.fait("partage"), delai=120)
+
+        self.carte(v, "Partage " + ("actif" if actif else "arrêté"), "Ton téléphone ou un autre PC va sur Internet par ce PC, en wifi. Internet arrive "
+                   "ici par le câble, ou par un téléphone branché en USB ; la carte wifi sert à émettre.",
+                   self.inter(actif, lambda a: demarrer() if a else admin("plume-partage", "arreter", fini=self.fait("partage"))))
+        c = style(Gtk.Box(spacing=24), "carte")
+        g = Gtk.Grid(row_spacing=8, column_spacing=12, valign=Gtk.Align.CENTER)
+        for i, (t, w) in enumerate((("Nom du réseau", nom), ("Mot de passe", mdp))):
+            g.attach(texte(t, plier=False), 0, i, 1, 1)
+            g.attach(w, 1, i, 1, 1)
+            w.connect("activate", demarrer)
+        if actif:
+            g.attach(bouton("Appliquer", demarrer), 1, 2, 1, 1)
+        c.pack_start(g, False, False, 0)
+        image = self.qr(r) if actif else None
+        if image:   # l'appareil photo du téléphone propose alors de se connecter
+            b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            b.add(image)
+            b.add(style(texte("À viser avec l'appareil photo du téléphone"), "doux"))
+            c.pack_end(b, False, False, 0)
+        v.add(c)
+        if actif:
+            v.add(style(texte("Appareils connectés"), "section"))
+            v.add(texte(s.split("Appareils :\n", 1)[-1].strip() or "aucun"))
+
+    @staticmethod
+    def qr(r):
+        """le QR code du réseau (None sans qrencode)"""
+        from gi.repository import GdkPixbuf
+        def proteger(t):
+            return re.sub(r'([\\;,:"])', r"\\\1", t)
+        try:
+            png = subprocess.run(["qrencode", "-t", "PNG", "-s", "5", "-m", "2", "-o", "-"], capture_output=True, check=True, timeout=10,
+                                 input=f"WIFI:T:WPA;S:{proteger(r['nom'])};P:{proteger(r['mdp'])};;".encode()).stdout
+            p = GdkPixbuf.PixbufLoader.new_with_type("png")
+            p.write(png)
+            p.close()
+            return Gtk.Image.new_from_pixbuf(p.get_pixbuf())
+        except (OSError, subprocess.SubprocessError, GLib.Error):
+            return None
+
+    # -------------------------------------------------------- pare-feu
+
+    def page_parefeu(self, v):
+        _, s = commande("plume-parefeu")
+        actif = "INACTIF" not in s and "ACTIF" in s
+        self.carte(v, "Pare-feu " + ("actif" if actif else "désactivé"), "Rien n'entre depuis le réseau, sauf ce que tu autorises. Ce que tu demandes "
+                   "(web, jeux, mises à jour) marche normalement." if actif else "Les autres appareils du réseau peuvent joindre tout ce qui écoute sur ce PC.",
+                   self.inter(actif, lambda a: admin("plume-parefeu", "activer" if a else "desactiver", fini=self.fait("parefeu"))))
+        v.add(style(texte("Ports ouverts"), "section"))
+        ports = re.findall(r"^\s+(\d[\d-]*)/(tcp|udp)", s, re.M)
+        for p, proto in ports:
+            self.carte(v, p, proto.upper(), bouton("Fermer", lambda p=p, o=proto: admin("plume-parefeu", "fermer", f"{p}/{o}", fini=self.fait("parefeu"))))
+        if not ports:
+            v.add(texte("Aucun."))
+        champ = Gtk.Entry(placeholder_text="22 ou 1714-1764", width_chars=16)
+        proto = Gtk.ComboBoxText()
+        for t in ("tcp", "udp"):
+            proto.append(t, t.upper())
+        proto.set_active(0)
+
+        def ouvre(*_):
+            if re.fullmatch(r"\d{1,5}(-\d{1,5})?", champ.get_text().strip()):
+                admin("plume-parefeu", "ouvrir", f"{champ.get_text().strip()}/{proto.get_active_id()}", fini=self.fait("parefeu"))
+            else:
+                self.dire("Port : un nombre (22) ou une plage (1714-1764).", True)
+        champ.connect("activate", ouvre)
+        ligne = Gtk.Box(spacing=8)
+        for w in (champ, proto, bouton("Ouvrir ce port", ouvre, "principal")):
+            ligne.add(w)
+        v.add(ligne)
+
+    # -------------------------------------------------------- à propos
+
+    def page_apropos(self, v):
+        infos = self.infos()
+        nom = Gtk.Entry(text=infos["Nom du PC"], valign=Gtk.Align.CENTER, width_chars=18)
+        self.carte(v, "Nom du PC", "Celui que voient les autres appareils du réseau.", nom,
+                   bouton("Renommer", lambda: self.systeme("nom-machine", nom.get_text().strip())))
+        g = style(Gtk.Grid(row_spacing=8, column_spacing=24), "carte")
+        for i, (k, x) in enumerate(infos.items()):
+            g.attach(style(texte(k, plier=False), "doux"), 0, i, 1, 1)
+            t = texte(x)
+            t.set_selectable(True)
+            g.attach(t, 1, i, 1, 1)
+        v.add(g)
+        ligne = Gtk.Box(spacing=8)
+
+        def copier():
+            from plume_gtk import Gdk
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text("\n".join(f"{k} : {x}" for k, x in infos.items()), -1)
+            self.dire("Copié.")
+        ligne.add(bouton("Copier", copier))
+        ligne.add(bouton("Mises à jour", lambda: lancer("sh", "-c", "PLUME_MAJ_FENETRE=1 exec plume-terminal -a plume-maj -T 'Mises à jour' plume-maj")))
+        ligne.add(bouton("Signaler un problème", lambda: lancer("plume-rapport")))
+        v.add(ligne)
+
+    @staticmethod
+    def infos():
+        cpu = re.search(r"^model name\s*:\s*(.+)$", lire("/proc/cpuinfo"), re.M)
+        mem = re.search(r"MemTotal:\s+(\d+)", lire("/proc/meminfo"))
+        _, pci = commande("lspci")
+        gpu = re.findall(r"(?:VGA compatible controller|3D controller|Display controller): (.+?)(?: \(rev .*\))?$", pci, re.M)
+        ver = re.sub(r"^plume-bureau-|_.*$", "", commande("xbps-query", "-p", "pkgver", "plume-bureau")[1].strip())
+        rev = commande("xbps-query", "-p", "pkgver", "plume-bureau")[1].strip().rpartition("_")[2]
+        d = shutil.disk_usage("/")
+        u = float(lire("/proc/uptime", "0").split()[0])
+        modele = " ".join(x for x in (lire(f"/sys/class/dmi/id/{n}").strip() for n in ("sys_vendor", "product_name")) if x)
+        return {"Nom du PC": os.uname().nodename, "Système": f"Plume Linux (Void) {ver}" + (f", révision {rev}" if rev else ""),
+                "Noyau": os.uname().release, "Modèle": modele or "Inconnu", "Processeur": f"{cpu[1] if cpu else '?'} ({os.cpu_count()} cœurs)",
+                "Carte graphique": " ; ".join(gpu) or "?", "Mémoire": taille(int(mem[1]) * 1024) if mem else "?",
+                "Disque": f"{taille(d.total)}, {taille(d.free)} libres",
+                "Démarrage": "UEFI" if os.path.isdir("/sys/firmware/efi") else "BIOS",
+                "Allumé depuis": f"{int(u // 3600)} h {int(u % 3600 // 60):02d}"}
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--appliquer"]:
+        garder(entrees())
+        sys.exit(0)
+    if sys.argv[1:2] and sys.argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        sys.exit(0)
+    sys.exit(application("plume-systeme", Systeme).run(sys.argv))

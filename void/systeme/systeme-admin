@@ -1,0 +1,204 @@
+#!/usr/bin/python3 -I
+"""
+Plume — partie administrateur de plume-systeme (lancée par « plume-admin systeme-admin … »).
+Chaque action vérifie ses arguments ; les mots de passe arrivent par l'entrée standard, jamais en
+argument (ils seraient visibles dans la liste des processus).
+"""
+import grp
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+GROUPES = ["audio", "video", "input", "_seatd", "network", "bluetooth", "storage", "lpadmin", "scanner"]
+GREETD = "/etc/greetd/config.toml"
+CLAVIER = "/etc/plume/clavier"
+
+
+def stop(m):
+    print(m, file=sys.stderr)
+    sys.exit(1)
+
+
+def lancer(*args, entree=None):
+    r = subprocess.run(args, input=entree, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode:
+        stop(r.stdout.strip() or f"{args[0]} a échoué ({r.returncode})")
+    return r.stdout
+
+
+def ecrire(chemin, contenu, mode=0o644):
+    """remplacement d'un coup : jamais de fichier à moitié écrit"""
+    os.makedirs(os.path.dirname(chemin), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(chemin))
+    with os.fdopen(fd, "w") as f:
+        f.write(contenu)
+    os.chmod(tmp, mode)
+    os.replace(tmp, chemin)
+
+
+def compte(nom):
+    """un compte de personne qui existe (jamais root ni un compte de service)"""
+    try:
+        p = pwd.getpwnam(nom)
+    except KeyError:
+        stop(f"Compte inconnu : {nom}")
+    if not 1000 <= p.pw_uid < 60000:
+        stop(f"{nom} est un compte du système : on n'y touche pas.")
+    return p
+
+
+def admins():
+    return set(grp.getgrnam("wheel").gr_mem)
+
+
+def lire_mdp():
+    m = sys.stdin.readline().rstrip("\n")
+    if len(m) < 4:
+        stop("Mot de passe trop court (4 caractères au moins).")
+    return m
+
+
+def compte_ajouter(nom, complet, genre):
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", nom):
+        stop("Identifiant invalide : minuscules, chiffres, - ou _, sans espace.")
+    try:
+        pwd.getpwnam(nom)
+        stop(f"Le compte {nom} existe déjà.")
+    except KeyError:
+        pass
+    mdp = lire_mdp()
+    existants = {g.gr_name for g in grp.getgrall()}
+    groupes = [g for g in GROUPES + (["wheel"] if genre == "admin" else []) if g in existants]
+    lancer("useradd", "-m", "-s", "/bin/bash", "-c", re.sub(r"[:,\n]", "", complet), "-G", ",".join(groupes), nom)
+    try:
+        lancer("chpasswd", "-c", "SHA512", entree=f"{nom}:{mdp}\n")
+        os.chmod(pwd.getpwnam(nom).pw_dir, 0o700)   # les autres comptes ne lisent pas ses fichiers
+    except SystemExit:
+        subprocess.run(["userdel", "-r", nom], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        raise
+    print(f"Compte {nom} créé.")
+
+
+def compte_supprimer(nom, fichiers):
+    p = compte(nom)
+    if nom == os.environ.get("SUDO_USER"):
+        stop("Tu ne peux pas supprimer le compte que tu utilises.")
+    if admins() <= {nom}:
+        stop("C'est le seul administrateur : impossible de le supprimer.")
+    if subprocess.run(["pgrep", "-u", str(p.pw_uid)], stdout=subprocess.DEVNULL).returncode == 0:
+        stop(f"{nom} a une session ouverte : ferme-la d'abord.")
+    connexion = lire(GREETD)
+    if f'user = "{nom}"' in connexion:
+        connexion_auto("non")
+    lancer("userdel", *(["-r"] if fichiers == "effacer" else []), nom)
+    shutil.rmtree(f"/var/lib/fprint/{nom}", ignore_errors=True)   # ses doigts n'ouvriraient pas un futur compte du même nom
+    print(f"Compte {nom} supprimé" + (f" (ses fichiers restent dans {p.pw_dir})." if fichiers != "effacer" else "."))
+
+
+def compte_admin(nom, etat):
+    compte(nom)
+    if etat == "on":
+        lancer("usermod", "-aG", "wheel", nom)
+    elif admins() <= {nom}:
+        stop("Il faut garder au moins un administrateur.")
+    else:
+        lancer("gpasswd", "-d", nom, "wheel")
+    print("Pris en compte à sa prochaine connexion.")
+
+
+def compte_mdp(nom):
+    compte(nom)
+    lancer("chpasswd", "-c", "SHA512", entree=f"{nom}:{lire_mdp()}\n")
+    print("Mot de passe changé. À sa prochaine connexion, ses applis lui demanderont une fois l'ancien.")   # (son trousseau l'a gardé)
+
+
+def lire(chemin):
+    try:
+        with open(chemin) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def connexion_auto(nom):
+    t = lire(GREETD)
+    if "[default_session]" not in t:
+        stop(f"{GREETD} illisible")
+    t = re.sub(r"\n*# Plume : connexion automatique.*?(?=\n\[(?!initial_session)|\Z)", "", t, flags=re.S).rstrip("\n") + "\n"
+    if nom != "non":
+        compte(nom)
+        t += ("\n# Plume : connexion automatique (Paramètres > Comptes)\n[initial_session]\n"
+              f'command = "env PLUME_SESSION=1 XDG_SESSION_TYPE=wayland dbus-run-session sway"\nuser = "{nom}"\n')
+    ecrire(GREETD, t)
+    print("Connexion automatique : " + ("désactivée." if nom == "non" else f"{nom}, au prochain démarrage."))
+
+
+def nom_machine(nom):
+    if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", nom):
+        stop("Nom invalide : lettres, chiffres et tirets, sans espace.")
+    ancien = lire("/etc/hostname").strip()
+    ecrire("/etc/hostname", nom + "\n")
+    hotes = [ligne for ligne in lire("/etc/hosts").splitlines() if ligne.split()[:1] != ["127.0.1.1"]]
+    ecrire("/etc/hosts", "\n".join(hotes + [f"127.0.1.1 {nom}"]) + "\n")
+    print(f"Nom : {ancien or '?'} -> {nom}, au prochain démarrage.")
+
+
+def langue(code):
+    if not re.fullmatch(r"[a-z]{2,3}_[A-Z]{2}\.UTF-8", code):
+        stop("Langue invalide")
+    f = "/etc/default/libc-locales"
+    t = lire(f)
+    if not re.search(rf"^{re.escape(code)}\s", t, re.M):
+        t, n = re.subn(rf"^#\s*({re.escape(code)}\s+UTF-8.*)$", r"\1", t, flags=re.M)
+        if not n:
+            stop(f"Langue absente du système : {code}")
+        ecrire(f, t)
+        lancer("xbps-reconfigure", "-f", "glibc-locales")
+    conf = [ligne for ligne in lire("/etc/locale.conf").splitlines() if not ligne.startswith(("LANG=", "LC_ALL="))]
+    ecrire("/etc/locale.conf", "\n".join([f"LANG={code}"] + conf) + "\n")
+    print("Langue changée : au prochain démarrage.")
+
+
+def clavier_connexion(dispositions, variantes):
+    if not re.fullmatch(r"[a-z]{2,8}(,[a-z]{2,8}){0,3}", dispositions) or not re.fullmatch(r"[a-z0-9_,-]*", variantes):
+        stop("Clavier invalide")
+    ecrire(CLAVIER, "# Plume — clavier de l'écran de connexion (Paramètres > Langue et clavier)\n"
+           f"XKB_DEFAULT_LAYOUT={dispositions}\nXKB_DEFAULT_VARIANT={variantes}\n")
+    print("Clavier de l'écran de connexion changé.")
+
+
+def cache_nettoyer():
+    if subprocess.run(["pgrep", "-x", "xbps-install"], stdout=subprocess.DEVNULL).returncode == 0:
+        stop("Une installation ou une mise à jour est en cours : réessaie quand elle sera finie.")
+    cache = "/var/cache/xbps"
+    for f in os.listdir(cache) if os.path.isdir(cache) else []:
+        if ".xbps" in f:
+            os.unlink(os.path.join(cache, f))
+    print("Paquets téléchargés supprimés (déjà installés, ils ne servent plus).")
+
+
+def noyaux_nettoyer():
+    vieux = lancer("vkpurge", "list").split()
+    for v in vieux:
+        lancer("vkpurge", "rm", v)
+    print(f"{len(vieux)} ancien(s) noyau(x) supprimé(s).")
+
+
+ACTIONS = {"compte-ajouter": (compte_ajouter, 3), "compte-supprimer": (compte_supprimer, 2), "compte-admin": (compte_admin, 2),
+           "compte-mdp": (compte_mdp, 1), "connexion-auto": (connexion_auto, 1), "nom-machine": (nom_machine, 1),
+           "langue": (langue, 1), "clavier-connexion": (clavier_connexion, 2), "cache-nettoyer": (cache_nettoyer, 0),
+           "noyaux-nettoyer": (noyaux_nettoyer, 0)}
+
+if __name__ == "__main__":
+    action, n = ACTIONS.get(sys.argv[1] if len(sys.argv) > 1 else "", (None, 0))
+    if not action or len(sys.argv) - 2 != n:
+        stop("Usage : systeme-admin " + " | ".join(ACTIONS))
+    if os.geteuid():
+        stop("À lancer en administrateur (plume-admin).")
+    os.environ["PATH"] = "/usr/bin:/usr/sbin:/bin:/sbin"
+    os.umask(0o022)
+    action(*sys.argv[2:])

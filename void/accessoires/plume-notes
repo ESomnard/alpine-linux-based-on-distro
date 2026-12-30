@@ -1,0 +1,304 @@
+#!/usr/bin/python3
+"""
+plume-notes — bloc-notes et éditeur de texte simple de Plume Linux.
+
+  plume-notes              les notes (~/Documents/Notes, enregistrées toutes seules)
+  plume-notes FICHIER…     ouvre un fichier texte (Ctrl+S enregistre)
+
+Ctrl+N nouvelle note · Ctrl+O ouvrir · Ctrl+S enregistrer · Ctrl+F chercher · Ctrl+Z / Ctrl+Maj+Z annuler / refaire
+"""
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, os.environ.get("PLUME_LIB") or "/usr/lib/plume")
+from plume_gtk import Fenetre, Gdk, GLib, Gtk, application, bouton, charger_css, style, texte  # noqa: E402
+import gi  # noqa: E402
+gi.require_version("GtkSource", "4")
+from gi.repository import GtkSource  # noqa: E402
+
+LIMITE = 20 << 20
+
+
+def dossier_notes():
+    d = os.path.join(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) or os.path.expanduser("~/Documents"), "Notes")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+class Notes(Fenetre):
+    def __init__(self, app, args):
+        super().__init__(app, "Notes", "plume-notes", 900, 620)
+        charger_css("textview, textview text { font-family: Inter, 'DejaVu Sans'; font-size: 15px; }"
+                    " textview.code, textview.code text { font-family: 'JetBrains Mono', monospace; font-size: 14px; }")
+        self.dossier = dossier_notes()
+        self.chemin = self.mtime = None
+        self.codage, self.fins = "utf-8", "\n"
+        self.charge = False
+        self.attente = 0
+        self.texte = GtkSource.Buffer()
+        th = GtkSource.StyleSchemeManager.get_default().get_scheme("oblivion")
+        if th:
+            self.texte.set_style_scheme(th)
+        self.zone = GtkSource.View(buffer=self.texte, wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=18, right_margin=18, top_margin=14,
+                                   bottom_margin=14, auto_indent=True, tab_width=4)
+        self.texte.connect("changed", self.change)
+        self.liste = Gtk.ListBox(width_request=220)
+        self.liste.connect("row-selected", lambda _, r: r and not self.charge and self.ouvrir(r.chemin))
+        cote = style(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER), "cote")
+        cote.add(self.liste)
+        self.cote = cote
+        self.cherche = Gtk.SearchEntry(placeholder_text="Chercher dans le texte", no_show_all=True)
+        self.reglage = GtkSource.SearchSettings(wrap_around=True)
+        self.contexte = GtkSource.SearchContext(buffer=self.texte, settings=self.reglage)
+        self.cherche.connect("search-changed", lambda e: (self.reglage.set_search_text(e.get_text() or None), self.suivant(False)))
+        self.cherche.connect("activate", lambda _: self.suivant(True))
+        self.cherche.connect("stop-search", lambda _: self.chercher(False))
+        d = Gtk.ScrolledWindow()
+        d.add(self.zone)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        v.pack_start(self.cherche, False, False, 0)
+        v.pack_start(d, True, True, 0)
+        h = Gtk.Box()
+        h.pack_start(cote, False, False, 0)
+        h.pack_start(v, True, True, 0)
+        self.add(h)
+        self.barre.pack_start(bouton("+ Note", self.nouvelle, bulle="Ctrl+N"))
+        self.barre.pack_start(bouton("Ouvrir", self.choisir, bulle="Ctrl+O"))
+        self.b_garder = bouton("Enregistrer", self.enregistrer, "principal", bulle="Ctrl+S")
+        self.barre.pack_start(self.b_garder)
+        self.b_corbeille = bouton("Corbeille", self.jeter, bulle="Mettre cette note à la corbeille")
+        self.barre.pack_end(self.b_corbeille)
+        self.connect("key-press-event", self.touche)
+        self.connect("delete-event", lambda *_: not self.quitter())
+        self.show_all()
+        self.arguments(args)
+
+    def arguments(self, args):
+        fichiers = [os.path.abspath(a) for a in args if not a.startswith("-")]
+        if fichiers:
+            self.ouvrir(fichiers[0])
+            for f in fichiers[1:]:   # un fichier par fenêtre
+                f2 = Notes(self.get_application(), [f])
+                f2.present()
+        elif self.chemin is None:
+            n = self.notes()
+            self.ouvrir(n[0]) if n else self.nouvelle()
+            self.lister()
+
+    def notes(self):
+        r = [e.path for e in os.scandir(self.dossier) if e.is_file() and e.name.endswith((".txt", ".md"))]
+        return sorted(r, key=lambda p: -os.path.getmtime(p))
+
+    def est_note(self):
+        return self.chemin is not None and os.path.dirname(self.chemin) == self.dossier
+
+    def lister(self):
+        self.charge = True
+        for r in self.liste.get_children():
+            self.liste.remove(r)
+        for p in self.notes():
+            r = Gtk.ListBoxRow()
+            r.chemin = p
+            r.add(texte(os.path.splitext(os.path.basename(p))[0], plier=False))
+            self.liste.add(r)
+            if p == self.chemin:
+                self.liste.select_row(r)
+        self.liste.show_all()
+        self.charge = False
+
+    def titre(self):
+        nom = os.path.basename(self.chemin or "Sans titre")
+        nom = os.path.splitext(nom)[0] if self.est_note() else nom
+        self.barre.set_title(("• " if self.texte.get_modified() and not self.est_note() else "") + nom)
+        self.set_title(nom + " — Notes")
+        for w, oui in ((self.cote, self.est_note()), (self.b_corbeille, self.est_note()), (self.b_garder, not self.est_note())):
+            w.set_no_show_all(not oui)   # la fenêtre refait un show_all à l'ouverture
+            w.set_visible(oui)
+
+    def ouvrir(self, chemin):
+        if chemin == self.chemin or not self.quitter():
+            return
+        octets = b""
+        if os.path.exists(chemin):
+            try:
+                if os.path.getsize(chemin) > LIMITE:
+                    raise OSError("fichier trop gros (20 Mo au plus)")
+                with open(chemin, "rb") as f:
+                    octets = f.read()
+            except OSError as e:
+                self.message("Impossible d'ouvrir ce fichier", getattr(e, "strerror", None) or str(e), True)
+                return
+            if b"\0" in octets[:4096]:
+                self.message("Ce n'est pas un fichier texte", os.path.basename(chemin), True)
+                return
+        try:
+            t, self.codage = octets.decode("utf-8-sig" if octets.startswith(b"\xef\xbb\xbf") else "utf-8"), \
+                "utf-8-sig" if octets.startswith(b"\xef\xbb\xbf") else "utf-8"
+        except UnicodeDecodeError:
+            t, self.codage = octets.decode("cp1252", "replace"), "cp1252"
+        self.fins = "\r\n" if "\r\n" in t else "\n"
+        self.charge = True
+        self.chemin = chemin
+        self.mtime = os.path.getmtime(chemin) if os.path.exists(chemin) else None
+        self.texte.begin_not_undoable_action()
+        self.texte.set_text(t.replace("\r\n", "\n"))
+        self.texte.end_not_undoable_action()
+        self.texte.set_language(None if self.est_note() else GtkSource.LanguageManager.get_default().guess_language(chemin, None))
+        self.zone.set_show_line_numbers(self.texte.get_language() is not None)
+        (style if self.texte.get_language() else lambda w, c: w.get_style_context().remove_class(c))(self.zone, "code")
+        self.texte.place_cursor(self.texte.get_start_iter())
+        self.texte.set_modified(False)
+        self.charge = False
+        self.titre()
+        self.zone.grab_focus()
+
+    def change(self, *_):
+        if self.charge:
+            return
+        self.titre()
+        if self.est_note():
+            if self.attente:
+                GLib.source_remove(self.attente)
+            self.attente = GLib.timeout_add(700, self.auto)
+
+    def auto(self):
+        self.attente = 0
+        self.ecrire()
+        return False
+
+    def contenu(self):
+        return self.texte.get_text(self.texte.get_start_iter(), self.texte.get_end_iter(), True)
+
+    def ecrire(self):
+        """remplacement d'un coup ; True si c'est écrit"""
+        t = self.contenu()
+        if self.mtime and os.path.exists(self.chemin) and abs(os.path.getmtime(self.chemin) - self.mtime) > 0.01:
+            if not self.question("Ce fichier a été modifié ailleurs", "Un autre programme l'a changé depuis que tu l'as ouvert. Écraser sa version ?", "Écraser"):
+                return False
+        try:
+            octets = t.replace("\n", self.fins).encode(self.codage)
+        except UnicodeEncodeError:   # un caractère absent de l'ancien codage : on passe en UTF-8
+            self.codage = "utf-8"
+            octets = t.replace("\n", self.fins).encode()
+        vrai = os.path.realpath(self.chemin)
+        try:
+            if os.path.exists(vrai):
+                with open(vrai, "r+b") as f:   # même fichier : droits et liens gardés
+                    f.write(octets)
+                    f.truncate()
+            else:
+                with open(vrai, "wb") as f:
+                    f.write(octets)
+        except OSError as e:
+            self.message("Impossible d'enregistrer", e.strerror, True)
+            return False
+        self.mtime = os.path.getmtime(vrai)
+        self.texte.set_modified(False)
+        if self.est_note():
+            self.renommer(t)
+        self.titre()
+        return True
+
+    def renommer(self, t):
+        """une note « Note du … » prend le nom de sa première ligne"""
+        nom = os.path.splitext(os.path.basename(self.chemin))[0]
+        premiere = re.sub(r'[/\\:*?"<>|\0]', " ", next((x for x in t.splitlines() if x.strip()), "")).strip(" .")[:60]
+        if nom.startswith("Note du ") and "\n" in t and premiere and not premiere.startswith("Note du "):
+            cible = os.path.join(self.dossier, premiere + ".txt")
+            if not os.path.exists(cible):
+                os.rename(self.chemin, cible)
+                self.chemin = cible
+        self.lister()
+
+    def quitter(self):
+        """avant de changer de texte ou de fermer : rien n'est perdu"""
+        if self.chemin is None or not self.texte.get_modified():
+            if self.chemin and self.est_note() and not self.contenu().strip() and os.path.exists(self.chemin) and not os.path.getsize(self.chemin):
+                os.unlink(self.chemin)   # note restée vide
+                self.chemin = None
+            return True
+        if self.est_note():
+            return self.ecrire()
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                              text=f"Enregistrer {os.path.basename(self.chemin)} ?", secondary_text="Sinon, tes modifications sont perdues.")
+        for i, t in enumerate(("Ne pas enregistrer", "Annuler", "Enregistrer")):
+            d.add_button(t, i)
+        d.set_default_response(2)
+        r = d.run()
+        d.destroy()
+        return self.ecrire() if r == 2 else r == 0
+
+    def nouvelle(self):
+        if not self.quitter():
+            return
+        base = "Note du " + time.strftime("%d-%m-%Y %H.%M")
+        p, n = os.path.join(self.dossier, base + ".txt"), 2
+        while os.path.exists(p):
+            p, n = os.path.join(self.dossier, f"{base} ({n}).txt"), n + 1
+        self.chemin = None
+        with open(p, "w"):
+            pass
+        self.ouvrir(p)
+        self.lister()
+
+    def enregistrer(self):
+        if self.chemin:
+            self.ecrire()
+
+    def choisir(self):
+        d = Gtk.FileChooserNative(title="Ouvrir un texte", transient_for=self, action=Gtk.FileChooserAction.OPEN)
+        if d.run() == Gtk.ResponseType.ACCEPT:
+            self.ouvrir(d.get_filename())
+        d.destroy()
+
+    def jeter(self):
+        if self.est_note() and self.question("Mettre cette note à la corbeille ?", os.path.basename(self.chemin), "Corbeille"):
+            from gi.repository import Gio
+            if self.attente:
+                GLib.source_remove(self.attente)
+                self.attente = 0
+            try:
+                Gio.File.new_for_path(self.chemin).trash(None)
+            except GLib.Error as e:
+                self.message("Impossible", e.message, True)
+                return
+            self.chemin = None
+            self.texte.set_modified(False)
+            n = self.notes()
+            self.ouvrir(n[0]) if n else self.nouvelle()
+            self.lister()
+
+    def chercher(self, oui):
+        self.cherche.set_visible(oui)
+        if oui:
+            self.cherche.grab_focus()
+        else:
+            self.reglage.set_search_text(None)
+            self.zone.grab_focus()
+
+    def suivant(self, avancer):
+        b = self.texte.get_selection_bounds()
+        ici = (b[1] if avancer else b[0]) if b else self.texte.get_iter_at_mark(self.texte.get_insert())
+        ok, d, f, _ = self.contexte.forward(ici)
+        if ok:
+            self.texte.select_range(d, f)
+            self.zone.scroll_to_iter(d, 0.1, False, 0, 0)
+
+    def touche(self, _w, e):
+        if not e.state & Gdk.ModifierType.CONTROL_MASK:
+            return False
+        f = {Gdk.KEY_n: self.nouvelle, Gdk.KEY_o: self.choisir, Gdk.KEY_s: self.enregistrer, Gdk.KEY_f: lambda: self.chercher(True),
+             Gdk.KEY_w: self.close}.get(Gdk.keyval_to_lower(e.keyval))
+        if f and not e.state & Gdk.ModifierType.SHIFT_MASK:
+            f()
+            return True
+        return False
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] and sys.argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        sys.exit(0)
+    sys.exit(application("plume-notes", Notes).run([sys.argv[0]] + [os.path.abspath(a) if not a.startswith("-") else a for a in sys.argv[1:]]))

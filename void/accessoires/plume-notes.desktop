@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Notes
+Comment=Bloc-notes et éditeur de texte
+Exec=plume-notes %F
+Icon=plume-notes
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=bloc-notes;texte;éditeur;mémo;notepad;
+MimeType=text/plain;text/markdown;text/x-log;text/csv;application/json;application/xml;text/xml;application/x-shellscript;text/x-python;text/x-csrc;application/x-yaml;application/toml;

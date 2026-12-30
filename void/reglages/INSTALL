@@ -25,6 +25,11 @@ post)
 	# apt, apt-get, apt-cache : traduits vers xbps (/etc/plume/bin/apt)
 	mkdir -p usr/local/bin
 	for c in apt apt-get apt-cache; do ln -sf /etc/plume/bin/apt "usr/local/bin/$c"; done
+	# « passwd » change aussi le mot de passe du trousseau (mots de passe gardés par les applis), comme sous
+	# Debian et Ubuntu : sinon il resterait fermé à la connexion suivante
+	if [ -f etc/pam.d/passwd ] && ! grep -q pam_gnome_keyring etc/pam.d/passwd; then
+		echo '-password	optional	pam_gnome_keyring.so' >> etc/pam.d/passwd
+	fi
 	# profils AppArmor de Plume : pris en compte tout de suite
 	if command -v apparmor_parser >/dev/null 2>&1 && [ -d sys/kernel/security/apparmor ]; then
 		for p in etc/apparmor.d/plume-*; do apparmor_parser -r -W "/$p" 2>/dev/null; done

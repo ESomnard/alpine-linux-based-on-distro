@@ -1,0 +1,27 @@
+#!/bin/sh
+# plume-bureau — après installation ou mise à jour (xbps lance ce script depuis la racine « / »).
+# Services arrivés avec une nouvelle version : activés une seule fois ; si on les désactive ensuite,
+# une mise à jour ne les remet pas.
+case "$1" in
+post)
+	fait=var/lib/plume/services
+	defaut=etc/runit/runsvdir/default
+	if [ -d "$defaut" ]; then
+		mkdir -p var/lib/plume && touch "$fait"
+		for s in elogind socklog-unix nanoklogd earlyoom plume-entretien; do
+			[ -d "etc/sv/$s" ] && ! grep -qx "$s" "$fait" || continue
+			[ -e "$defaut/$s" ] || ln -s "/etc/sv/$s" "$defaut/$s"
+			echo "$s" >> "$fait"
+		done
+	fi
+	# pays du wifi (canaux et puissance permis) : celui du fuseau horaire
+	if [ -f etc/iwd/main.conf ] && ! grep -q '^Country=' etc/iwd/main.conf; then /usr/bin/plume-heure pays || true; fi
+	# mémoire pleine : fermer l'appli la plus grosse, jamais le bureau ni le son
+	if [ -d etc/sv/earlyoom ] && [ ! -e etc/sv/earlyoom/conf ]; then
+		cat > etc/sv/earlyoom/conf <<'C'
+OPTS="-m 4 -s 8 -r 3600 --avoid ^(sway|cage|greetd|plume-.*|pipewire|wireplumber|dbus-daemon|elogind|runsv.*|Xwayland)$"
+C
+	fi
+	;;
+esac
+exit 0

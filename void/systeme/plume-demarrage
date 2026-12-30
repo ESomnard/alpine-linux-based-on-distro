@@ -1,0 +1,18 @@
+#!/bin/sh
+# Plume (Void) — lance les applications « au démarrage » (Paramètres > Au démarrage), à l'ouverture
+# de la session. Discord, Steam… y ajoutent aussi leur fichier : ~/.config/autostart/*.desktop.
+# (Ceux de /etc/xdg/autostart sont pour GNOME, KDE… : Plume lance lui-même ce qu'il lui faut.)
+set -u
+DIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+cle() { sed -n '/^\[Desktop Entry\]/,/^\[/s/^'"$2"' *= *//p' "$1" | head -1; }
+for f in "$DIR"/*.desktop; do
+	[ -f "$f" ] || continue
+	[ "$(cle "$f" Hidden)" = true ] && continue
+	[ "$(cle "$f" X-GNOME-Autostart-enabled)" = false ] && continue
+	pour=$(cle "$f" OnlyShowIn)
+	case ";$pour;" in ";;" | *";sway;"*) ;; *) continue ;; esac
+	essai=$(cle "$f" TryExec)
+	[ -z "$essai" ] || command -v "$essai" >/dev/null 2>&1 || continue
+	[ "${1:-}" = --liste ] && { basename "$f" .desktop; continue; }
+	setsid gio launch "$f" >/dev/null 2>&1 &
+done

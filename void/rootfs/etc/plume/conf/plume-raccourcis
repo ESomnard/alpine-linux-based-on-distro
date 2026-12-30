@@ -22,7 +22,7 @@ dessous|1|⊟  L'"'"'une sous l'"'"'autre|bouton ici seulement|layout splitv
 onglets|1|▭  Fenêtres en onglets|Win+W|layout tabbed
 bascule|1|⇄  Changer la disposition|Win+T|layout toggle split
 splith|1|⇥  Prochaine fenêtre à côté|Win+H|splith
-splitv|1|⤓  Prochaine fenêtre en dessous|Win+V|splitv
+splitv|1|⤓  Prochaine fenêtre en dessous|bouton ici seulement|splitv
 taille|1|⇔  Redimensionner (flèches, puis Entrée)|Win+R|mode resize
 fg|1|←  Aller à la fenêtre de gauche|Win+←|focus left
 fd|1|→  Aller à la fenêtre de droite|Win+→|focus right
@@ -40,8 +40,12 @@ fichiers|2|▤  Fichiers|Win+E|exec pcmanfm
 pilotage|2|◈  Poste de pilotage|Win+X|exec plume-term --hud -a plume-pilotage
 verrou|2|⚷  Verrouiller l'"'"'écran|Win+Échap|exec plume-hud -f || swaylock -f -c 1e1e2e
 taches|2|▦  Gestionnaire des tâches|Ctrl+Maj+Échap|exec plume-taches
+centre|2|◫  Centre de contrôle (réglages rapides, notifications)|Win+C|exec plume-centre
+copies|2|❏  Historique du presse-papiers|Win+V|exec plume-presse-papiers
+emojis|2|☺  Émojis|Win+;|exec plume-emojis
 eteindre|2|◍  Éteindre / redémarrer / veille / déconnexion|Win+Maj+E|exec plume-alimentation
 recharger|2|↻  Recharger la configuration|Win+Maj+C|reload
+vue|3|❖  Vue d'"'"'ensemble : fenêtres et bureaux|Win+Tab|exec swaymsg -q -t send_tick plume-vue
 b1|3|Aller au bureau 1|Win+1|workspace number 1
 b2|3|Aller au bureau 2|Win+2|workspace number 2
 b3|3|Aller au bureau 3|Win+3|workspace number 3
@@ -62,15 +66,21 @@ e7|3|Envoyer la fenêtre au bureau 7|Win+Maj+7|move container to workspace numbe
 e8|3|Envoyer la fenêtre au bureau 8|Win+Maj+8|move container to workspace number 8
 e9|3|Envoyer la fenêtre au bureau 9|Win+Maj+9|move container to workspace number 9
 e10|3|Envoyer la fenêtre au bureau 10|Win+Maj+0|move container to workspace number 10
-volp|4|♪  Volume +|touche Volume +|exec wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
-volm|4|♪  Volume −|touche Volume −|exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
-muet|4|♪  Son coupé / remis|touche Muet|exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
-micro|4|◉  Micro coupé / remis|touche Micro|exec wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
-lump|4|☀  Luminosité +|touche Luminosité +|exec brightnessctl set 5%+
-lumm|4|☼  Luminosité −|touche Luminosité −|exec brightnessctl set 5%-
+volp|4|♪  Volume +|touche Volume +|exec plume-touches son +
+volm|4|♪  Volume −|touche Volume −|exec plume-touches son -
+muet|4|♪  Son coupé / remis|touche Muet|exec plume-touches son muet
+micro|4|◉  Micro coupé / remis|touche Micro|exec plume-touches micro
+lecture|4|▶  Musique, vidéo : lecture / pause|touche Lecture|exec plume-touches lecture
+suivant|4|»  Morceau suivant|touche Suivant|exec plume-touches suivant
+precedent|4|«  Morceau précédent|touche Précédent|exec plume-touches precedent
+lump|4|☀  Luminosité +|touche Luminosité +|exec plume-touches lumiere +
+lumm|4|☼  Luminosité −|touche Luminosité −|exec plume-touches lumiere -
+projeter|4|▣  2e écran : dupliquer, étendre…|Win+P|exec plume-ecrans --projeter
+pave|4|▭  Pavé tactile coupé / remis|touche Pavé tactile|exec plume-touches pave
 capzone|4|⬚  Outil Capture d'"'"'écran (zone, fenêtre, forme libre)|Impr|exec plume-capture
 capsnip|4|⬚  Outil Capture d'"'"'écran|Win+Maj+S|exec plume-capture
 capvideo|4|●  Enregistrer l'"'"'écran (vidéo)|Win+Maj+R|exec plume-capture --video
+captexte|4|⬚  Copier le texte d'"'"'une zone de l'"'"'écran|Win+Maj+T|exec plume-capture --texte
 capecran|4|▢  Capture de tout l'"'"'écran (fichier + copiée)|Win+Impr|exec plume-capture --ecran
 capfenetre|4|▢  Capture de la fenêtre active|Alt+Impr|exec plume-capture --fenetre
 clavier|4|⌨  Changer de clavier (fr / us)|Alt+Maj|input type:keyboard xkb_switch_layout next

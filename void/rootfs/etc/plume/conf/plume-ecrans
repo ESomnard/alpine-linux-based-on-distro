@@ -5,6 +5,8 @@
 #   plume-ecrans --liste      écrans branchés et leurs réglages
 #   plume-ecrans --enregistrer  enregistre les réglages actuels (gardés au redémarrage)
 #   plume-ecrans --oublier    revient aux réglages automatiques
+#   plume-ecrans --projeter [dupliquer | etendre | ici | autre]   2e écran ou vidéoprojecteur (Super + P)
+#   plume-ecrans --garde      (lancé par sway) jamais d'écran noir quand on débranche le dernier écran allumé
 #   plume-ecrans --hdr on|off HDR sur les écrans qui le permettent (moteur de rendu Vulkan :
 #                             la 1re fois, il faut se déconnecter puis se reconnecter)
 #
@@ -69,7 +71,43 @@ hdr() {
 	echo "Jeux en HDR : options de lancement Steam « gamescope --hdr-enabled -- %command% »."
 }
 
+# --- projeter : que montre l'autre écran ? (la même image sur les deux : wl-mirror) ---
+repere() { notify-send -a plume-touches -t 2000 -h string:x-canonical-private-synchronous:plume-touches -- "$1" 2>/dev/null || true; }
+sorties() { swaymsg -t get_outputs -r | jq -r ".[] | ${1:-.} | .name"; }
+allumer() { for o in "$@"; do swaymsg -q "output $o enable"; done; }
+
+projeter() {
+	ici=$(sorties | grep -m1 -E '^(eDP|LVDS|DSI)' || sorties 'select(.focused)')   # l'écran du portable, sinon celui où l'on est
+	autres=$(sorties | grep -vxF "$ici") || { repere "Aucun autre écran n'est branché"; exit 0; }
+	quoi=${1:-$(printf '%s\n' "Dupliquer : la même image partout" "Étendre : un bureau plus grand" "Cet écran seulement" "L'autre écran seulement" |
+		fuzzel --dmenu --index --prompt "Projeter › " --lines 4 --width 40)} || exit 0
+	pkill -x wl-mirror || true
+	case "$quoi" in
+	0 | dupliquer)
+		command -v wl-mirror >/dev/null || { repere "wl-mirror manque : lance les mises à jour"; exit 1; }
+		allumer "$ici" $autres
+		for o in $autres; do setsid -f wl-mirror --title "Écran dupliqué" --fullscreen-output "$o" "$ici" >/dev/null 2>&1; done
+		sleep 1; swaymsg -q "focus output $ici"
+		repere "Écrans : la même image" ;;
+	1 | etendre) allumer "$ici" $autres; repere "Écrans : bureau étendu" ;;
+	2 | ici) allumer "$ici"; for o in $autres; do swaymsg -q "output $o disable"; done; repere "Cet écran seulement" ;;
+	3 | autre) allumer $autres; swaymsg -q "output $ici disable"; repere "L'autre écran seulement" ;;
+	*) echo "Usage : plume-ecrans --projeter [dupliquer | etendre | ici | autre]" >&2; exit 2 ;;
+	esac
+}
+
+garde() {
+	swaymsg -t subscribe -m '["output"]' | while read -r _; do
+		sleep 0.5
+		n=$(sorties 'select(.active)' | wc -l)
+		[ "$n" -ge 2 ] || pkill -x wl-mirror || true   # plus rien à dupliquer
+		[ "$n" -ge 1 ] || allumer $(sorties)
+	done
+}
+
 case "${1:-}" in
+--projeter) projeter "${2:-}" ;;
+--garde) garde ;;
 --liste) liste ;;
 --hdr) hdr "${2:-on}" ;;
 --enregistrer) enregistrer ;;
@@ -86,5 +124,5 @@ case "${1:-}" in
 		enregistrer
 		command -v notify-send >/dev/null && notify-send -a Plume "Écrans" "Réglages enregistrés : ils seront gardés au prochain démarrage." || true
 	fi ;;
-*) echo "Usage : plume-ecrans [--liste | --enregistrer | --oublier | --hdr on|off]" >&2; exit 2 ;;
+*) echo "Usage : plume-ecrans [--projeter | --liste | --enregistrer | --oublier | --hdr on|off]" >&2; exit 2 ;;
 esac

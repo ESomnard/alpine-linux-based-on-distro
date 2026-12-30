@@ -1,0 +1,151 @@
+#!/usr/bin/python3
+"""
+plume-calc — calculatrice de Plume Linux.
+
+  plume-calc              la fenêtre (clavier ou souris ; Entrée calcule, Échap efface, Ctrl+C copie)
+  plume-calc 12,5*3+20%   le résultat dans le terminal
+"""
+import ast
+import math
+import operator
+import re
+import sys
+
+OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.Pow: operator.pow,
+       ast.USub: operator.neg, ast.UAdd: operator.pos}
+FONCTIONS = {"racine": math.sqrt, "sqrt": math.sqrt, "sin": lambda x: math.sin(math.radians(x)), "cos": lambda x: math.cos(math.radians(x)),
+             "tan": lambda x: math.tan(math.radians(x)), "ln": math.log, "log": math.log10, "abs": abs}
+CONSTANTES = {"pi": math.pi, "e": math.e}
+
+
+def calculer(texte):
+    """« 1 200,5 × 3 − 10 % » -> nombre ; ValueError si ce n'est pas un calcul"""
+    t = re.sub(r"(?<=\d)[\s\u00a0\u202f]+(?=\d{3}(?!\d))", "", texte.strip().lower())
+    for a, b in (("×", "*"), ("÷", "/"), (":", "/"), ("−", "-"), ("^", "**"), ("²", "**2"), ("³", "**3"), (",", "."), ("π", "pi"), ("√", "racine")):
+        t = t.replace(a, b)
+    t = re.sub(r"racine\s*([\d.]+)", r"racine(\1)", t)
+    # 200 + 10 % = 220 (comme sur une calculatrice) ; 200 * 10 % = 20
+    t = re.sub(r"^(.+?)([+-])\s*([\d.]+)\s*%$", r"(\1)*(1\2\3/100)", t)
+    t = re.sub(r"([\d.]+)\s*%", r"(\1/100)", t)
+    if not t or len(t) > 200:
+        raise ValueError("calcul vide ou trop long")
+
+    def v(n):
+        if isinstance(n, ast.Constant) and type(n.value) in (int, float):
+            return n.value
+        if isinstance(n, ast.BinOp) and type(n.op) in OPS:
+            a, b = v(n.left), v(n.right)
+            if isinstance(n.op, ast.Pow) and (abs(b) > 1000 or abs(a) > 1e15):
+                raise ValueError("trop grand")
+            return OPS[type(n.op)](a, b)
+        if isinstance(n, ast.UnaryOp) and type(n.op) in OPS:
+            return OPS[type(n.op)](v(n.operand))
+        if isinstance(n, ast.Name) and n.id in CONSTANTES:
+            return CONSTANTES[n.id]
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in FONCTIONS and len(n.args) == 1 and not n.keywords:
+            return FONCTIONS[n.func.id](v(n.args[0]))
+        raise ValueError("calcul non reconnu")
+    try:
+        r = v(ast.parse(t, mode="eval").body)
+        if isinstance(r, complex) or (isinstance(r, float) and not math.isfinite(r)):
+            raise ValueError("pas de résultat")
+        return r
+    except ZeroDivisionError:
+        raise ValueError("division par zéro") from None
+    except (SyntaxError, OverflowError, TypeError, RecursionError, MemoryError):
+        raise ValueError("calcul non reconnu") from None
+
+
+def ecrire(x):
+    """nombre à la française : 1 234,5"""
+    if isinstance(x, float):
+        x = round(x, 12)
+        if x == int(x) and abs(x) < 1e15:
+            x = int(x)
+    if x and not 1e-9 < abs(x) < 1e15:
+        return f"{float(x):.10g}".replace(".", ",")
+    s = f"{x:,}" if isinstance(x, int) else f"{x:,.10f}".rstrip("0")
+    return s.replace(",", "\u202f").replace(".", ",")
+
+
+def fenetre():
+    import os
+    sys.path.insert(0, os.environ.get("PLUME_LIB") or "/usr/lib/plume")
+    from plume_gtk import Fenetre, Gdk, Gtk, application, charger_css, style, texte
+
+    class Calc(Fenetre):
+        def __init__(self, app, _args):
+            super().__init__(app, "Calculatrice", "plume-calc", 340, 500)
+            charger_css("""
+              .ecran { background: #0a1622; border: 1px solid alpha(@plume, .3); font-size: 26px; padding: 10px 12px; }
+              .touche { font-size: 17px; background: alpha(white, .07); background-image: none; color: white; border: 1px solid alpha(white, .08);
+                border-radius: 10px; box-shadow: none; text-shadow: none; }
+              .touche:hover { background: alpha(white, .16); }
+              .op { color: @plume; } .egal { background: alpha(@plume, .45); }""")
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=14)
+            self.passe = style(texte("", x=1.0), "doux")
+            self.champ = style(Gtk.Entry(xalign=1.0, placeholder_text="0"), "ecran")
+            self.apercu = style(texte("", x=1.0), "doux")
+            for w in (self.passe, self.champ, self.apercu):
+                v.add(w)
+            g = Gtk.Grid(row_spacing=6, column_spacing=6, row_homogeneous=True, column_homogeneous=True)
+            for i, t in enumerate(("C", "(", ")", "÷", "7", "8", "9", "×", "4", "5", "6", "−", "1", "2", "3", "+", "0", ",", "%", "=")):
+                b = style(Gtk.Button(label=t, can_focus=False), "touche", *(["egal"] if t == "=" else ["op"] if t in "C()÷×−+%" else []))
+                b.connect("clicked", lambda _, t=t: self.touche(t))
+                g.attach(b, i % 4, i // 4, 1, 1)
+            v.pack_start(g, True, True, 4)
+            self.add(v)
+            self.champ.connect("activate", lambda _: self.touche("="))
+            self.champ.connect("changed", self.change)
+            self.connect("key-press-event", self.clavier)
+            self.champ.grab_focus()
+
+        def change(self, *_):
+            t = self.champ.get_text()
+            try:
+                self.apercu.set_text("= " + ecrire(calculer(t)) if re.search(r"\d.*[^\d\s,.]", t) else "")
+            except ValueError:
+                self.apercu.set_text("")
+
+        def touche(self, t):
+            if t == "C":
+                self.champ.set_text("")
+                self.passe.set_text("")
+            elif t == "=":
+                calcul = self.champ.get_text()
+                try:
+                    r = ecrire(calculer(calcul))
+                except ValueError as e:
+                    if calcul.strip():
+                        self.apercu.set_text(str(e).capitalize())
+                    return
+                self.passe.set_text(calcul + " =")
+                self.champ.set_text(r)
+                self.champ.set_position(-1)
+            else:
+                self.champ.do_insert_at_cursor(self.champ, t)
+            self.champ.grab_focus_without_selecting()
+
+        def clavier(self, _w, e):
+            if e.keyval == Gdk.KEY_Escape:
+                if not self.champ.get_text():
+                    self.close()
+                self.touche("C")
+                return True
+            if e.keyval in (Gdk.KEY_c, Gdk.KEY_C) and e.state & Gdk.ModifierType.CONTROL_MASK and not self.champ.get_selection_bounds():
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(self.champ.get_text().replace("\u202f", ""), -1)
+                return True
+            return False
+    return application("plume-calc", Calc).run(sys.argv[:1])
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+    elif len(sys.argv) > 1:
+        try:
+            print(ecrire(calculer(" ".join(sys.argv[1:]))))
+        except ValueError as e:
+            sys.exit(f"plume-calc : {e}")
+    else:
+        sys.exit(fenetre())

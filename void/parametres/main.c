@@ -2,7 +2,7 @@
  * plume-parametres — tous les réglages de Plume au même endroit (comme les Réglages du Mac).
  *
  * Rangés par thème : Réseau · Écran et apparence · Son et notifications · Clavier et accessibilité ·
- * Système. Un clic ouvre le réglage ; taper au clavier cherche tout de suite (Entrée ouvre le premier
+ * Applications · Système · Aide. Un clic ouvre le réglage ; taper au clavier cherche tout de suite (Entrée ouvre le premier
  * trouvé, Échap efface puis ferme). Les réglages ne sont plus en double dans « Toutes les applications ».
  */
 #define _GNU_SOURCE
@@ -45,17 +45,25 @@ static const struct entry E[] = {
 	{ "Réseau", "Wifi", "Réseaux sans fil, mot de passe", "plume-wifi", "plume-wifi", "internet wifi réseau sans fil" },
 	{ "Réseau", "Bluetooth", "Casques, souris, manettes", "plume-bluetooth", "plume-bluetooth", "casque écouteurs appareil" },
 	{ "Réseau", "VPN", "WireGuard, OpenVPN", "plume-vpn", "plume-vpn", "vpn tunnel wireguard openvpn" },
+	{ "Réseau", "Partage de connexion", "Internet du PC pour ton téléphone", "plume-partage", "plume-systeme partage", "point d'accès borne hotspot wifi téléphone internet partager" },
 	{ "Écran et apparence", "Écrans", "Résolution, plusieurs écrans, HDR", "plume-ecrans", "plume-ecrans", "moniteur résolution hdr taille" },
 	{ "Écran et apparence", "Apparence", "Fond d'écran, couleur du thème", "plume-fonds", "plume-fonds", "fond thème couleur wallpaper" },
 	{ "Écran et apparence", "Lumière du soir", "Moins de lumière bleue le soir", "plume-nuit", "plume-nuit", "nuit soir bleu yeux" },
-	{ "Écran et apparence", "Veille", "Verrouiller et éteindre l'écran inactif", "plume-veille", "plume-veille", "veille verrouillage écran éteindre inactif mise en veille" },
 	{ "Son et notifications", "Son", "Volume, haut-parleurs, micro", "plume-son", "plume-son", "audio volume micro haut-parleur" },
-	{ "Son et notifications", "Notifications", "Les messages reçus", "plume-notifications", "plume-notifications", "alertes messages historique" },
+	{ "Son et notifications", "Notifications", "Reçues, ne pas déranger", "plume-notifications", "plume-notifications", "alertes messages historique silence déranger centre de contrôle" },
+	{ "Clavier et accessibilité", "Langue et clavier", "Claviers, langue, fuseau horaire", "plume-clavier", "plume-systeme clavier", "azerty qwerty bépo disposition langue fuseau horaire répétition" },
+	{ "Clavier et accessibilité", "Souris et pavé tactile", "Vitesse, défilement, gaucher", "plume-souris", "plume-systeme souris", "souris touchpad pavé tactile pointeur curseur molette gaucher accélération" },
 	{ "Clavier et accessibilité", "Raccourcis", "Tous les raccourcis clavier", "plume-raccourcis", "plume-raccourcis", "clavier touches raccourcis" },
 	{ "Clavier et accessibilité", "Accessibilité", "Loupe, lecteur d'écran, clavier à l'écran", "plume-accessibilite", "plume-accessibilite", "loupe zoom lecteur orca malvoyant" },
+	{ "Applications", "Applications par défaut", "Navigateur, images, vidéos, PDF…", "plume-defaut", "plume-systeme defaut", "défaut ouvrir avec navigateur association fichiers" },
+	{ "Applications", "Au démarrage", "Ce qui s'ouvre avec la session", "plume-demarrage", "plume-systeme demarrage", "autostart lancement automatique ouverture session" },
+	{ "Système", "Comptes", "Mots de passe, empreinte digitale", "plume-comptes", "plume-systeme comptes", "utilisateur compte mot de passe administrateur connexion automatique empreinte doigt lecteur" },
+	{ "Système", "Stockage", "Place libre, nettoyage, disques", "plume-stockage", "plume-systeme stockage", "disque espace place nettoyer cache formater clé usb santé smart panne" },
+	{ "Système", "Imprimantes", "Ajouter, régler, file d'attente", "plume-imprimantes", "system-config-printer", "imprimante imprimer impression papier encre cups" },
+	{ "Système", "Pare-feu", "Ports ouverts, protection", "plume-parefeu", "plume-systeme parefeu", "firewall port sécurité réseau" },
 	{ "Système", "Mises à jour", "Système et applications", "plume-maj",
 	  "PLUME_MAJ_FENETRE=1 exec plume-terminal -a plume-maj -T 'Mises à jour' plume-maj", "maj mise à jour update" },
-	{ "Système", "Énergie", "Batterie, mode économie", "plume-batterie", "plume-batterie", "batterie énergie économie performance" },
+	{ "Système", "Énergie", "Batterie, veille, économie", "plume-batterie", "plume-systeme energie", "batterie énergie économie performance veille prolongée verrouillage éteindre écran inactif capot hibernation" },
 	{ "Système", "Sauvegarde", "Copier tes fichiers sur un disque", "plume-sauvegarde", "plume-sauvegarde", "sauvegarde backup disque copie" },
 	{ "Système", "Retour en arrière", "Revenir avant une mise à jour", "plume-retour",
 	  "plume-terminal -T 'Retour en arrière' sh -c \"sudo plume-retour; echo; echo 'Pour revenir : sudo plume-retour restaurer N'; exec bash\"",
@@ -63,6 +71,7 @@ static const struct entry E[] = {
 	{ "Système", "Date et heure", "Heure juste, même avec Windows", "plume-heure",
 	  "plume-terminal -T 'Date et heure' sh -c \"plume-heure; echo; echo 'Mise à l heure (et réglage pour Windows s il est là) :'; sudo plume-heure auto; exec bash\"",
 	  "heure date horloge fuseau windows décalée" },
+	{ "Aide", "À propos", "Version, matériel, nom du PC", "plume-apropos", "plume-systeme apropos", "informations version processeur mémoire nom machine hostname" },
 	{ "Aide", "Bienvenue", "Préparer l'ordinateur : Internet, Flathub, jeux", "plume-bienvenue", "plume-bienvenue",
 	  "bienvenue assistant premier démarrage flathub configuration" },
 	{ "Aide", "Signaler un problème", "Un rapport à envoyer à qui t'aide", "plume-rapport", "plume-rapport",

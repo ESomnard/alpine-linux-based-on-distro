@@ -1,0 +1,341 @@
+#!/usr/bin/python3
+"""
+plume-horloge — alarmes, minuteur, chronomètre et heure dans le monde.
+
+  plume-horloge                    la fenêtre
+  plume-horloge minuteur 10        lance un minuteur de 10 minutes, sans fenêtre
+  plume-horloge --sonner NOM       (interne) la sonnerie, appelée par plume-alarmes
+
+Les alarmes et minuteurs sonnent même fenêtre fermée : plume-alarmes les surveille pendant la session.
+"""
+import datetime
+import os
+import subprocess
+import sys
+import time
+import zoneinfo
+
+sys.path.insert(0, os.environ.get("PLUME_LIB") or "/usr/lib/plume")
+from plume_gtk import CONF, Fenetre, GLib, Gtk, application, bouton, charger_css, commande, style, texte  # noqa: E402
+
+ALARMES = os.path.join(CONF, "alarmes")             # actif|HH:MM|jours (1 = lundi … 7, vide = une fois)|nom
+MINUTEURS = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "plume-minuteurs")   # fin (secondes)|nom
+VILLES = os.path.join(CONF, "villes")
+SON = "/usr/share/plume/sons/alarme.wav"
+JOURS = "LMMJVSD"
+
+
+def lignes(f):
+    try:
+        with open(f) as h:
+            return [x.rstrip("\n") for x in h if x.strip()]
+    except OSError:
+        return []
+
+
+def garder(f, ls):
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    with open(f + ".tmp", "w") as h:
+        h.write("".join(x + "\n" for x in ls))
+    os.replace(f + ".tmp", f)
+    commande("pkill", "-USR1", "-u", str(os.getuid()), "-f", "/plume-alarmes$")   # le gardien relit tout de suite
+
+
+def propre(nom, defaut):
+    return nom.replace("|", " ").replace("\n", " ").strip() or defaut
+
+
+def minuteur(secondes, nom):
+    garder(MINUTEURS, lignes(MINUTEURS) + [f"{int(time.time() + secondes)}|{propre(nom, 'Minuteur')}"])
+
+
+def duree(s, dixiemes=False):
+    s = max(0, s)
+    t = f"{int(s // 3600)}:{int(s % 3600 // 60):02d}:{int(s % 60):02d}" if s >= 3600 else f"{int(s // 60):02d}:{int(s % 60):02d}"
+    return t + (f",{int(s * 10 % 10)}" if dixiemes else "")
+
+
+class Horloge(Fenetre):
+    def __init__(self, app, _args):
+        super().__init__(app, "Horloge", "plume-horloge", 560, 600)
+        charger_css(".geant { font-size: 54px; font-weight: 300; } .moyen { font-size: 24px; } stackswitcher button { padding: 4px 14px; }")
+        self.pile = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.depart, self.cumul, self.tours = None, 0.0, []
+        for nom, titre in (("alarmes", "Alarmes"), ("minuteur", "Minuteur"), ("chrono", "Chronomètre"), ("monde", "Monde")):
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=20)
+            getattr(self, "page_" + nom)(v)
+            d = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            d.add(v)
+            self.pile.add_titled(d, nom, titre)
+        self.barre.set_custom_title(Gtk.StackSwitcher(stack=self.pile))
+        self.add(self.pile)
+        GLib.timeout_add(100, self.tic)
+
+    # ---------------------------------------------------- alarmes
+
+    def page_alarmes(self, v):
+        self.b_alarmes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        v.add(self.b_alarmes)
+        h = datetime.datetime.now() + datetime.timedelta(minutes=5)
+        self.heure = Gtk.SpinButton.new_with_range(0, 23, 1)
+        self.minute = Gtk.SpinButton.new_with_range(0, 59, 1)
+        for s, x in ((self.heure, h.hour), (self.minute, h.minute)):
+            s.set_wrap(True)
+            s.set_value(x)
+            s.connect("output", lambda s: s.set_text(f"{s.get_value_as_int():02d}") or True)
+        self.nom = Gtk.Entry(placeholder_text="Nom (facultatif)")
+        self.jours = [style(Gtk.ToggleButton(label=j, tooltip_text=n), "plat") for j, n in
+                      zip(JOURS, ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"))]
+        c = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10), "carte")
+        l1, l2 = Gtk.Box(spacing=8), Gtk.Box(spacing=4)
+        for w in (self.heure, texte(":", plier=False), self.minute, self.nom):
+            l1.add(w)
+        for w in self.jours:
+            l2.add(w)
+        l2.pack_end(bouton("Ajouter", self.ajouter, "principal"), False, False, 0)
+        for w in (l1, l2, style(texte("Aucun jour choisi : l'alarme sonne une seule fois."), "doux")):
+            c.add(w)
+        v.add(c)
+        self.lister()
+
+    def ajouter(self):
+        jours = "".join(str(i + 1) for i, b in enumerate(self.jours) if b.get_active())
+        garder(ALARMES, lignes(ALARMES) + [f"1|{self.heure.get_value_as_int():02d}:{self.minute.get_value_as_int():02d}|{jours}|"
+                                           + propre(self.nom.get_text(), "Alarme")])
+        self.nom.set_text("")
+        for b in self.jours:
+            b.set_active(False)
+        self.lister()
+
+    def lister(self):
+        for w in self.b_alarmes.get_children():
+            self.b_alarmes.remove(w)
+        ls = lignes(ALARMES)
+        self.vues = ls
+        for i, ligne in enumerate(ls):
+            actif, h, jours, nom = (ligne.split("|", 3) + [""] * 4)[:4]
+            c = style(Gtk.Box(spacing=12), "carte")
+            c.add(style(texte(h, plier=False), "moyen"))
+            quand = "tous les jours" if len(jours) == 7 else "en semaine" if jours == "12345" else \
+                " ".join(("lun", "mar", "mer", "jeu", "ven", "sam", "dim")[int(j) - 1] for j in jours if j in "1234567") or "une fois"
+            c.pack_start(texte(f"{nom}\n{quand}"), True, True, 0)
+            s = Gtk.Switch(active=actif == "1", valign=Gtk.Align.CENTER)
+
+            def changer(w, _p, i=i):
+                n = lignes(ALARMES)
+                if i < len(n):
+                    n[i] = ("1" if w.get_active() else "0") + n[i][1:]
+                    garder(ALARMES, n)
+                    self.vues = n
+
+            def oter(i=i):
+                n = lignes(ALARMES)
+                garder(ALARMES, n[:i] + n[i + 1:])
+                self.lister()
+            s.connect("notify::active", changer)
+            c.add(s)
+            c.add(bouton("✕", oter, bulle="Supprimer"))
+            self.b_alarmes.add(c)
+        if not ls:
+            self.b_alarmes.add(texte("Aucune alarme."))
+        self.b_alarmes.show_all()
+
+    # ---------------------------------------------------- minuteur
+
+    def page_minuteur(self, v):
+        self.b_min = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        ligne = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        for m in (1, 3, 5, 10, 15, 30, 60):
+            ligne.add(bouton(f"{m} min", lambda m=m: minuteur(m * 60, f"Minuteur {m} min")))
+        v.add(ligne)
+        libre = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        self.m_min, self.m_sec = Gtk.SpinButton.new_with_range(0, 1439, 1), Gtk.SpinButton.new_with_range(0, 59, 1)
+        self.m_nom = Gtk.Entry(placeholder_text="Nom : thé, pâtes…", width_chars=14)
+
+        def go():
+            s = self.m_min.get_value_as_int() * 60 + self.m_sec.get_value_as_int()
+            if s:
+                minuteur(s, self.m_nom.get_text())
+        for w in (self.m_min, texte("min", plier=False), self.m_sec, texte("s", plier=False), self.m_nom, bouton("Démarrer", go, "principal")):
+            libre.add(w)
+        v.add(libre)
+        v.add(self.b_min)
+        self.en_cours = {}
+
+    def tic_minuteurs(self):
+        ls = lignes(MINUTEURS)
+        if set(ls) != set(self.en_cours):
+            for w in self.b_min.get_children():
+                self.b_min.remove(w)
+            self.en_cours = {}
+            for ligne in ls:
+                c = style(Gtk.Box(spacing=12), "carte")
+                t = style(texte("", plier=False), "moyen")
+                c.add(t)
+                c.pack_start(texte(ligne.partition("|")[2]), True, True, 0)
+                c.add(bouton("Annuler", lambda x=ligne: garder(MINUTEURS, [y for y in lignes(MINUTEURS) if y != x])))
+                self.b_min.add(c)
+                self.en_cours[ligne] = t
+            self.b_min.show_all()
+        for ligne, t in self.en_cours.items():
+            t.set_text(duree(int(ligne.partition("|")[0]) - time.time() + 0.9))
+
+    # ---------------------------------------------------- chronomètre
+
+    def page_chrono(self, v):
+        self.t_chrono = style(texte("00:00,0", x=0.5), "geant")
+        self.b_chrono = bouton("Démarrer", self.chrono, "principal")
+        ligne = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        for w in (self.b_chrono, bouton("Tour", self.tour), bouton("Remettre à zéro", self.zero)):
+            ligne.add(w)
+        self.t_tours = style(texte("", x=0.5), "doux")
+        for w in (self.t_chrono, ligne, self.t_tours):
+            v.add(w)
+
+    def ecoule(self):
+        return self.cumul + (time.monotonic() - self.depart if self.depart else 0)
+
+    def chrono(self):
+        self.cumul, self.depart = (self.ecoule(), None) if self.depart else (self.cumul, time.monotonic())
+        self.b_chrono.set_label("Arrêter" if self.depart else "Reprendre")
+
+    def tour(self):
+        if self.depart:
+            self.tours.append(self.ecoule())
+            self.t_tours.set_text("\n".join(f"Tour {i + 1} : {duree(t - (self.tours[i - 1] if i else 0), True)}   (total {duree(t, True)})"
+                                            for i, t in reversed(list(enumerate(self.tours)))))
+
+    def zero(self):
+        self.depart, self.cumul, self.tours = None, 0.0, []
+        self.b_chrono.set_label("Démarrer")
+        self.t_tours.set_text("")
+
+    # ---------------------------------------------------- monde
+
+    def page_monde(self, v):
+        self.t_ici = style(texte("", x=0.5), "geant")
+        v.add(self.t_ici)
+        self.b_monde = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        v.add(self.b_monde)
+        choix = Gtk.ComboBoxText.new_with_entry()   # à choisir dans la liste, ou à écrire (« tok » → Asia/Tokyo)
+        for z in sorted(z for z in zoneinfo.available_timezones() if "/" in z and not z.startswith(("Etc/", "SystemV/", "posix/", "right/"))):
+            choix.append(z, z.replace("_", " "))
+
+        saisie = choix.get_child()
+        saisie.set_placeholder_text("Ville")
+        saisie.set_width_chars(28)
+        aide = Gtk.EntryCompletion(model=choix.get_model())
+        aide.set_text_column(0)
+        aide.set_match_func(lambda a, cle, i: cle in a.get_model()[i][0].lower())
+        saisie.set_completion(aide)
+
+        def plus(*_):
+            t = saisie.get_text().strip().lower()
+            z = next((l[1] for l in choix.get_model() if t and t in l[0].lower()), None)
+            if z and z not in self.villes:
+                garder(VILLES, list(self.villes) + [z])
+                self.monde()
+            if z:
+                saisie.set_text("")
+        saisie.connect("activate", plus)
+        ligne = Gtk.Box(spacing=8)
+        ligne.add(choix)
+        ligne.add(bouton("Ajouter", plus, "principal"))
+        v.add(ligne)
+        self.monde()
+
+    def monde(self):
+        for w in self.b_monde.get_children():
+            self.b_monde.remove(w)
+        self.villes = {}
+        for z in lignes(VILLES) if os.path.exists(VILLES) else ["Asia/Tokyo", "America/New_York"]:
+            try:
+                zoneinfo.ZoneInfo(z)
+            except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+                continue
+            c = style(Gtk.Box(spacing=12), "carte")
+            c.pack_start(texte(z.rpartition("/")[2].replace("_", " ")), True, True, 0)
+            t = style(texte("", plier=False), "moyen")
+            c.add(t)
+
+            def oter(z=z):
+                garder(VILLES, [x for x in self.villes if x != z])
+                self.monde()
+            c.add(bouton("✕", oter, bulle="Retirer"))
+            self.b_monde.add(c)
+            self.villes[z] = t
+        self.b_monde.show_all()
+
+    # ---------------------------------------------------- chaque dixième de seconde
+
+    def tic(self):
+        page = self.pile.get_visible_child_name()
+        if page == "chrono":
+            self.t_chrono.set_text(duree(self.ecoule(), True))
+        elif page == "minuteur":
+            self.tic_minuteurs()
+        elif page == "monde":
+            self.t_ici.set_text(time.strftime("%H:%M:%S"))
+            for z, t in self.villes.items():
+                d = datetime.datetime.now(zoneinfo.ZoneInfo(z))
+                ecart = (d.date() - datetime.date.today()).days
+                t.set_text(d.strftime("%H:%M") + {1: "  demain", -1: "  hier"}.get(ecart, ""))
+        elif lignes(ALARMES) != self.vues:   # une alarme « une fois » vient de sonner
+            self.lister()
+        return True
+
+
+def sonner(nom):
+    """fenêtre au premier plan et sonnerie (2 minutes au plus)"""
+    GLib.set_prgname("plume-sonnerie")
+    charger_css(".geant { font-size: 44px; }")
+    f = Fenetre(None, nom, "plume-horloge", 420, -1)
+    v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=28)
+    v.add(style(texte(time.strftime("%H:%M"), x=0.5), "geant"))
+    v.add(style(texte(nom, x=0.5), "grand"))
+    ligne = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+    ligne.add(bouton("Encore 5 minutes", lambda: (minuteur(300, nom), f.destroy())))
+    ligne.add(bouton("Arrêter", f.destroy, "principal"))
+    v.add(ligne)
+    f.add(v)
+    fin, joue = time.time() + 120, [None]
+
+    def boucle():
+        if time.time() > fin:
+            f.destroy()
+            return False
+        if joue[0] is None or joue[0].poll() is not None:
+            try:
+                joue[0] = subprocess.Popen(["pw-play", SON], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                return False
+        return True
+
+    def quitter(_):
+        if joue[0] and joue[0].poll() is None:
+            joue[0].terminate()
+        Gtk.main_quit()
+    f.connect("destroy", quitter)
+    boucle()
+    GLib.timeout_add(700, boucle)
+    f.show_all()
+    f.present()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[:1] == ["--sonner"]:
+        sonner(" ".join(a[1:]) or "Alarme")
+    elif a[:1] == ["minuteur"]:
+        try:
+            m = float(a[1].replace(",", "."))
+            assert 0 < m <= 1440
+        except (IndexError, ValueError, AssertionError):
+            sys.exit("Usage : plume-horloge minuteur MINUTES [NOM]")
+        minuteur(m * 60, " ".join(a[2:]) or f"Minuteur {a[1]} min")
+        commande("notify-send", "-a", "Plume", "Minuteur", f"C'est parti pour {a[1]} min.")
+    elif a and a[0] in ("-h", "--help"):
+        print(__doc__.strip())
+    else:
+        sys.exit(application("plume-horloge", Horloge).run(sys.argv[:1]))

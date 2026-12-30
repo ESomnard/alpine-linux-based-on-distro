@@ -24,7 +24,7 @@ case "${1:-}" in
 "") e=$(etat); echo "Réseau : $e"; [ "$e" = portail ] && ouvrir; exit 0 ;;
 --surveiller)
 	avant=ok
-	while :; do
+	while [ -z "${SWAYSOCK:-}" ] || [ -S "$SWAYSOCK" ]; do   # jusqu'à la fin de la session
 		e=$(etat)
 		[ "$e" = portail ] && [ "$avant" != portail ] && ouvrir
 		avant=$e

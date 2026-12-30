@@ -1,0 +1,5 @@
+# Plume — éteindre, redémarrer, mettre en veille : sans mot de passe pour tout compte du bureau
+# (aussi les comptes « standard », qui ne sont pas administrateurs)
+%_seatd ALL=(root) NOPASSWD: /sbin/poweroff, /sbin/reboot, /usr/sbin/zzz, /usr/bin/plume-veille-prolongee maintenant, /usr/bin/plume-veille-prolongee veille
+# pas de leçon de morale à la première utilisation : elle se mêlerait aux messages des fenêtres
+Defaults lecture=never

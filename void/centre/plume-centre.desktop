@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Centre de contrôle
+Comment=Réglages rapides, volume, calendrier, notifications
+Exec=plume-centre
+Icon=plume-centre
+Terminal=false
+Categories=Settings;
+Keywords=réglages rapides;volume;luminosité;calendrier;notifications;avion;
+NoDisplay=true

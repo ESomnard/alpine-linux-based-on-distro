@@ -1,0 +1,315 @@
+#!/usr/bin/python3
+"""
+plume-centre — centre de contrôle de Plume Linux : réglages rapides, volume, luminosité, musique en cours,
+calendrier et notifications. Clic sur l'heure dans la barre, ou Super + C ; Échap ferme.
+"""
+import json
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, os.environ.get("PLUME_LIB") or "/usr/lib/plume")
+from plume_gtk import CONF, Gdk, GLib, Gtk, Pango, application, bouton, charger_css, commande, en_fond, lancer, style, texte  # noqa: E402
+import gi  # noqa: E402
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import GtkLayerShell  # noqa: E402
+
+RESEAU = os.environ.get("PLUME_SYS_NET") or "/sys/class/net"   # (autre dossier : pour les tests)
+VUES = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "plume-centre-vues")   # notifications effacées (n° le plus haut)
+
+CSS = """
+window.voile { background: transparent; }
+.panneau { background: alpha(#050a10, .97); border: 1px solid alpha(@plume, .45); border-radius: 18px; padding: 16px; }
+button.tuile { background: alpha(white, .06); background-image: none; border: 1px solid alpha(@plume, .2); border-radius: 12px;
+  color: #cdeefc; box-shadow: none; text-shadow: none; padding: 9px 12px; }
+button.tuile:hover { background: alpha(white, .12); }
+button.tuile.actif { background: alpha(@plume, .38); border-color: @plume; color: white; }
+.petit { font-size: 12px; }
+calendar { background: transparent; color: white; border: none; }
+calendar:selected { background: @plume; color: #02060b; border-radius: 6px; }
+calendar.header, calendar.button { color: @plume; background: transparent; border: none; }
+calendar:indeterminate { color: #42606f; }
+"""
+
+
+def interface_wifi():
+    for n in sorted(os.listdir(RESEAU)):
+        if os.path.isdir(f"{RESEAU}/{n}/wireless"):
+            return n
+    return None
+
+
+def regler_wifi(on):
+    if on:
+        commande("rfkill", "unblock", "wlan", delai=5)   # coupé par la touche « mode avion » du clavier
+    commande("iwctl", "device", interface_wifi(), "set-property", "Powered", "on" if on else "off", delai=10)
+
+
+def regler_bluetooth(on):
+    if on:
+        commande("rfkill", "unblock", "bluetooth", delai=5)
+    commande("bluetoothctl", "power", "on" if on else "off", delai=10)
+
+
+def etat():
+    """tout ce que le panneau montre, lu hors de la fenêtre (certaines commandes sont lentes)"""
+    e = {}
+    w = interface_wifi()
+    if w:
+        with open(f"{RESEAU}/{w}/flags") as f:
+            e["wifi"] = bool(int(f.read(), 16) & 1)
+        m = re.search(r"Connected network\s+(.+?)\s*$", re.sub(r"\x1b\[[0-9;]*m", "", commande("iwctl", "station", w, "show", delai=3)[1]), re.M)
+        e["wifi_nom"] = m[1] if m and e["wifi"] else ""
+    _, s = commande("bluetoothctl", "show", delai=3)
+    if "Powered:" in s:
+        e["bt"] = "Powered: yes" in s
+    c, s = commande("powerprofilesctl", "get", delai=3)
+    if c == 0:
+        e["eco"] = s.strip() == "power-saver"
+    try:
+        with open(os.path.join(CONF, "nuit")) as f:
+            e["nuit"] = f.read().strip() == "on"
+    except OSError:
+        e["nuit"] = False
+    e["silence"] = "silence" in commande("makoctl", "mode", delai=3)[1].split()
+    m = re.search(r"Volume: ([\d.]+)(.*MUTED)?", commande("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@", delai=3)[1])
+    if m:
+        e["volume"], e["muet"] = float(m[1]), bool(m[2])
+    m = re.search(r"^[^,]*,backlight,[^,]*,(\d+)%", commande("brightnessctl", "-m", "-c", "backlight", delai=3)[1], re.M)
+    if m:
+        e["lumiere"] = int(m[1])
+    c, s = commande("playerctl", "-s", "metadata", "-f", "{{status}}\t{{title}}\t{{artist}}\t{{playerName}}", delai=3)
+    if c == 0 and s.count("\t") >= 3:
+        statut, titre, artiste, appli = s.strip("\n").split("\t")[:4]
+        e["musique"] = (statut == "Playing", titre or appli.capitalize(), artiste)
+    try:
+        e["ecrans"] = len(json.loads(commande("swaymsg", "-t", "get_outputs", "-r", delai=3)[1]))
+    except ValueError:
+        e["ecrans"] = 1
+    try:
+        e["notifs"] = json.loads(commande("makoctl", "history", "-j", delai=3)[1])
+    except ValueError:
+        e["notifs"] = []
+    return e
+
+
+class Centre(Gtk.ApplicationWindow):
+    def __init__(self, app, _args):
+        super().__init__(application=app, title="Centre de contrôle", icon_name="plume-centre", decorated=False)
+        charger_css(CSS)
+        style(self, "voile")
+        v = self.get_screen().get_rgba_visual()
+        if v:
+            self.set_visual(v)
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "plume-centre")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.TOP)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        for b in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(self, b, True)
+        self.e, self.pret = {}, False
+        fond = Gtk.EventBox(visible_window=False)
+        fond.connect("button-press-event", self.dehors)
+        self.panneau = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.END, valign=Gtk.Align.START,
+                                     margin_top=8, margin_end=10, width_request=380), "panneau")
+        self.tuiles = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
+        self.regles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.panneau.add(self.tuiles)
+        self.panneau.add(self.regles)
+        self.musique = Gtk.Box()
+        self.panneau.add(self.musique)
+        cal = Gtk.Calendar(show_heading=True, show_day_names=True)
+        self.panneau.add(cal)
+        t = Gtk.Box(spacing=8)
+        self.t_notifs = style(texte("Notifications"), "section")
+        t.pack_start(self.t_notifs, True, True, 0)
+        self.b_effacer = bouton("Tout effacer", self.effacer)
+        t.add(self.b_effacer)
+        self.panneau.add(t)
+        self.liste = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        d = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True, max_content_height=260)
+        d.add(self.liste)
+        self.panneau.pack_start(d, True, True, 0)
+        bas = Gtk.Box(spacing=8, homogeneous=True)
+        for nom, cmd in (("Paramètres", "plume-parametres"), ("Capture", "plume-capture"), ("Éteindre…", "plume-alimentation")):
+            bas.pack_start(bouton(nom, lambda c=cmd: self.ouvrir(c)), True, True, 0)
+        self.panneau.add(bas)
+        fond.add(self.panneau)
+        self.add(fond)
+        self.connect("key-press-event", lambda _, k: k.keyval == Gdk.KEY_Escape and (self.close() or True))
+        self.relire()
+        self.tour = GLib.timeout_add_seconds(3, lambda: self.relire() or True)
+        self.connect("destroy", lambda _: GLib.source_remove(self.tour))
+
+    def arguments(self, _args):
+        self.close()   # la même commande ouvre et ferme
+
+    def dehors(self, _w, ev):
+        a = self.panneau.get_allocation()
+        if not (a.x <= ev.x <= a.x + a.width and a.y <= ev.y <= a.y + a.height):
+            self.close()
+        return True
+
+    def ouvrir(self, *cmd):
+        self.close()
+        lancer(*cmd)
+
+    def relire(self):
+        en_fond(etat, self.montrer)
+
+    def montrer(self, e):
+        if e == self.e or not self.get_child():
+            return
+        regles = {"volume", "muet", "lumiere"}
+        ailleurs = regles | {"notifs", "musique"}
+        if not self.pret or {k: v for k, v in e.items() if k not in ailleurs} != {k: v for k, v in self.e.items() if k not in ailleurs}:
+            self.faire_tuiles(e)
+        if not self.pret or any(e.get(k) != self.e.get(k) for k in regles):
+            self.faire_regles(e)
+        if e.get("musique") != self.e.get("musique"):
+            self.faire_musique(e.get("musique"))
+        self.e, self.pret = e, True
+        self.faire_notifs()
+
+    # ---------------------------------------------------- tuiles
+
+    def faire_tuiles(self, e):
+        for w in self.tuiles.get_children():
+            self.tuiles.remove(w)
+        t = []
+        mot = {True: "Activé", False: "Désactivé"}
+        if "wifi" in e:
+            t.append(("Wifi", e["wifi_nom"] or mot[e["wifi"]], e["wifi"], lambda: self.faire(regler_wifi, not e["wifi"]), "plume-wifi"))
+        if "bt" in e:
+            t.append(("Bluetooth", mot[e["bt"]], e["bt"], lambda: self.faire(regler_bluetooth, not e["bt"]), "plume-bluetooth"))
+        t.append(("Ne pas déranger", mot[e["silence"]], e["silence"], lambda: self.agir("plume-notifications", "--silence", "off" if e["silence"] else "on"), None))
+        t.append(("Lumière du soir", mot[e["nuit"]], e["nuit"], lambda: self.agir("plume-nuit", "off" if e["nuit"] else "on"), None))
+        if "eco" in e:
+            t.append(("Économie d'énergie", mot[e["eco"]], e["eco"], lambda: self.agir("powerprofilesctl", "set", "balanced" if e["eco"] else "power-saver"), "plume-systeme energie"))
+        if "wifi" in e:
+            avion = not e["wifi"] and not e.get("bt")
+            t.append(("Mode avion", mot[avion], avion, lambda: self.avion(not avion), None))
+        if e["ecrans"] > 1:
+            t.append(("Projeter", "Dupliquer, étendre…", False, lambda: self.ouvrir("plume-ecrans", "--projeter"), "plume-ecrans"))
+        for i, (nom, detail, actif, clic, panneau) in enumerate(t):
+            b = style(Gtk.Button(tooltip_text="Clic droit : tous les réglages" if panneau else None), "tuile", *(["actif"] if actif else []))
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            v.add(texte(nom, plier=False))
+            s = style(texte(detail, plier=False), "petit", "doux")
+            s.set_ellipsize(Pango.EllipsizeMode.END)
+            v.add(s)
+            b.add(v)
+            b.connect("clicked", lambda _, f=clic: f())
+            if panneau:
+                b.connect("button-press-event", lambda _, ev, p=panneau: ev.button == 3 and (self.ouvrir(*p.split()) or True))
+            self.tuiles.attach(b, i % 2, i // 2, 1, 1)
+        self.tuiles.show_all()
+
+    def agir(self, *cmd):
+        en_fond(lambda: commande(*cmd, delai=10), lambda _: self.relire())
+
+    def faire(self, action, valeur):
+        en_fond(lambda: action(valeur), lambda _: self.relire())
+
+    def avion(self, on):
+        self.faire(lambda allume: (regler_wifi(allume), regler_bluetooth(allume)), not on)
+
+    # ---------------------------------------------------- musique, vidéo (l'appli utilisée en dernier)
+
+    def faire_musique(self, m):
+        for w in self.musique.get_children():
+            self.musique.remove(w)
+        if m:
+            joue, titre, artiste = m
+            c = style(Gtk.Box(spacing=4), "carte")
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+            for t, classes in ((titre, ()), (artiste, ("petit", "doux"))):
+                if t:
+                    t = style(texte(t, plier=False), *classes)
+                    t.set_ellipsize(Pango.EllipsizeMode.END)
+                    v.add(t)
+            c.pack_start(v, True, True, 0)
+            for icone, aide, ordre in (("skip-backward", "Précédent", "previous"), ("playback-pause", "Pause", "play-pause") if joue
+                                       else ("playback-start", "Lecture", "play-pause"), ("skip-forward", "Suivant", "next")):
+                b = style(Gtk.Button.new_from_icon_name(f"media-{icone}-symbolic", Gtk.IconSize.BUTTON), "plat")
+                b.set_tooltip_text(aide)
+                b.connect("clicked", lambda _, o=ordre: self.faire(lambda o: (commande("playerctl", "-s", o, delai=3), time.sleep(.3)), o))
+                c.add(b)
+            self.musique.pack_start(c, True, True, 0)
+        self.musique.show_all()
+
+    # ---------------------------------------------------- volume, luminosité
+
+    def faire_regles(self, e):
+        for w in self.regles.get_children():
+            self.regles.remove(w)
+        for cle, nom, haut, val, poser in (
+                ("volume", "Volume", 100, round(e.get("volume", 0) * 100), lambda x: ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{x / 100:.2f}")),
+                ("lumiere", "Luminosité", 100, e.get("lumiere", 0), lambda x: ("brightnessctl", "-q", "-c", "backlight", "set", f"{max(1, x)}%"))):
+            if cle not in e:
+                continue
+            ligne = Gtk.Box(spacing=10)
+            if cle == "volume":
+                b = style(Gtk.Button(label="Muet" if e["muet"] else nom, width_request=96), "plat", *(["principal"] if e["muet"] else []))
+                b.set_tooltip_text("Clic : couper ou remettre le son")
+                b.connect("clicked", lambda _: self.agir("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"))
+            else:
+                b = texte(nom, plier=False)
+                b.set_size_request(96, -1)
+            r = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, haut, 1)
+            r.set_value(val)
+            r.set_value_pos(Gtk.PositionType.RIGHT)
+            r.connect("value-changed", lambda s, f=poser, c=cle: self.regler(c, f(int(s.get_value())), s.get_value()))
+            ligne.add(b)
+            ligne.pack_start(r, True, True, 0)
+            self.regles.add(ligne)
+        self.regles.show_all()
+
+    def regler(self, cle, cmd, val):
+        self.e[cle] = val / 100 if cle == "volume" else int(val)   # déjà à jour : la règle n'est pas refaite sous la souris
+        lancer(*cmd)
+
+    # ---------------------------------------------------- notifications
+
+    @staticmethod
+    def vues():
+        try:
+            with open(VUES) as f:
+                return int(f.read())
+        except (OSError, ValueError):
+            return -1
+
+    def faire_notifs(self):
+        for w in self.liste.get_children():
+            self.liste.remove(w)
+        vues = self.vues()
+        ns = [n for n in self.e["notifs"] if isinstance(n, dict) and n.get("id", 0) > vues]
+        self.b_effacer.set_sensitive(bool(ns))
+        for n in ns[:50]:
+            c = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2), "carte")
+            c.add(style(texte(n.get("app_name") or "—", plier=False), "petit", "section"))
+            c.add(texte(n.get("summary") or ""))
+            corps = re.sub(r"<[^>]*>", "", n.get("body") or "").strip()
+            if corps:
+                t = style(texte(GLib.markup_escape_text(corps[:400]), balises=True), "petit", "doux")
+                t.set_lines(4)
+                t.set_ellipsize(Pango.EllipsizeMode.END)
+                c.add(t)
+            self.liste.add(c)
+        if not ns:
+            self.liste.add(style(texte("Aucune notification."), "doux"))
+        self.liste.show_all()
+
+    def effacer(self):
+        ids = [n.get("id", 0) for n in self.e["notifs"] if isinstance(n, dict)]
+        with open(VUES, "w") as f:
+            f.write(str(max(ids, default=-1)))
+        self.faire_notifs()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] and sys.argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        sys.exit(0)
+    sys.exit(application("plume-centre", Centre).run(sys.argv[:1]))

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Calculatrice
+Comment=Calculer, pourcentages, racines
+Exec=plume-calc
+Icon=plume-calc
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=calcul;calculette;pourcentage;maths;

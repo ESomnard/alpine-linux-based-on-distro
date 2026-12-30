@@ -101,6 +101,8 @@ restaurer() {
 	date=$(date +%Y%m%d-%H%M%S)
 	mv "$TOP/@" "$TOP/@ancien-$date"
 	btrfs -q subvolume snapshot "$TOP/@snapshots/$n/racine" "$TOP/@"
+	# session gardée par la veille prolongée : reprise sur un système qui a changé, elle abîmerait le disque
+	[ ! -f "$TOP/@veille/image" ] || mkswap "$TOP/@veille/image" >/dev/null 2>&1 || rm -f "$TOP/@veille/image"
 	if [ -f "$TOP/@snapshots/$n/boot.tar" ] && [ -n "${PLUME_RETOUR_HORS_LIGNE:-}" ] && [ -z "${PLUME_BOOT:-}" ]; then
 		echo "Attention : /boot n'est pas remis (indique sa partition : PLUME_BOOT=/dev/sdX3 sudo -E plume-retour …)."
 	elif [ -f "$TOP/@snapshots/$n/boot.tar" ]; then

@@ -56,14 +56,17 @@ OUTISO=$W/out/plume-void-$VERSION-x86_64.iso
 LSM="lsm=landlock,lockdown,yama,loadpin,safesetid,integrity,apparmor"
 
 echo "==> Construction de l'ISO (plusieurs minutes)"
+mkdir -p "$W/out/cache-void"
+rm -f "$W"/out/cache-void/plume-*   # reconstruits à chaque fois, parfois sous le même numéro
 cd "$M"
 ./mklive.sh -a x86_64 \
 	-r "$DEPOT" \
+	-c "$W/out/cache-void" \
 	-p "$PKGS" \
 	-I "$I" \
 	-x "$W/void/postsetup.sh" \
-	-S "dbus seatd greetd iwd dhcpcd bluetoothd nftables zramen chronyd polkitd cupsd avahi-daemon power-profiles-daemon" \
-	-k fr -l fr_FR.UTF-8 \
+	-S "dbus seatd greetd iwd dhcpcd bluetoothd nftables zramen chronyd polkitd cupsd avahi-daemon power-profiles-daemon elogind socklog-unix nanoklogd earlyoom plume-entretien" \
+	-k fr -l fr_FR.UTF-8 -s "${PLUME_COMPRESSION:-xz}" \
 	-T "Plume Linux (Void)" \
 	-C "live.user=plume $LSM ${PLUME_CMDLINE:-}" \
 	-o "$OUTISO"

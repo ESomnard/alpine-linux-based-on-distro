@@ -1,0 +1,44 @@
+#!/usr/bin/python3
+"""Plume — fenêtre « mot de passe administrateur » (SUDO_ASKPASS de plume-admin) : l'écrit sur la sortie."""
+import os
+import sys
+
+sys.path.insert(0, os.environ.get("PLUME_LIB") or "/usr/lib/plume")
+from plume_gtk import Fenetre, Gdk, GLib, Gtk, bouton, charger_css, texte  # noqa: E402
+
+os.dup2(os.open(os.devnull, os.O_WRONLY), 2)   # les avertissements de GTK se mêleraient au résultat de la commande
+GLib.set_prgname("plume-admin")
+charger_css()
+f = Fenetre(None, "Mot de passe administrateur", "plume-systeme", 460, -1)
+b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=20)
+pour = {"systeme-admin": "les réglages du système", "plume-parefeu": "le pare-feu", "plume-heure": "la date et l'heure", "plume-partage": "le partage de connexion",
+        "plume-veille-prolongee": "la veille prolongée"}
+quoi = os.environ.get("PLUME_ADMIN_POUR", "")
+t = texte("Plume a besoin de ton mot de passe pour modifier " + pour.get(quoi, f"le système (« {quoi} »)") + ".")
+t.set_width_chars(46)   # largeur fixe : sinon GTK laisse un vide en bas
+t.set_max_width_chars(46)
+b.add(t)
+champ = Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD, placeholder_text="Mot de passe", activates_default=False)
+b.add(champ)
+bas = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+b.add(bas)
+f.add(b)
+code = [1]
+
+
+def valider(*_):
+    code[0] = 0
+    print(champ.get_text(), flush=True)
+    Gtk.main_quit()
+
+
+bas.add(bouton("Annuler", f.close))
+bas.add(bouton("Valider", valider, "principal"))
+champ.connect("activate", valider)
+f.connect("destroy", lambda _: Gtk.main_quit())
+f.connect("key-press-event", lambda _, e: e.keyval == Gdk.KEY_Escape and (f.close() or True))
+f.show_all()
+f.present()
+champ.grab_focus()
+Gtk.main()
+sys.exit(code[0])

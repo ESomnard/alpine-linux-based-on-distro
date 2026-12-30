@@ -1,0 +1,49 @@
+#!/bin/sh
+# Plume (Void) — gardien des alarmes et des minuteurs de plume-horloge (lancé par sway).
+# Un simple script qui dort : ~2 Mo de mémoire. plume-horloge le réveille (USR1) à chaque changement.
+set -u
+A="${XDG_CONFIG_HOME:-$HOME/.config}/plume/alarmes"
+R="${XDG_RUNTIME_DIR:-/tmp}"
+M="$R/plume-minuteurs"
+exec 9> "$R/plume-alarmes.verrou"
+flock -n 9 || exit 0   # déjà lancé (sway relit sa configuration)
+trap : USR1
+sonner() { setsid plume-horloge --sonner "$1" >/dev/null 2>&1 9>&- & }
+vu=$(date +%s)
+while [ -z "${SWAYSOCK:-}" ] || [ -S "$SWAYSOCK" ]; do   # jusqu'à la fin de la session
+	now=$(date +%s)
+	pause=20
+	if [ -s "$M" ]; then
+		reste=""
+		while IFS='|' read -r fin nom; do
+			case "$fin" in '' | *[!0-9]*) continue ;; esac
+			if [ "$fin" -le "$now" ]; then
+				sonner "$nom"
+			else
+				reste="$reste$fin|$nom
+"
+				[ $((fin - now)) -lt "$pause" ] && pause=$((fin - now))
+			fi
+		done < "$M"
+		[ "$reste" = "$(cat "$M")
+" ] || printf '%s' "$reste" > "$M"
+	fi
+	if [ -s "$A" ]; then
+		n=0
+		while IFS='|' read -r actif heure jours nom; do
+			n=$((n + 1))
+			[ "$actif" = 1 ] || continue
+			t=$(date -d "$heure" +%s 2>/dev/null) || continue
+			[ $((t - now)) -gt 0 ] && [ $((t - now)) -lt "$pause" ] && pause=$((t - now))
+			# passée depuis la dernière ronde (PC en veille à l'heure dite : sonne encore 10 min après)
+			[ "$t" -gt "$vu" ] && [ "$t" -le "$now" ] && [ $((now - t)) -lt 600 ] || continue
+			case "$jours" in '' | *"$(date +%u)"*) ;; *) continue ;; esac
+			sonner "$nom"
+			[ -n "$jours" ] || sed -i "${n}s/^1|/0|/" "$A"   # « une fois » : c'est fait
+		done < "$A"
+	fi
+	vu=$now
+	sleep "$pause" 9>&- &
+	wait $!
+	kill $! 2>/dev/null
+done

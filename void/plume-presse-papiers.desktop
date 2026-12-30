@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Presse-papiers
+Comment=L'historique de ce que tu as copié (Super + V)
+Exec=plume-presse-papiers
+Icon=plume-presse-papiers
+Terminal=false
+Categories=Utility;
+Keywords=copier;coller;historique;clipboard;

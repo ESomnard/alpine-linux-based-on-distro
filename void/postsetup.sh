@@ -18,7 +18,8 @@ done
 
 # scripts : exécutables, sudoers lisible par sudo seulement
 chmod 0755 "$P"/*.sh "$P"/bin/apt "$P"/conf/plume-* 2>/dev/null || true
-chmod 0440 "$R/etc/sudoers.d/plume"
+chmod 0440 "$R/etc/sudoers.d/plume" "$R/etc/sudoers.d/plume-seance"
+chmod 0755 "$R/etc/sv/plume-entretien/run"
 chmod 0600 "$R/etc/doas.d/plume.conf" 2>/dev/null || true
 chmod 0755 "$R"/etc/skel/.config/sway/*.sh
 # apt, apt-get, apt-cache partout
@@ -51,6 +52,9 @@ chroot "$R" usermod -aG _seatd,video,input _greeter
 
 # wifi : iwd gère tout (DHCP compris) ; dhcpcd ne s'occupe que du câble
 install -Dm644 "$P/conf/iwd-main.conf" "$R/etc/iwd/main.conf"
+# heure et canaux wifi de France dans le live, comme le clavier ; choisis à l'installation
+ln -sf /usr/share/zoneinfo/Europe/Paris "$R/etc/localtime"
+chroot "$R" plume-heure pays
 grep -q '^denyinterfaces' "$R/etc/dhcpcd.conf" || echo 'denyinterfaces wlan* wl*' >> "$R/etc/dhcpcd.conf"
 
 # zram : moitié de la RAM, zstd

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Plume — entretien hebdomadaire (SSD, paquets téléchargés) : voir plume-entretien
+exec 2>&1
+exec nice -n 19 plume-entretien --service

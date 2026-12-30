@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Programme téléchargé
+Comment=AppImage, exe, deb, rpm : les lancer ou trouver leur version Plume
+Exec=plume-ouvrir %f
+Icon=plume-ouvrir
+Terminal=false
+Categories=Utility;
+NoDisplay=true
+MimeType=application/vnd.appimage;application/x-iso9660-appimage;application/vnd.microsoft.portable-executable;application/x-ms-dos-executable;application/x-msdownload;application/x-msi;application/vnd.debian.binary-package;application/x-deb;application/x-rpm;application/vnd.flatpak.ref;

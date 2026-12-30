@@ -1,0 +1,14 @@
+# Plume (Void) — clés USB et disques branchés : seulement les messages utiles (durée en secondes).
+# Lancé par /usr/lib/plume/cles-usb ; ~/.config/udiskie/config.yml, s'il existe, est lu à la place.
+notifications:
+  timeout: 5
+  device_mounted: 6
+  device_unmounted: 6
+  device_added: false
+  device_removed: false
+  device_locked: false
+  device_unlocked: false
+  job_failed: 12
+notification_actions:
+  device_mounted: [browse]
+  job_failed: [retry]

@@ -1,0 +1,77 @@
+#!/bin/sh
+# Plume (Void) — double-clic sur un programme venu d'ailleurs : .AppImage, .exe / .msi (Windows),
+# .deb (Debian, Ubuntu), .rpm (Fedora), .flatpakref. Le lance, ou explique quoi faire.
+#   plume-ouvrir FICHIER
+set -u
+F=${1:-}
+[ -f "$F" ] || { echo "Usage : plume-ouvrir FICHIER" >&2; exit 2; }
+F=$(realpath "$F")
+N=$(basename "$F")
+xml() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
+boite() { # boite TITRE TEXTE --button NOM:CODE…  -> code du bouton (fenêtre fermée : 1)
+	"${PLUME_LIB:-/usr/lib/plume}/dialogue" "$@" 2>/dev/null
+}
+terminal() { exec plume-terminal -T "$1" sh -c "$2"'; echo; echo "Tu peux fermer cette fenêtre."; exec bash' sh "$3"; }
+
+appimage() {
+	if [ ! -x "$F" ]; then
+		boite "Ouvrir une application" "<b>$(xml "$N")</b> est un programme téléchargé.\n\nNe l'ouvre que si tu fais confiance au site d'où il vient." \
+			--button "Annuler:1" --button "Ajouter à mes applications:2" --button "Ouvrir:0"
+		case $? in
+		0) chmod u+x "$F" ;;
+		2)	mkdir -p "$HOME/Applications" "$HOME/.local/share/applications"
+			D="$HOME/Applications/$N"
+			[ "$F" = "$D" ] || [ ! -e "$D" ] || { boite "Déjà là" "$(xml "$N") est déjà dans ~/Applications." --button "Fermer:0"; exit 1; }
+			[ "$F" = "$D" ] || mv "$F" "$D"
+			chmod u+x "$D"; F=$D
+			nom=$(printf '%s' "$N" | sed -E 's/\.[Aa]pp[Ii]mage$//; s/[-_](x86_64|amd64|linux).*$//I; s/[-_]v?[0-9].*$//')
+			printf '[Desktop Entry]\nType=Application\nName=%s\nComment=Application AppImage\nExec=plume-ouvrir "%s"\nIcon=plume-ouvrir\nTerminal=false\nCategories=Utility;\n' \
+				"${nom:-$N}" "$(printf '%s' "$F" | sed 's/[\\"`$]/\\\\&/g; s/%/%%/g')" > "$HOME/.local/share/applications/appimage-$(printf '%s' "$N" | tr -c 'A-Za-z0-9._-' _).desktop"
+			notify-send -a Plume "${nom:-$N}" "Ajoutée à « Toutes les applications »." 2>/dev/null ;;
+		*) exit 0 ;;
+		esac
+	fi
+	# sans FUSE (libfuse.so.2), l'AppImage se décompresse d'abord : plus lent, mais elle s'ouvre
+	ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2' && [ -w /dev/fuse ] || export APPIMAGE_EXTRACT_AND_RUN=1
+	cd "$(dirname "$F")" && exec "$F"
+}
+
+windows() {
+	command -v wine >/dev/null && exec wine start /unix "$F"
+	if command -v flatpak >/dev/null && flatpak info com.usebottles.bottles >/dev/null 2>&1; then
+		boite "Programme Windows" "<b>$(xml "$N")</b>\n\nBottles va s'ouvrir : choisis (ou crée) une bouteille, puis « Lancer un exécutable »." --button "Ouvrir Bottles:0" &&
+			exec flatpak run com.usebottles.bottles
+		exit 0
+	fi
+	boite "Programme Windows" "<b>$(xml "$N")</b> est fait pour Windows.\n\nLe mieux : chercher la version Linux dans la Logithèque.\nSinon, Bottles (Flathub, environ 1 Go) sait lancer beaucoup de programmes Windows, mais pas tous. Pour les jeux : Steam ou Heroic." \
+		--button "Annuler:1" --button "Installer Bottles:2" --button "Ouvrir la Logithèque:0"
+	case $? in
+	0) exec plume-logitheque ;;
+	2) terminal "Installer Bottles" 'command -v flatpak >/dev/null || sudo xbps-install -Sy flatpak
+		flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo &&
+		flatpak install --user flathub com.usebottles.bottles && echo "Bottles est prêt : double-clique à nouveau ton programme."' "$F" ;;
+	esac
+}
+
+paquet() { # paquet « Debian, Ubuntu » NOM
+	p=$(printf '%s' "$2" | tr 'A-Z' 'a-z')
+	# le même logiciel existe-t-il pour Void ? (liste déjà téléchargée : rapide)
+	for c in "$p" "${p%-stable}" "${p%-desktop}" "${p%-bin}"; do
+		if xbps-query -R -p pkgver "$c" 2>/dev/null | grep -q .; then
+			boite "Paquet $1" "<b>$(xml "$N")</b> est fait pour $1.\n\nLe même logiciel existe pour Plume : <b>$c</b>, avec les mises à jour." \
+				--button "Annuler:1" --button "Installer $c:0" && terminal "Installer $c" 'sudo xbps-install -S "$1"' "$c"
+			exit 0
+		fi
+	done
+	boite "Paquet $1" "<b>$(xml "$N")</b> est fait pour $1 : il ne s'installe pas sur Plume.\n\nCherche l'application dans la Logithèque (Void et Flathub), ou prends la version « AppImage » ou « Flatpak » sur le site." \
+		--button "Fermer:1" --button "Ouvrir la Logithèque:0" && exec plume-logitheque
+}
+
+case "$(printf '%s' "$N" | tr 'A-Z' 'a-z')" in
+*.appimage) appimage ;;
+*.exe | *.msi | *.bat) windows ;;
+*.deb) paquet "Debian et Ubuntu" "${N%%_*}" ;;
+*.rpm) paquet "Fedora" "$(printf '%s' "$N" | sed -E 's/-[0-9].*//')" ;;
+*.flatpakref) terminal "Installer une application" 'command -v flatpak >/dev/null || sudo xbps-install -Sy flatpak; flatpak install --user "$1"' "$F" ;;
+*) exec xdg-open "$F" ;;
+esac

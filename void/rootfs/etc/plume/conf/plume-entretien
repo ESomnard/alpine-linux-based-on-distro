@@ -1,0 +1,48 @@
+#!/bin/sh
+# Plume (Void) — entretien du système, une fois par semaine, sans rien demander :
+#   SSD (fstrim : garde sa vitesse), paquets téléchargés dépassés (xbps-remove -O) ou depuis plus d'un mois.
+# Et une fois par jour : la santé des disques.
+#   sudo plume-entretien            le faire maintenant
+#   plume-entretien --service       (service runit « plume-entretien ») vérifie toutes les heures
+set -u
+FAIT=/var/lib/plume/entretien
+SANTE=/var/lib/plume/disques
+
+# santé des disques, d'après eux (SMART) : « nom|modèle|ok, attention ou danger|détail », une ligne par disque qui sait
+# répondre. Paramètres > Stockage la montre ; plume-sauvegarde --auto prévient quand un disque annonce sa panne
+disques() {
+	command -v smartctl >/dev/null && command -v jq >/dev/null || return 0
+	mkdir -p "$(dirname "$SANTE")"
+	lsblk -dnro NAME,TYPE | awk '$2 == "disk" && $1 !~ /^(zram|loop|mmcblk)/ { print $1 }' | while read -r n; do
+		smartctl -j -i -H -A "/dev/$n" 2>/dev/null | jq -r --arg n "$n" '
+			select(.smart_status.passed != null)
+			| ([.ata_smart_attributes.table[]? | select(.id == 197 or .id == 198) | .raw.value] | max // 0) as $s
+			| (.endurance_used.current_percent // .nvme_smart_health_information_log.percentage_used) as $u
+			| (if .smart_status.passed | not then ["danger", "Il annonce lui-même une panne prochaine."]
+			   elif $s > 0 then ["attention", "\($s) secteur(s) illisible(s)."]
+			   elif ($u // 0) >= 100 then ["attention", "Il a dépassé la durée de vie prévue par son fabricant."]
+			   else ["ok", if $u then "\($u) % d\u0027usure" else "" end] end) as $e
+			| [$n, (.model_name // $n | gsub("[|\n]"; " ")), $e[]] | join("|")'
+	done > "$SANTE.nouveau"
+	mv "$SANTE.nouveau" "$SANTE"
+}
+faire() {
+	fstrim --fstab --quiet-unsupported --verbose 2>&1
+	# (une installation en cours se sert de ces fichiers ; -ctime : la date du fichier est celle du serveur)
+	pgrep -x xbps-install >/dev/null || { xbps-remove -O; find /var/cache/xbps -maxdepth 1 -name '*.xbps*' -ctime +30 -delete; } >/dev/null 2>&1
+	disques
+	mkdir -p "$(dirname "$FAIT")" && touch "$FAIT"
+	echo "Entretien fait le $(date '+%d/%m/%Y à %H:%M')."
+}
+[ "$(id -u)" -eq 0 ] || { echo "À lancer avec sudo : sudo plume-entretien" >&2; exit 1; }
+case "${1:-}" in
+"") faire ;;
+--service)
+	sleep "${PLUME_ENTRETIEN_ATTENTE:-900}"   # pas pendant le démarrage
+	while :; do
+		[ -n "$(find "$FAIT" -mtime -7 2>/dev/null)" ] || faire
+		[ -n "$(find "$SANTE" -mmin -1400 2>/dev/null)" ] || disques
+		sleep 3600
+	done ;;
+*) echo "Usage : sudo plume-entretien" >&2; exit 2 ;;
+esac

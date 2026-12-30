@@ -1,0 +1,263 @@
+#!/usr/bin/python3 -I
+"""
+Plume (Void) — partager sa connexion en wifi : le PC devient une borne (« point d'accès sans fil
+mobile » de Windows, « Partage Internet » de macOS). Bouton : Paramètres > Partage de connexion.
+  plume-partage                 état, et appareils connectés
+  sudo plume-partage demarrer       avec le dernier nom et le dernier mot de passe
+  sudo plume-partage demarrer NOM   nom du réseau ; mot de passe lu sur l'entrée standard
+  sudo plume-partage arreter
+
+Internet arrive par le câble, ou par un téléphone branché en USB ; la carte wifi, elle, émet.
+iwd fait la borne (WPA2), dnsmasq donne les adresses et répond aux noms, nftables relaie.
+Rien n'est changé pour de bon : au redémarrage du PC, le wifi redevient normal.
+"""
+import grp
+import json
+import os
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import time
+
+import gi  # noqa: F401
+from gi.repository import Gio, GLib
+
+REGLAGES = "/etc/plume/partage.json"      # nom et mot de passe du réseau, lisibles par les administrateurs
+ETAT = "/run/plume-partage.json"          # partage en cours (sans le mot de passe), lisible par tous
+BAUX = "/run/dnsmasq/plume-partage.baux"   # (AppArmor ne laisse dnsmasq écrire que là)
+PID = "/run/dnsmasq/plume-partage.pid"
+RESEAU = "192.168.73"
+IWD = "net.connman.iwd"
+
+
+def stop(m):
+    print(m, file=sys.stderr)
+    sys.exit(1)
+
+
+def lire(chemin, defaut=None):
+    try:
+        with open(chemin) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return defaut
+
+
+def ecrire(chemin, d, mode):
+    fd = os.open(chemin + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f)
+    if mode == 0o640:
+        os.chown(chemin + ".tmp", 0, grp.getgrnam("wheel").gr_gid)
+    os.chmod(chemin + ".tmp", mode)
+    os.replace(chemin + ".tmp", chemin)
+
+
+def lancer(*args, entree=None, obligatoire=True):
+    r = subprocess.run(args, input=entree, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode and obligatoire:
+        raise RuntimeError(r.stdout.strip() or f"{args[0]} a échoué")
+    return r.stdout
+
+
+def reglages():
+    d = lire(REGLAGES)
+    if not d:   # premier partage : un nom reconnaissable et un mot de passe au hasard, sans caractères ambigus
+        nom = re.sub(r"[^A-Za-z0-9-]", "", os.uname().nodename)[:20] or "PC"
+        d = {"nom": "Plume" if nom.lower() == "plume" else f"Plume {nom}", "mdp": "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(10))}
+        ecrire(REGLAGES, d, 0o640)
+    return d
+
+
+def regler(nom):
+    mdp = sys.stdin.readline().rstrip("\n")
+    if not 1 <= len(nom.encode()) <= 32 or re.search(r"[\x00-\x1f/]", nom):
+        stop("Nom du réseau : 1 à 32 caractères, sans « / ».")
+    if not re.fullmatch(r"[\x20-\x7e]{8,63}", mdp):
+        stop("Mot de passe : 8 à 63 caractères, sans accent.")
+    ecrire(REGLAGES, {"nom": nom, "mdp": mdp}, 0o640)
+
+
+# ------------------------------------------------------------------ iwd (D-Bus)
+
+def appel(chemin, interface, methode, args=None, delai=20000):
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+    return bus.call_sync(IWD, chemin, interface, methode, args, None, Gio.DBusCallFlags.NONE, delai).unpack()
+
+
+def objets():
+    return appel("/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")[0]
+
+
+def carte():
+    """la carte wifi : (chemin D-Bus, nom de l'interface, sait émettre)"""
+    for chemin, i in sorted(objets().items()):
+        d = i.get(IWD + ".Device")
+        if d:
+            a = objets().get(d["Adapter"], {}).get(IWD + ".Adapter", {})
+            return chemin, d["Name"], "ap" in a.get("SupportedModes", ["ap"])
+    return None, None, False
+
+
+def mode(chemin, m):
+    appel(chemin, "org.freedesktop.DBus.Properties", "Set", GLib.Variant("(ssv)", (IWD + ".Device", "Mode", GLib.Variant("s", m))))
+
+
+def appareil(nom):
+    """le chemin D-Bus d'une interface, attendu quelques secondes (il change avec le mode)"""
+    for _ in range(40):
+        for chemin, i in objets().items():
+            if i.get(IWD + ".Device", {}).get("Name") == nom and IWD + ".AccessPoint" in i:
+                return chemin
+        time.sleep(0.25)
+    raise RuntimeError("la carte wifi ne passe pas en mode borne")
+
+
+def borne(chemin, nom, mdp):
+    """profil sans partie [IPv4] : sinon iwd donne lui-même les adresses, sans serveur de noms"""
+    profil = f"/var/lib/iwd/ap/{nom}.ap"
+    os.makedirs("/var/lib/iwd/ap", mode=0o700, exist_ok=True)
+    fd = os.open(profil, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write("[Security]\nPassphrase=" + mdp.replace("\\", "\\\\").replace(" ", "\\s") + "\n")
+        appel(chemin, IWD + ".AccessPoint", "StartProfile", GLib.Variant("(s)", (nom,)))
+    finally:
+        os.unlink(profil)
+
+
+def internet(sauf):
+    """l'interface par où arrive Internet, hors carte wifi"""
+    for ligne in lancer("ip", "-4", "route", "show", "default", obligatoire=False).splitlines():
+        m = re.search(r"\bdev (\S+)", ligne)
+        if m and m.group(1) != sauf:
+            return m.group(1)
+    return None
+
+
+# ------------------------------------------------------------------ actions
+
+def regles(w, i):
+    """relais vers Internet : table à part ; et dans le pare-feu, adresses et noms pour nos appareils"""
+    return (f"table ip plume_partage {{\n chain post {{\n  type nat hook postrouting priority 100;\n"
+            f"  ip saddr {RESEAU}.0/24 oifname != \"{w}\" masquerade\n }}\n"
+            # les appareils invités vont sur Internet, pas sur ce PC
+            f" chain relais {{\n  type filter hook forward priority -1;\n  iifname \"{w}\" oifname != \"{i}\" drop\n }}\n}}\n")
+
+
+def pare_feu(w, ajouter):
+    if ajouter:
+        for port in ("udp dport { 53, 67 }", "tcp dport 53"):
+            lancer("nft", "insert", "rule", "inet", "filter", "input", *f'iifname {w} {port} accept comment "plume-partage"'.split(" "), obligatoire=False)
+        # Docker bloque ce qu'il ne connaît pas : sa chaîne prévue pour les exceptions
+        for sens in ("iifname", "oifname"):
+            lancer("nft", "insert", "rule", "ip", "filter", "DOCKER-USER", sens, w, "accept", "comment", '"plume-partage"', obligatoire=False)
+        return
+    for table, chaine in (("inet filter", "input"), ("ip filter", "DOCKER-USER")):
+        liste = lancer("nft", "-a", "list", "chain", *table.split(), chaine, obligatoire=False)
+        for n in re.findall(r'comment "plume-partage" # handle (\d+)', liste):
+            lancer("nft", "delete", "rule", *table.split(), chaine, "handle", n, obligatoire=False)
+
+
+def tout_defaire(w):
+    try:
+        with open(PID) as f:
+            os.kill(int(f.read()), signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    pare_feu(w, False)
+    lancer("nft", "delete", "table", "ip", "plume_partage", obligatoire=False)
+    lancer("ip", "addr", "flush", "dev", w, "scope", "global", obligatoire=False)
+    etat = lire(ETAT, {})
+    if etat.get("relais_avant") == "0":
+        lancer("sysctl", "-qw", "net.ipv4.ip_forward=0", obligatoire=False)
+    for chemin, i in objets().items():
+        if i.get(IWD + ".Device", {}).get("Name") == w and i[IWD + ".Device"].get("Mode") == "ap":
+            try:
+                appel(chemin, IWD + ".AccessPoint", "Stop")
+            except GLib.Error:
+                pass
+            mode(chemin, "station")   # iwd se reconnecte tout seul au wifi connu
+    for f in (ETAT, PID, BAUX):
+        if os.path.exists(f):
+            os.unlink(f)
+
+
+def demarrer(nom=None):
+    if nom is not None:
+        regler(nom)
+    d = reglages()
+    try:
+        chemin, w, emet = carte()
+    except GLib.Error:
+        stop("Le service wifi (iwd) ne répond pas.")
+    if not w:
+        stop("Pas de carte wifi sur ce PC.")
+    if not emet:
+        stop("Cette carte wifi ne sait pas servir de borne.")
+    i = internet(w)
+    if not i:
+        stop("Internet doit arriver par le câble, ou par un téléphone branché en USB : la carte wifi, elle, servira à émettre.")
+    if os.path.exists(ETAT):
+        tout_defaire(w)
+        chemin = carte()[0]
+    with open("/proc/sys/net/ipv4/ip_forward") as f:
+        relais = f.read().strip()
+    try:
+        ecrire(ETAT, {"nom": d["nom"], "wifi": w, "internet": i, "relais_avant": relais}, 0o644)
+        lancer("rfkill", "unblock", "wlan", obligatoire=False)
+        mode(chemin, "ap")
+        borne(appareil(w), d["nom"], d["mdp"])
+        lancer("ip", "addr", "replace", f"{RESEAU}.1/24", "dev", w)
+        lancer("ip", "link", "set", w, "up")
+        lancer("nft", "-f", "-", entree=regles(w, i))
+        pare_feu(w, True)
+        lancer("sysctl", "-qw", "net.ipv4.ip_forward=1")
+        os.makedirs(os.path.dirname(BAUX), exist_ok=True)
+        lancer("dnsmasq", "--conf-file=/dev/null", f"--interface={w}", "--except-interface=lo", "--bind-interfaces", "--no-hosts",
+               "--domain-needed", "--bogus-priv", f"--dhcp-range={RESEAU}.10,{RESEAU}.200,12h", f"--pid-file={PID}", f"--dhcp-leasefile={BAUX}")
+    except (RuntimeError, GLib.Error) as e:
+        tout_defaire(w)
+        stop("Partage impossible : " + (e.message if isinstance(e, GLib.Error) else str(e)))
+    print(f"Partage actif : réseau « {d['nom']} » (Internet par {i}).")
+
+
+def arreter():
+    etat = lire(ETAT)
+    if not etat:
+        print("Le partage n'est pas actif.")
+        return
+    tout_defaire(etat["wifi"])
+    print("Partage arrêté, le wifi redevient normal.")
+
+
+def etat():
+    e = lire(ETAT)
+    if not e:
+        print("Partage : INACTIF")
+        return
+    print(f"Partage : ACTIF\nRéseau : {e['nom']}\nInternet par : {e['internet']}\nAppareils :")
+    try:
+        with open(BAUX) as f:
+            baux = [ligne.split() for ligne in f]
+    except OSError:
+        baux = []
+    for b in baux:
+        print(f"  {b[2]}  {b[3] if b[3] != '*' else b[1]}")
+    if not baux:
+        print("  aucun")
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if not a:
+        etat()
+    elif a == ["arreter"] or (a[0] == "demarrer" and len(a) <= 2):
+        if os.geteuid():
+            stop("À lancer avec sudo : sudo plume-partage " + " ".join(a))
+        os.environ["PATH"] = "/usr/bin:/usr/sbin:/bin:/sbin"
+        arreter() if a[0] == "arreter" else demarrer(*a[1:])
+    else:
+        stop(__doc__.strip())

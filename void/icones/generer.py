@@ -125,4 +125,47 @@ icon('plume-rapport', '#f59e0b', '#dc2626', '''    <path d="M64 32l34 60H30z" fi
 icon('plume-dev', '#0f172a', '#4338ca', '''    <path d="M48 46L30 64l18 18" stroke="#a5b4fc"/>
     <path d="M80 46l18 18-18 18" stroke="#a5b4fc"/>
     <path d="M70 38L58 90" stroke="#fff"/>''')
+icon('plume-systeme', '#64748b', '#1e3a5f', '''    <path d="M34 46h60M34 64h60M34 82h60" stroke-width="6" stroke-opacity=".55"/>
+    <circle cx="52" cy="46" r="8" fill="#fff" stroke="none"/><circle cx="78" cy="64" r="8" fill="#fff" stroke="none"/>
+    <circle cx="46" cy="82" r="8" fill="#fff" stroke="none"/>''')
+icon('plume-comptes', '#3b82f6', '#4338ca', '''    <circle cx="64" cy="50" r="14" fill="#fff" fill-opacity=".18"/>
+    <path d="M36 94c2-17 14-25 28-25s26 8 28 25" fill="#fff" fill-opacity=".18"/>''')
+icon('plume-defaut', '#0ea5a4', '#1d4ed8', '''    <rect x="34" y="34" width="60" height="60" rx="12" fill="#fff" fill-opacity=".14" stroke-width="6"/>
+    <path d="M50 65l10 10 19-22"/>''')
+icon('plume-demarrage', '#f97316', '#be123c', '''    <path d="M64 30v30"/>
+    <path d="M46 42a30 30 0 1 0 36 0"/>''')
+icon('plume-stockage', '#8b5cf6', '#1e40af', '''    <rect x="30" y="38" width="68" height="22" rx="7" fill="#fff" fill-opacity=".18" stroke-width="6"/>
+    <rect x="30" y="68" width="68" height="22" rx="7" fill="#fff" fill-opacity=".18" stroke-width="6"/>
+    <path d="M44 49h0M44 79h0M74 49h10M74 79h10" stroke-width="6"/>''')
+icon('plume-imprimantes', '#38bdf8', '#334155', '''    <path d="M44 50V32h40v18" stroke-width="6"/>
+    <rect x="30" y="50" width="68" height="30" rx="8" fill="#fff" fill-opacity=".16" stroke-width="6"/>
+    <path d="M46 70h36v26H46z" fill="#fff" fill-opacity=".3" stroke-width="6"/><path d="M84 61h0" stroke-width="7"/>''')
+icon('plume-clavier', '#475569', '#0369a1', '''    <rect x="28" y="44" width="72" height="42" rx="8" fill="#fff" fill-opacity=".14" stroke-width="6"/>
+    <path d="M42 57h0M54 57h0M66 57h0M78 57h0M88 57h0" stroke-width="6"/><path d="M48 73h32" stroke-width="6"/>''')
+icon('plume-souris', '#0891b2', '#334155', '''    <rect x="44" y="30" width="40" height="66" rx="20" fill="#fff" fill-opacity=".16" stroke-width="6"/>
+    <path d="M64 44v12" stroke-width="6"/>''')
+icon('plume-partage', '#14b8a6', '#0f766e', '''    <path d="M36 88h56" stroke-width="7"/><path d="M64 88V66"/><circle cx="64" cy="58" r="7" fill="#fff" stroke="none"/>
+    <path d="M48 70a20 20 0 0 1 0-24M80 70a20 20 0 0 0 0-24" stroke-width="6"/>
+    <path d="M37 79a34 34 0 0 1 0-42M91 79a34 34 0 0 0 0-42" stroke-width="6" stroke-opacity=".7"/>''')
+icon('plume-parefeu', '#ef4444', '#9f1239', '''    <path d="M64 30l28 10v20c0 18-12 31-28 38-16-7-28-20-28-38V40z" fill="#fff" fill-opacity=".18"/>
+    <path d="M52 63l9 9 16-18" stroke-width="6"/>''')
+icon('plume-apropos', '#38bdf8', '#1e3a8a', '''    <circle cx="64" cy="64" r="32" stroke-width="6"/>
+    <path d="M64 60v20"/><circle cx="64" cy="47" r="4.5" fill="#fff" stroke="none"/>''')
+icon('plume-calc', '#f59e0b', '#c2410c', '''    <rect x="38" y="28" width="52" height="72" rx="9" fill="#fff" fill-opacity=".16" stroke-width="6"/>
+    <path d="M50 44h28" stroke-width="7"/>
+    <path d="M51 62h0M64 62h0M77 62h0M51 75h0M64 75h0M77 75h0M51 88h0M64 88h0M77 88h0" stroke-width="7"/>''')
+icon('plume-horloge', '#111827', '#4338ca', '''    <circle cx="64" cy="68" r="28" stroke-width="6"/>
+    <path d="M64 52v17l11 7" stroke-width="6"/><path d="M38 40l-8 8M90 40l8 8" stroke="#ffd772"/>''')
+icon('plume-notes', '#facc15', '#d97706', '''    <path d="M36 32h56v42L74 96H36z" fill="#fff" fill-opacity=".25" stroke-width="6"/>
+    <path d="M92 74H74v22" stroke-width="6"/><path d="M48 50h32M48 64h22" stroke-width="6"/>''')
+icon('plume-centre', '#22d3ee', '#4f46e5', '''    <rect x="30" y="34" width="68" height="26" rx="13" stroke-width="6"/>
+    <circle cx="84" cy="47" r="7" fill="#fff" stroke="none"/>
+    <rect x="30" y="70" width="68" height="26" rx="13" stroke-width="6"/>
+    <circle cx="44" cy="83" r="7" fill="#fff" stroke="none"/>''')
+icon('plume-presse-papiers', '#a855f7', '#1d4ed8', '''    <rect x="36" y="38" width="56" height="60" rx="8" fill="#fff" fill-opacity=".16" stroke-width="6"/>
+    <path d="M52 38v-6h24v6" stroke-width="7"/><path d="M50 58h28M50 71h28M50 84h16" stroke-width="6"/>''')
+icon('plume-emojis', '#fbbf24', '#f97316', '''    <circle cx="64" cy="64" r="32" fill="#fff" fill-opacity=".2" stroke-width="6"/>
+    <path d="M53 55h0M75 55h0" stroke-width="9"/><path d="M50 73c7 11 21 11 28 0" stroke-width="6"/>''')
+icon('plume-ouvrir', '#10b981', '#1e40af', '''    <path d="M36 50l28-14 28 14v30L64 94 36 80z" fill="#fff" fill-opacity=".16" stroke-width="6"/>
+    <path d="M36 50l28 14 28-14M64 64v30" stroke-width="6"/>''')
 print(len(os.listdir(OUT)), 'icônes')

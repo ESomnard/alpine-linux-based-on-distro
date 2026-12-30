@@ -1,0 +1,97 @@
+#!/bin/sh
+# Plume (Void) — touches spéciales du clavier, avec un repère en bas de l'écran (lancé par sway).
+#   plume-touches son + | - | muet                        volume
+#   plume-touches micro                                   micro coupé ou remis
+#   plume-touches lumiere + | -                           luminosité de l'écran
+#   plume-touches clavier + | - | bascule                 clavier éclairé
+#   plume-touches lecture | suivant | precedent | stop    musique et vidéos, quelle que soit l'appli
+#   plume-touches pave [on | off]                         pavé tactile coupé ou remis
+#   plume-touches radio [wlan | bluetooth]                après la touche « mode avion » : montre le résultat
+set -u
+
+montrer() { # montrer TEXTE [NIVEAU de 0 à 100] : remplace le repère d'avant (réglé dans plume-notifications)
+	notify-send -a plume-touches -t 1500 -h string:x-canonical-private-synchronous:plume-touches ${2:+-h "int:value:$2"} -- "$1"
+}
+
+son() {
+	S=@DEFAULT_AUDIO_SINK@
+	case "${1:-}" in
+	+) wpctl set-mute $S 0; wpctl set-volume -l 1.0 $S 5%+ ;;
+	-) wpctl set-volume $S 5%- ;;
+	muet) wpctl set-mute $S toggle ;;
+	esac 2>/dev/null
+	v=$(wpctl get-volume $S 2>/dev/null) || { montrer "Aucune sortie son"; return; }
+	n=$(echo "$v" | awk '{ printf "%d", $2 * 100 + 0.5 }')
+	case "$v" in *MUTED*) montrer "Son coupé" 0 ;; *) montrer "Volume  $n %" "$n" ;; esac
+}
+
+micro() {
+	wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle 2>/dev/null
+	v=$(wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null) || { montrer "Aucun micro"; return; }
+	case "$v" in *MUTED*) montrer "Micro coupé" ;; *) montrer "Micro activé" ;; esac
+}
+
+lumiere() {
+	max=$(brightnessctl -c backlight m 2>/dev/null) || { montrer "La luminosité de cet écran se règle avec ses boutons"; return; }
+	brightnessctl -q -c backlight -n$((max / 100 + 1)) set "5%$1"   # jamais tout noir
+	n=$(brightnessctl -c backlight -m | cut -d, -f4)
+	montrer "Luminosité  ${n%\%} %" "${n%\%}"
+}
+
+clavier() {
+	d=$(ls "${PLUME_LEDS:-/sys/class/leds}" 2>/dev/null | grep -m1 kbd_backlight) || { montrer "Ce clavier n'est pas éclairé"; return; }
+	max=$(brightnessctl -d "$d" m); v=$(brightnessctl -d "$d" g); pas=$(((max + 3) / 4))
+	case "$1" in
+	+) v=$((v + pas > max ? max : v + pas)) ;;
+	-) v=$((v > pas ? v - pas : 0)) ;;
+	*) v=$((v > 0 ? 0 : max)) ;;
+	esac
+	brightnessctl -q -d "$d" set "$v"
+	montrer "Clavier éclairé  $((v * 100 / max)) %" $((v * 100 / max))
+}
+
+lecteur() {
+	playerctl -s status >/dev/null || { montrer "Aucune musique ni vidéo ouverte"; return; }
+	playerctl -s "$1"
+	sleep 0.4   # l'appli change de titre
+	t=$(playerctl -s metadata -f '{{status}}|{{title}}|{{artist}}')
+	case "$t" in Playing*) signe="▶" ;; *) signe="❚❚" ;; esac
+	t=${t#*|}; titre=${t%|*}; artiste=${t##*|}
+	montrer "$signe  ${titre:-Lecture}${artiste:+ — $artiste}"
+}
+
+pave() {
+	case "${1:-}" in on) e=enabled ;; off) e=disabled ;; *) e="toggle enabled disabled" ;; esac
+	swaymsg -q "input type:touchpad events $e"
+	case "$(swaymsg -t get_inputs -r | jq -r 'first(.[] | select(.type == "touchpad") | .libinput.send_events) // ""')" in
+	enabled) montrer "Pavé tactile activé" ;;
+	disabled) montrer "Pavé tactile coupé" ;;
+	*) montrer "Aucun pavé tactile" ;;
+	esac
+}
+
+# le noyau coupe ou remet lui-même les radios quand on appuie sur la touche : on montre où on en est
+radio() {
+	sleep 0.6
+	allume=0
+	for r in "${PLUME_RADIOS:-/sys/class/rfkill}"/rfkill*; do
+		[ -r "$r/type" ] || { montrer "Ni wifi ni Bluetooth sur ce PC"; return; }
+		[ -z "${1:-}" ] || [ "$(cat "$r/type")" = "$1" ] || continue
+		[ "$(cat "$r/soft")$(cat "$r/hard")" != 00 ] || allume=1
+	done
+	case "${1:-}$allume" in
+	wlan1) montrer "Wifi activé" ;; wlan0) montrer "Wifi coupé" ;;
+	bluetooth1) montrer "Bluetooth activé" ;; bluetooth0) montrer "Bluetooth coupé" ;;
+	1) montrer "Mode avion désactivé" ;; 0) montrer "Mode avion activé" ;;
+	esac
+}
+
+case "${1:-}" in
+son | micro | pave | radio) "$@" ;;
+lumiere | clavier) "$1" "${2:-+}" ;;
+lecture) lecteur play-pause ;;
+suivant) lecteur next ;;
+precedent) lecteur previous ;;
+stop) lecteur stop ;;
+*) sed -n '2,/^set/{/^#/s/^# \{0,1\}//p}' "$0" >&2; exit 2 ;;
+esac

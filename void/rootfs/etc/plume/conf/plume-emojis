@@ -1,0 +1,15 @@
+#!/bin/sh
+# Plume (Void) — choisir un émoji (Super + ; ou Super + .) : tape son nom en français, Entrée l'écrit.
+# Il est aussi copié. Les derniers utilisés viennent en premier.
+set -u
+LISTE="${PLUME_EMOJIS:-/usr/share/plume/emojis.txt}"
+REC="${XDG_CACHE_HOME:-$HOME/.cache}/plume/emojis"
+[ -r "$LISTE" ] || { echo "Liste absente : $LISTE" >&2; exit 1; }
+mkdir -p "$(dirname "$REC")"
+touch "$REC"
+choix=$(awk '!vu[$0]++' "$REC" "$LISTE" | fuzzel --dmenu --prompt "Émoji › " --lines 12 --width 48) || exit 0
+[ -n "$choix" ] || exit 0
+{ printf '%s\n' "$choix"; grep -vxF -- "$choix" "$REC"; } | head -24 > "$REC.tmp" && mv "$REC.tmp" "$REC"
+e=${choix%% *}
+printf '%s' "$e" | wl-copy
+exec plume-presse-papiers --coller   # collé, pas tapé : certains émojis sont faits de plusieurs caractères

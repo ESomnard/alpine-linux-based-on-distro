@@ -10,7 +10,11 @@ PORTS=/etc/nftables.d/plume-ports.nft
 
 # service « nftables » : runit sur Plume Void, OpenRC sur Plume Alpine
 if [ -d /var/db/xbps ]; then
-	svc_actif() { sv status nftables 2>/dev/null | grep -q '^run:'; }
+	# sans sudo, « sv status » est refusé : le service activé et la table chargée suffisent à répondre
+	svc_actif() {
+		if [ "$(id -u)" -eq 0 ]; then sv status nftables 2>/dev/null | grep -q '^run:'
+		else [ -e /var/service/nftables ] && grep -q '^nf_tables ' /proc/modules; fi
+	}
 	svc_stop() { sv down nftables >/dev/null 2>&1; rm -f /var/service/nftables; }
 	svc_start() { ln -sf /etc/sv/nftables /var/service/nftables; sleep 1; sv up nftables >/dev/null 2>&1; }
 	svc_reload() { nft -f /etc/nftables.nft; }

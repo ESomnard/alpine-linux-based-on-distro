@@ -13,7 +13,8 @@ echo "==> Outils de compilation"
 xbps-install -Syu xbps >/dev/null 2>&1 || true
 xbps-install -Sy gcc make pkg-config wayland-devel wayland-protocols cairo-devel pango-devel \
 	libxkbcommon-devel gtk+3-devel pam-devel libvterm-devel librsvg-devel gdk-pixbuf-devel dejavu-fonts-ttf \
-	openssl openssl-devel qrencode-devel curl unzip SDL2-devel libjpeg-turbo-devel libglvnd-devel >/dev/null
+	openssl openssl-devel qrencode-devel curl unzip SDL2-devel libjpeg-turbo-devel libglvnd-devel \
+	python3 cldr-emoji-annotation unicode-emoji >/dev/null
 
 # clé de signature Void (créée une seule fois, gardée dans cles/, jamais publiée)
 KEY=$W/cles/plume-void.pem
@@ -42,7 +43,7 @@ paquet() {
 	finir "$nom" "$desc" "$dep" "$arch"
 }
 # ouverts depuis l'appli Paramètres (et la barre), cachés de la grille des applis
-REGLAGES="plume-wifi plume-son plume-bluetooth plume-fonds plume-ecrans plume-nuit plume-veille plume-batterie plume-vpn plume-accessibilite plume-raccourcis plume-notifications plume-sauvegarde plume-retour"
+REGLAGES="plume-wifi plume-son plume-bluetooth plume-fonds plume-ecrans plume-nuit plume-veille plume-batterie plume-vpn plume-accessibilite plume-raccourcis plume-notifications plume-sauvegarde plume-retour"  # (plume-systeme, plume-centre : NoDisplay dans leur .desktop)
 finir() {
 	nom=$1 desc=$2 dep=$3 arch=$4
 	# logos Plume (void/icones, paquet plume-icones) à la place des icônes génériques
@@ -68,12 +69,13 @@ grep -q 'VOID LINUX' /tmp/b/wall.c || { echo "ÉCHEC : texte du fond introuvable
 make -s -C /tmp/b clean >/dev/null 2>&1 || true
 make -s -C /tmp/b >/dev/null && make -s -C /tmp/b install DESTDIR="$D" PREFIX=/usr >/dev/null
 printf '# PAM de l écran de verrouillage plume-hud (comme swaylock)\nauth include system-auth\n' > "$D/etc/pam.d/plume-hud"
+printf '# déverrouiller d un doigt (enregistré dans Paramètres > Comptes), en même temps que le mot de passe\nauth required pam_fprintd.so max-tries=1 timeout=30\n' > "$D/etc/pam.d/plume-hud-empreinte"
 mkdir -p "$D/usr/share/plume" && "$D/usr/bin/plume-wall" "$D/usr/share/plume/wallpaper.png" 2560 1440
-finir plume-hud "Écran de connexion et de verrouillage HUD" "$RT pam>=0 greetd>=0 cage>=0" $ARCH
+finir plume-hud "Écran de connexion et de verrouillage HUD" "$RT pam>=0 greetd>=0 cage>=0 fprintd>=0" $ARCH
 
 paquet plume-shell shell "Barre et dock HUD (sway)" "$RT librsvg>=0"
 paquet plume-parametres void/parametres "Paramètres : tous les réglages de Plume au même endroit" "$RT librsvg>=0"
-paquet plume-capture void/capture "Outil Capture d'écran : zone, fenêtre, écran, forme libre, vidéo (Impr écran)" "$RT grim>=0 wf-recorder>=0 wl-clipboard>=0 jq>=0 libnotify>=0 sway>=0"
+paquet plume-capture void/capture "Outil Capture d'écran : zone, fenêtre, écran, forme libre, vidéo, texte d'une image (Impr écran)" "$RT grim>=0 wf-recorder>=0 wl-clipboard>=0 jq>=0 libnotify>=0 sway>=0 tesseract-ocr>=0 tesseract-ocr-fra>=0"
 EXTRA='install -m755 /tmp/b/INSTALL "$D/INSTALL"'
 paquet plume-transfert void/transfert "Plume Transfert : envoyer de très gros fichiers entre le PC et le téléphone (reprise, chiffré)" "$RT libssl3>=0 libqrencode>=0 xdg-user-dirs>=0"
 EXTRA='install -m755 /tmp/b/INSTALL "$D/INSTALL"'
@@ -83,12 +85,18 @@ paquet plume-ecrire void/ecrire "Plume Écrire : traitement de texte (documents 
 # Plume DS : pas dans plume-bureau, s'installe depuis la Logithèque (cœurs d'émulation téléchargés au premier lancement)
 paquet plume-ds void/ds "Plume DS : jeux DS et 3DS, l'écran du bas et les boutons sur le téléphone Android (Bluetooth)" "SDL2>=0 libjpeg-turbo>=0 librsvg>=0 cairo>=0 libglvnd>=0 python3-dbus>=0 python3-gobject>=0 zenity>=0 bluez>=0"
 paquet plume-taches void/taches "Gestionnaire des tâches : applications, processus, performances (Ctrl+Maj+Échap)" "$RT jq>=0 sway>=0"
+# réglages du système + tout ce que les autres systèmes ont d'office (sessions, mots de passe des applis,
+# archives, miniatures, disques Windows, téléphones…) : en dépendances, pour que les PC déjà installés
+# les reçoivent aussi avec plume-maj
+paquet plume-systeme void/systeme "Réglages du système : comptes, applis par défaut, démarrage, stockage, clavier, souris, pare-feu, à propos" "python3>=0 python3-gobject>=0 gtk+3>=0 sudo>=0 pciutils>=0 elogind>=0 mate-polkit>=0 gnome-keyring>=0 libsecret>=0 socklog-void>=0 earlyoom>=0 noto-fonts-emoji>=0 libheif-pixbuf-loader>=0 webp-pixbuf-loader>=0 ffmpegthumbnailer>=0 ntfs-3g>=0 exfatprogs>=0 gvfs-smb>=0 gvfs-mtp>=0 gvfs-afc>=0 gnome-disk-utility>=0 xarchiver>=0 7zip>=0 unzip>=0 zip>=0 fuse>=0" noarch
+paquet plume-accessoires void/accessoires "Calculatrice, Horloge (alarmes, minuteur, chronomètre) et Notes" "python3>=0 python3-gobject>=0 gtk+3>=0 gtksourceview4>=0 pipewire>=0 plume-systeme>=0" noarch
+paquet plume-centre void/centre "Centre de contrôle : réglages rapides, volume, calendrier, notifications" "python3>=0 python3-gobject>=0 gtk+3>=0 gtk-layer-shell>=0 mako>=0 brightnessctl>=0 plume-systeme>=0" noarch
 paquet plume-alimentation void/alimentation "Écran Éteindre, Redémarrer, Veille, Déconnexion, Verrouiller" "$RT"
 paquet plume-icones-bureau void/bureau "Fichiers du Bureau sur le bureau (ouvrir, renommer, corbeille…)" "$RT librsvg>=0 gdk-pixbuf>=0 xdg-utils>=0 wl-clipboard>=0"
 paquet plume-term term "Terminal HUD et poste de pilotage" "$RT libvterm>=0"
-paquet plume-lanceur lanceur "Toutes les applications, en grille" "$RT librsvg>=0"
+paquet plume-lanceur lanceur "Toutes les applications, en grille" "$RT librsvg>=0 wl-clipboard>=0 xdg-utils>=0"
 paquet plume-fonds fonds "Apparence : fond d'écran et couleur du thème" "$RT gdk-pixbuf>=0 dejavu-fonts-ttf>=0"
-paquet plume-wifi wifi "Panneau wifi HUD (iwd)" "$RT iwd>=0"
+paquet plume-wifi wifi "Panneau wifi HUD (iwd)" "$RT iwd>=0 wireless-regdb>=0"
 paquet plume-son son "Panneau son HUD (PipeWire)" "$RT wireplumber>=0"
 paquet plume-bluetooth bluetooth "Panneau Bluetooth HUD (bluez)" "$RT bluez>=0"
 # catalogue de la Logithèque : noms des paquets Void
@@ -99,15 +107,20 @@ paquet plume-pastilles-gtk void/pastilles-gtk "Pastilles de fenêtre Plume dans 
 
 # scripts Plume : communs, remplacés par leur version Void quand elle existe
 rm -rf "$D" && mkdir -p "$D/usr/bin"
-for f in plume-maj plume-parefeu plume-theme plume-emulation plume-jeux plume-manette plume-ecrans plume-pilotes plume-vpn plume-batterie plume-nuit plume-veille plume-portail plume-retour plume-sauvegarde plume-accessibilite plume-raccourcis plume-notifications plume-corbeille plume-aimant plume-heure plume-bienvenue plume-rapport plume-dev plume-linux plume-menu plume-bar plume-terminal plume-greeter plume-secureboot; do
+for f in plume-maj plume-parefeu plume-theme plume-emulation plume-jeux plume-manette plume-ecrans plume-pilotes plume-vpn plume-batterie plume-nuit plume-veille plume-portail plume-retour plume-sauvegarde plume-accessibilite plume-raccourcis plume-notifications plume-presse-papiers plume-emojis plume-ouvrir plume-touches plume-partage plume-veille-prolongee plume-entretien plume-corbeille plume-aimant plume-heure plume-bienvenue plume-rapport plume-dev plume-linux plume-menu plume-bar plume-terminal plume-greeter plume-secureboot; do
 	src=$W/rootfs/etc/plume/conf/$f
 	[ -f "$W/void/rootfs/etc/plume/conf/$f" ] && src=$W/void/rootfs/etc/plume/conf/$f
 	install -m755 "$src" "$D/usr/bin/$f"
 done
-for d in plume-ecrans plume-vpn plume-batterie plume-nuit plume-veille plume-sauvegarde plume-accessibilite plume-retour plume-raccourcis plume-term plume-pilotage plume-notifications plume-bienvenue plume-rapport plume-dev; do
+for d in plume-ecrans plume-vpn plume-batterie plume-nuit plume-veille plume-sauvegarde plume-accessibilite plume-retour plume-raccourcis plume-term plume-pilotage plume-notifications plume-bienvenue plume-rapport plume-dev plume-presse-papiers plume-emojis plume-ouvrir; do
 	install -Dm644 "$W/void/$d.desktop" "$D/usr/share/applications/$d.desktop"
 done
-finir plume-outils "Scripts Plume : mises à jour, pare-feu, thème, écrans, jeux, manettes, émulation, lanceurs" "nftables>=0 sudo>=0 jq>=0 python3-gobject>=0 gtk-layer-shell>=0" noarch
+# verrouille l'écran avant toute mise en veille
+install -Dm755 "$W/rootfs/etc/plume/conf/plume-verrou-veille" "$D/etc/zzz.d/suspend/10-plume-verrou"
+mkdir -p "$D/usr/share/plume" && python3 "$W/void/accessoires/emojis.py" "$D/usr/share/plume/emojis.txt" || { echo "ÉCHEC : liste des émojis" >&2; exit 1; }
+# mpv répond aux touches lecture / pause (greffon MPRIS, à charger soi-même sous Void)
+mkdir -p "$D/etc/mpv/scripts" && ln -s /usr/lib/mpv-mpris/mpris.so "$D/etc/mpv/scripts/mpris.so"
+finir plume-outils "Scripts Plume : mises à jour, pare-feu, thème, écrans, jeux, manettes, émulation, lanceurs" "nftables>=0 sudo>=0 jq>=0 python3-gobject>=0 gtk-layer-shell>=0 cliphist>=0 wl-clipboard>=0 wtype>=0 fuzzel>=0 dnsmasq>=0 qrencode>=0 brightnessctl>=0 libnotify>=0 playerctl>=0 mpv-mpris>=0 wl-mirror>=0 smartmontools>=0 plume-systeme>=0" noarch
 
 # police JetBrains Mono (terminal, barre, HUD) : absente des dépôts Void
 rm -rf "$D" && mkdir -p "$D/usr/share/fonts/TTF" /tmp/jb
@@ -131,18 +144,25 @@ R=$W/void/rootfs
 cd "$R"
 for f in etc/plume/dock.conf etc/sway/config.d/*.conf etc/modprobe.d/plume-*.conf etc/dracut.conf.d/plume-*.conf \
 	etc/profile.d/plume-void.sh etc/xbps.d/*.conf etc/apparmor.d/plume-* etc/apparmor.d/abstractions/plume-* \
-	etc/xdg/xdg-desktop-portal-wlr/config etc/xdg/xdg-desktop-portal/sway-portals.conf usr/lib/plume/* etc/plume/bin/apt etc/plume/projets.conf; do
+	etc/xdg/xdg-desktop-portal-wlr/config etc/xdg/xdg-desktop-portal/sway-portals.conf usr/lib/plume/* usr/share/plume/udiskie.yml etc/plume/bin/apt etc/plume/projets.conf \
+	etc/xdg/mimeapps.list etc/udisks2/mount_options.conf etc/elogind/logind.conf.d/plume.conf etc/polkit-1/rules.d/50-plume-*.rules etc/udev/rules.d/90-plume-*.rules etc/sudoers.d/plume-seance etc/sv/plume-entretien/run etc/runit/core-services/90-plume-*.sh; do
 	[ -f "$R/$f" ] || continue
 	install -Dm644 "$R/$f" "$D/$f"
 done
 cd /
-chmod 755 "$D"/usr/lib/plume/* "$D"/etc/plume/bin/apt
+chmod 755 "$D"/usr/lib/plume/* "$D"/etc/plume/bin/apt "$D"/etc/sv/plume-entretien/run
+chmod 440 "$D/etc/sudoers.d/plume-seance"
+ln -s /run/runit/supervise.plume-entretien "$D/etc/sv/plume-entretien/supervise"
+python3 "$W/void/reglages/udiskie-fr.py" "$D/usr/share/plume/locale" || { echo "ÉCHEC : messages des clés USB" >&2; exit 1; }
 install -m755 "$W/void/reglages/INSTALL" "$D/INSTALL"
 finir plume-reglages "Réglages de Plume (dock, sway, portables NVIDIA, AppArmor), mis à jour avec le système" "" noarch
 
 rm -rf "$D" && mkdir -p "$D"
+install -m755 "$W/void/bureau-INSTALL" "$D/INSTALL"
+# Liberation, Carlito, Caladea : mêmes largeurs qu'Arial, Times, Courier, Calibri et Cambria, pour que
+# les documents Word et Excel gardent leur mise en page
 finir plume-bureau "Bureau Plume complet (composants HUD)" \
-	"plume-hud>=0 plume-parametres>=0 plume-taches>=0 plume-capture>=0 plume-convert>=0 plume-ecrire>=0 plume-transfert>=0 plume-connect>=0 plume-reglages>=0 plume-alimentation>=0 plume-icones>=0 plume-icones-bureau>=0 plume-shell>=0 plume-term>=0 plume-lanceur>=0 plume-fonds>=0 plume-wifi>=0 plume-son>=0 plume-bluetooth>=0 plume-logitheque>=0 plume-pastilles-gtk>=0 plume-outils>=0 font-jetbrains-mono>=0" noarch
+	"plume-hud>=0 plume-parametres>=0 plume-systeme>=0 plume-accessoires>=0 plume-centre>=0 plume-taches>=0 plume-capture>=0 plume-convert>=0 plume-ecrire>=0 plume-transfert>=0 plume-connect>=0 plume-reglages>=0 plume-alimentation>=0 plume-icones>=0 plume-icones-bureau>=0 plume-shell>=0 plume-term>=0 plume-lanceur>=0 plume-fonds>=0 plume-wifi>=0 plume-son>=0 plume-bluetooth>=0 plume-logitheque>=0 plume-pastilles-gtk>=0 plume-outils>=0 font-jetbrains-mono>=0 liberation-fonts-ttf>=0 font-crosextra-carlito-ttf>=0 font-crosextra-caladea-ttf>=0" noarch
 
 echo "==> Index et signature"
 cd "$OUT"

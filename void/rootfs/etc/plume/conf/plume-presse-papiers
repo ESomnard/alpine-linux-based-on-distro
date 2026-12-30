@@ -1,0 +1,74 @@
+#!/bin/sh
+# Plume (Void) — historique du presse-papiers (Super + V, comme sous Windows) : textes et images copiés
+# (100 au plus, 5 Mo chacun : limite de cliphist).
+#   plume-presse-papiers               choisir : c'est recopié, puis collé dans la fenêtre active
+#   plume-presse-papiers --vider       tout oublier
+#   plume-presse-papiers --surveiller  (lancé par sway) note ce qui est copié
+# Gardé en mémoire vive seulement : effacé à la fermeture de la session. Ce que les gestionnaires de
+# mots de passe marquent « secret » n'est pas noté.
+set -u
+R="${XDG_RUNTIME_DIR:-/tmp}"
+DB="$R/plume-presse-papiers.db"
+VIG="$R/plume-presse-papiers"
+umask 077
+hist() { cliphist -db-path "$DB" -max-items 100 "$@"; }
+
+coller() {
+	sleep 0.2   # le temps que la liste se ferme et que la fenêtre reprenne le clavier
+	case "$(swaymsg -t get_tree 2>/dev/null | jq -r 'first(.. | objects | select(.focused == true) | .app_id // .window_properties.class) // empty')" in
+	plume-term | plume-pilotage | foot*) wtype -M ctrl -M shift v -m shift -m ctrl ;;   # terminaux : Ctrl + Maj + V
+	"") ;;
+	*) wtype -M ctrl v -m ctrl ;;
+	esac
+}
+
+case "${1:-}" in
+--surveiller)
+	exec 9> "$R/plume-presse-papiers.verrou"
+	flock -n 9 || exit 0   # (gardé par wl-paste : un seul surveillant)
+	# /dev/null : wl-paste déduit le type voulu du nom de sa sortie ; un journal « .log », et il ignorerait les images
+	exec wl-paste --watch cliphist -db-path "$DB" -max-items 100 store > /dev/null 2>&1 ;;
+--coller) coller; exit 0 ;;   # (plume-emojis)
+--vider)
+	rm -rf "$DB" "$VIG"
+	notify-send -a Plume "Presse-papiers" "Historique effacé." 2>/dev/null
+	exit 0 ;;
+"") ;;
+*) echo "Usage : plume-presse-papiers [--vider]" >&2; exit 2 ;;
+esac
+
+L=$(hist list 2>/dev/null)
+if [ -z "$L" ]; then
+	notify-send -a Plume "Presse-papiers" "Rien n'a encore été copié." 2>/dev/null
+	exit 0
+fi
+mkdir -p "$VIG"
+for f in "$VIG"/*.png; do   # miniatures des images sorties de l'historique
+	id=${f##*/}; printf '%s\n' "$L" | grep -q "^${id%.png}$(printf '\t')" || rm -f "$f"
+done
+N=$(printf '%s\n' "$L" | wc -l)
+case "$L" in   # une image dans la liste : montrer les miniatures (le lanceur de Plume est réglé sans icônes)
+*"[[ binary data "*) set -- --override=icons-enabled=yes --line-height=32 ;;
+esac
+i=$(printf '%s\n' "$L" | {
+	while IFS="$(printf '\t')" read -r id apercu; do
+		case "$apercu" in
+		"[[ binary data "*" png "* | "[[ binary data "*" jpg "* | "[[ binary data "*" jpeg "*)
+			[ -s "$VIG/$id.png" ] || printf '%s\t' "$id" | hist decode > "$VIG/$id.png" 2>/dev/null
+			d=${apercu#"[[ binary data "}
+			printf 'Image  %s\0icon\037%s\n' "${d%" ]]"}" "$VIG/$id.png" ;;
+		*) printf '%s\n' "$apercu" ;;
+		esac
+	done
+	echo "🗑  Tout effacer"
+} | fuzzel --dmenu --index --prompt "Coller › " --lines 12 --width 70 "$@") || exit 0
+case "$i" in '' | *[!0-9]*) exit 0 ;; esac
+[ "$i" -lt "$N" ] || exec "$0" --vider
+c=$(printf '%s\n' "$L" | sed -n "$((i + 1))p")
+case "$c" in   # type donné pour une image : wl-copy le devine mal sans l'outil « file »
+*"[[ binary data "*" png "*) set -- --type image/png ;;
+*"[[ binary data "*" jpg "* | *"[[ binary data "*" jpeg "*) set -- --type image/jpeg ;;
+*) set -- ;;
+esac
+printf '%s\n' "$c" | hist decode | wl-copy "$@" || exit 1
+coller

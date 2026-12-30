@@ -1,6 +1,9 @@
 #!/bin/sh
 # Plume (Void) — notifications reçues depuis l'ouverture de la session.
 #   plume-notifications              la liste (clic sur l'heure dans la barre)
+#                                    (dans le centre de contrôle, plume-centre, s'il est installé)
+#   plume-notifications --silence [on | off]   ne pas déranger : gardées, mais pas affichées
+#                                    (sauf les urgentes) ; sans rien : bascule
 #   plume-notifications --preparer   au début de la session : garder 100 notifications en mémoire
 #                                    et cacher l'avertissement d'ibus sous Wayland (sans gravité)
 set -u
@@ -22,10 +25,32 @@ if [ "${1:-}" = --preparer ]; then
 			echo "invisible=1"
 		} > "$C.plume" && mv "$C.plume" "$C"
 	fi
+	# ne pas déranger (mode « silence » de mako) ; les notifications urgentes passent quand même
+	if ! grep -qF '[mode=silence]' "$C"; then
+		printf '\n%s : ne pas déranger\n[mode=silence]\ninvisible=1\n[mode=silence urgency=critical]\ninvisible=0\n' "$MARQUE" >> "$C"
+	fi
+	# repère des touches volume, luminosité, lecture… (plume-touches) : en bas, au milieu, jamais dans l'historique
+	if ! grep -qF '[app-name=plume-touches]' "$C"; then
+		printf '\n%s : repère des touches volume, luminosité…\n[app-name=plume-touches]\nanchor=bottom-center\nlayer=overlay\nouter-margin=0,0,24\nwidth=340\nhistory=0\ntext-alignment=center\nformat=<b>%%s</b>\n[mode=silence app-name=plume-touches]\ninvisible=0\n' "$MARQUE" >> "$C"
+	fi
 	# mako lit sa configuration au démarrage : on la lui fait relire (quand il est prêt)
 	for i in 1 2 3 4 5 6 7 8 9 10; do makoctl reload 2>/dev/null && break; sleep 1; done
 	exit 0
 fi
+
+if [ "${1:-}" = --silence ]; then
+	actif=off
+	makoctl mode 2>/dev/null | grep -qx silence && actif=on
+	case "${2:-}" in
+	on | off) vers=$2 ;;
+	"") [ "$actif" = on ] && vers=off || vers=on ;;
+	*) echo "Usage : plume-notifications --silence [on | off]" >&2; exit 2 ;;
+	esac
+	if [ "$vers" = on ]; then makoctl mode -a silence >/dev/null
+	else makoctl mode -r silence >/dev/null; notify-send -a Plume -t 2500 "Notifications" "Elles s'affichent à nouveau."; fi
+	exit 0
+fi
+[ -z "${1:-}" ] && command -v plume-centre >/dev/null && exec plume-centre
 
 command -v makoctl >/dev/null || { echo "mako n'est pas installé" >&2; exit 1; }
 TITRE="Notifications"

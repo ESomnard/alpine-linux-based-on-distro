@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Horloge
+Comment=Alarmes, minuteur, chronomètre, heure dans le monde
+Exec=plume-horloge
+Icon=plume-horloge
+Terminal=false
+Categories=Utility;Clock;
+Keywords=alarme;réveil;minuteur;chronomètre;heure;monde;

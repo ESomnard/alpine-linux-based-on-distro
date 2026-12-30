@@ -4,7 +4,7 @@
 sudo opendoas dbus seatd iwd openresolv dhcpcd chrony wget curl net-tools
 zramen              # swap compressé en RAM
 brightnessctl
-cryptsetup grub grub-x86_64-efi efibootmgr dosfstools e2fsprogs gptfdisk   # installateur (LUKS2, BIOS + UEFI)
+cryptsetup grub grub-x86_64-efi efibootmgr dosfstools e2fsprogs gptfdisk os-prober   # installateur (LUKS2, BIOS + UEFI, à côté de Windows)
 # --- Bureau Wayland ---
 sway swaybg swayidle swaylock
 greetd cage         # écran de connexion : greetd lance plume-hud dans cage
@@ -37,8 +37,21 @@ wireguard-tools openvpn openconnect vpnc-scripts
 wlsunset yad
 # sauvegarde ; accessibilité (lecteur d'écran Orca en français, clavier à l'écran)
 rsync orca speech-dispatcher espeak-ng at-spi2-core wvkbd
+# sessions (elogind) : sans lui, les applis ne peuvent pas demander le mot de passe administrateur ;
+# agent polkit (cette demande), trousseau de mots de passe des applis
+elogind mate-polkit gnome-keyring libsecret
+# empreinte digitale (déverrouiller l'écran) ; santé des disques ; texte d'une image (Capture)
+fprintd smartmontools tesseract-ocr tesseract-ocr-fra
+# journal du système (/var/log/socklog), protection quand la mémoire est pleine
+socklog-void earlyoom
+# émojis en couleur ; photos iPhone (HEIC) et WebP ; miniatures des vidéos
+noto-fonts-emoji libheif-pixbuf-loader webp-pixbuf-loader ffmpegthumbnailer
+# disques Windows (NTFS, exFAT), dossiers partagés Windows, téléphones en USB ; formater (Disques)
+ntfs-3g exfatprogs gvfs-smb gvfs-mtp gvfs-afc gnome-disk-utility
+# archives ; AppImage ; historique du presse-papiers
+xarchiver 7zip unzip zip fuse cliphist wtype pciutils wl-mirror
 # --- Applications du quotidien ---
-firefox firefox-i18n-fr mpv imv zathura zathura-pdf-mupdf pcmanfm micro
+firefox firefox-i18n-fr mpv mpv-mpris playerctl imv zathura zathura-pdf-mupdf pcmanfm micro
 python3-gobject gtk-layer-shell   # plume-aimant : fenêtres aimantées aux bords
 # --- Plume (dépôt .xbps Plume) ---
 plume-bureau

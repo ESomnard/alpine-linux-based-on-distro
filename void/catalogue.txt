@@ -10,6 +10,7 @@ Plume Connect | Plume | plume-connect | | | Le téléphone Android relié au PC 
 Plume Convert | Plume | plume-convert | | | Convertir documents, tableurs, PDF, images, sons et vidéos ; textes en audio
 Plume Écrire | Plume | plume-ecrire | | | Traitement de texte (documents ODT)
 Plume Capture | Plume | plume-capture | | | Capture d'écran : zone, fenêtre, écran, forme libre, vidéo
+Accessoires Plume | Plume | plume-accessoires | | | Calculatrice, Horloge (alarmes, minuteur, chronomètre) et Notes
 Gestionnaire des tâches | Plume | plume-taches | | | Applications, processus et performances (Ctrl+Maj+Échap)
 Plume DS | Plume | plume-ds | | | Jeux DS et 3DS : l'écran du bas et les boutons sur le téléphone Android
 
@@ -26,12 +27,15 @@ Signal | Internet | | org.signal.Signal | | Messagerie chiffrée de bout en bout
 Fractal | Internet | fractal | org.gnome.Fractal | | Messagerie Matrix décentralisée
 NewsFlash | Internet | newsflash | io.gitlab.news_flash.NewsFlash | | Lecteur de flux RSS
 Remmina | Internet | remmina | org.remmina.Remmina | | Bureau à distance (RDP, VNC, SSH)
+Nextcloud | Internet | nextcloud-client | com.nextcloud.desktopclient.nextcloud | | Dossier synchronisé avec ton cloud Nextcloud (comme OneDrive ou iCloud)
 
 # --- Bureautique ---
 LibreOffice | Bureautique | libreoffice | org.libreoffice.LibreOffice | | Suite bureautique : texte, tableur, présentations
 AbiWord | Bureautique | abiword | com.abisource.AbiWord | | Traitement de texte léger
 Gnumeric | Bureautique | gnumeric | org.gnome.Gnumeric | | Tableur rapide et précis
 Xournal++ | Bureautique | xournalpp | com.github.xournalpp.xournalpp | | Prise de notes manuscrites et annotation de PDF
+Agenda | Bureautique | gnome-calendar | org.gnome.Calendar | | Calendrier et rendez-vous
+Contacts | Bureautique | gnome-contacts | org.gnome.Contacts | | Carnet d'adresses
 Foliate | Bureautique | foliate | com.github.johnfactotum.Foliate | | Lecteur de livres numériques (EPUB)
 Calibre | Bureautique | | com.calibre_ebook.calibre | | Bibliothèque et convertisseur de livres numériques
 Text Editor | Bureautique | gnome-text-editor | org.gnome.TextEditor | | Éditeur de texte simple et moderne
@@ -39,6 +43,8 @@ Mousepad | Bureautique | mousepad | | | Éditeur de texte très léger
 
 # --- Multimédia ---
 VLC | Multimédia | vlc | org.videolan.VLC | | Lit toutes les vidéos et musiques
+Appareil photo | Multimédia | snapshot | org.gnome.Snapshot | | Photos et vidéos avec la webcam
+Dictaphone | Multimédia | gnome-sound-recorder | org.gnome.SoundRecorder | | Enregistrer ta voix
 Celluloid | Multimédia | celluloid | io.github.celluloid_player.Celluloid | | Lecteur vidéo simple basé sur mpv
 Audacity | Multimédia | audacity | org.audacityteam.Audacity | | Enregistrement et montage audio
 Kdenlive | Multimédia | kdenlive | org.kde.kdenlive | | Montage vidéo complet
@@ -56,6 +62,8 @@ Inkscape | Graphisme | inkscape | org.inkscape.Inkscape | | Dessin vectoriel (SV
 Krita | Graphisme | krita | org.kde.krita | | Peinture numérique
 Blender | Graphisme | blender | org.blender.Blender | | Modélisation 3D, animation et rendu
 darktable | Graphisme | darktable | org.darktable.Darktable | | Développement de photos RAW
+Shotwell | Graphisme | shotwell | org.gnome.Shotwell | | Ranger et retoucher tes photos, importer celles de l'appareil
+digiKam | Graphisme | digikam | org.kde.digikam | | Grande photothèque : visages, lieux, mots-clés
 
 # --- Jeux ---
 Steam | Jeux | | com.valvesoftware.Steam | | La plus grande boutique de jeux PC
@@ -91,12 +99,13 @@ Git | Développement | git | | | Gestion de versions
 Outils de compilation | Développement | base-devel | | | gcc, make et l'essentiel pour compiler
 Python 3 | Développement | python3 | | python3 | Langage de programmation Python
 Node.js | Développement | nodejs | | node | JavaScript côté serveur
-Distrobox | Développement | distrobox | | distrobox | Ubuntu, Debian, Fedora… dans un conteneur, avec leur gestionnaire de paquets
-Podman | Développement | podman | | | Conteneurs sans démon, compatible Docker
+Podman | Développement | podman | | podman | Conteneurs sans démon (Ubuntu, Debian, Fedora…), compatible Docker
 Docker | Développement | docker | | | Conteneurs
 
 # --- Utilitaires ---
 KeePassXC | Utilitaires | keepassxc | org.keepassxc.KeePassXC | | Gestionnaire de mots de passe
+Météo | Utilitaires | gnome-weather | org.gnome.Weather | | Prévisions pour tes villes
+Cartes | Utilitaires | gnome-maps | org.gnome.Maps | | Cartes et itinéraires (OpenStreetMap)
 Qalculate! | Utilitaires | qalculate-gtk | io.github.Qalculate | | Calculatrice puissante (unités, devises)
 Galculator | Utilitaires | galculator | | | Calculatrice scientifique légère
 Engrampa | Utilitaires | engrampa | | | Ouvre et crée des archives (zip, tar, 7z…)
@@ -110,6 +119,7 @@ Son (pavucontrol) | Système | pavucontrol | | | Réglage fin du son et des pér
 Bluetooth (blueman) | Système | blueman | | | Appareils Bluetooth
 Imprimantes | Système | system-config-printer | | | Ajouter et régler des imprimantes
 GParted | Système | gparted | | | Partitionner les disques
+Boxes | Système | | org.gnome.Boxes | | Machines virtuelles : Windows ou un autre Linux dans une fenêtre
 Disques | Système | gnome-disk-utility | | | Disques, clés USB et images disque
 Pilotes HP (HPLIP) | Système | hplip | | | Imprimantes et scanners HP anciens (les récents marchent sans pilote)
 Pilotes Epson | Système | epson-inkjet-printer-escpr | | | Imprimantes jet d'encre Epson

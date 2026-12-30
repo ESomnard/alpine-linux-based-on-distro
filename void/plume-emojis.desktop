@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Émojis
+Comment=Choisir un émoji (Super + ;)
+Exec=plume-emojis
+Icon=plume-emojis
+Terminal=false
+Categories=Utility;
+Keywords=emoji;smiley;caractères;symboles;

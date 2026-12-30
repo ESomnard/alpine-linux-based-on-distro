@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Réglages du système
+Comment=Comptes, applications par défaut, stockage, clavier, souris, pare-feu, à propos
+Exec=plume-systeme
+Icon=plume-systeme
+Terminal=false
+Categories=Settings;
+Keywords=compte;utilisateur;mot de passe;défaut;démarrage;stockage;disque;clavier;langue;souris;pavé tactile;pare-feu;à propos;nom;
+NoDisplay=true

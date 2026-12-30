@@ -1,0 +1,16 @@
+#!/bin/sh
+# Plume (Void) — lance une commande en administrateur depuis une fenêtre : sudo, avec le mot de
+# passe demandé dans une fenêtre Plume (gardé 5 min par sudo, jamais enregistré).
+#   plume-admin COMMANDE [ARGUMENTS…]
+[ $# -gt 0 ] || { echo "Usage : plume-admin COMMANDE [ARGUMENTS…]" >&2; exit 2; }
+[ "$(id -u)" -eq 0 ] && exec "$@"
+case " $(id -nG) " in
+*" wheel "*) ;;
+*)	echo "Ce compte n'est pas administrateur : demande à la personne qui gère ce PC." >&2
+	exit 126 ;;
+esac
+# chemin complet dans le message : on sait à quoi on donne son mot de passe
+PLUME_ADMIN_POUR=$(basename "$1")
+export PLUME_ADMIN_POUR
+export SUDO_ASKPASS="${PLUME_LIB:-/usr/lib/plume}/demander-mdp"
+exec sudo -A -- "$@"

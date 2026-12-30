@@ -64,9 +64,21 @@ sauvegarder() {
 	fi
 }
 
+# un disque annonce sa panne (vérifié chaque jour par plume-entretien) : le dire, une fois par session
+PREVENU=""
+panne() {
+	[ -z "$PREVENU" ] || return 0
+	m=$(awk -F '|' '$3 == "danger" { print $2; exit }' "${PLUME_DISQUES:-/var/lib/plume/disques}" 2>/dev/null) || return 0
+	[ -n "$m" ] || return 0
+	PREVENU=1
+	{ [ "$(notify-send -a Plume -u critical -t 0 -A sauver=Sauvegarder "Ton disque va tomber en panne" \
+		"« $m » l'annonce lui-même. Sauvegarde tes fichiers maintenant, puis fais-le remplacer.")" != sauver ] || "$0"; } &
+}
+
 auto() {
 	# toutes les 10 min : disque branché et dernière sauvegarde de plus d'un jour ?
-	while :; do
+	while [ -z "${SWAYSOCK:-}" ] || [ -S "$SWAYSOCK" ]; do   # jusqu'à la fin de la session
+		panne
 		[ -r "$CONF" ] && . "$CONF"
 		if [ -n "$CIBLE" ] && [ -d "$CIBLE" ]; then
 			d=$(derniere)
