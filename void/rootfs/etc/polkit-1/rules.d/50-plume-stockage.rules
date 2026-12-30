@@ -1,6 +1,7 @@
 // Plume — clés USB et disques externes : les membres du groupe « storage » peuvent les
 // monter, démonter, éjecter et déverrouiller (chiffrés) sans mot de passe.
-// Les disques internes et le formatage demandent toujours le mot de passe administrateur.
+// Les disques internes et le formatage demandent toujours le mot de passe administrateur (même
+// devant l'écran, où udisks2 laisserait formater une clé sans rien demander).
 polkit.addRule(function(action, subject) {
 	var permis = [
 		"org.freedesktop.udisks2.filesystem-mount",
@@ -10,4 +11,8 @@ polkit.addRule(function(action, subject) {
 	];
 	if (permis.indexOf(action.id) >= 0 && subject.isInGroup("storage"))
 		return polkit.Result.YES;
+});
+polkit.addRule(function(action, subject) {
+	if (action.id == "org.freedesktop.udisks2.modify-device")
+		return polkit.Result.AUTH_ADMIN_KEEP;
 });

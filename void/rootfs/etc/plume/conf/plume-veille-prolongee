@@ -1,0 +1,157 @@
+#!/bin/sh
+# Plume (Void) — veille prolongée : la session est écrite sur le disque et le PC s'éteint tout à fait.
+# Au démarrage suivant, tout revient comme avant (fenêtres, documents), même batterie vidée entre-temps.
+#   plume-veille-prolongee                   état
+#   sudo plume-veille-prolongee activer      réserve sur le disque autant de place que de mémoire
+#   sudo plume-veille-prolongee desactiver   rend cette place
+#   sudo plume-veille-prolongee maintenant   (d'habitude : menu ⏻, ou « plume-veille prolongee »)
+#   sudo plume-veille-prolongee veille       veille normale ; toutes les 3 h : prolongée s'il est sur batterie
+#   … perimer                                au démarrage : jette une image qui n'a pas été reprise
+#
+# L'image va dans un fichier à part (sous-volume btrfs @veille), chiffré si le disque l'est, et qui ne
+# sert qu'à ça : la mémoire d'échange de tous les jours reste en RAM (zram).
+set -eu
+CONF=/etc/plume/veille-prolongee   # UUID du disque, DECALAGE du fichier, TAILLE en Go
+GRUB=/etc/default/grub
+M=/run/plume-veille
+DELAI=${2:-10800}
+
+stop() { echo "$1" >&2; exit 1; }
+disque() { findmnt -no SOURCE / | sed 's/\[.*//'; }
+monter() { # monter SOUS-VOLUME
+	mkdir -p "$M"
+	mountpoint -q "$M" || mount -o "$1,noatime" "$DEV" "$M"
+}
+sans_reprise() { # retire nos options de démarrage d'un fichier
+	sed -i 's/ *\bresume=[^ "]*//g; s/ *\bresume_offset=[^ "]*//g' "$1"
+}
+
+demarrage() { # demarrage OPTIONS : pour GRUB (tous les noyaux du menu) et pour l'image signée de Secure Boot
+	sans_reprise "$GRUB"
+	grep -q '^GRUB_CMDLINE_LINUX="' "$GRUB" || echo 'GRUB_CMDLINE_LINUX=""' >> "$GRUB"
+	[ -z "$1" ] || sed -i "s|^GRUB_CMDLINE_LINUX=\"\(.*\)\"|GRUB_CMDLINE_LINUX=\"\1 $1\"|; s|^GRUB_CMDLINE_LINUX=\" |GRUB_CMDLINE_LINUX=\"|" "$GRUB"
+	if [ -f /etc/kernel/cmdline ]; then
+		sans_reprise /etc/kernel/cmdline
+		[ -z "$1" ] || sed -i "1s|\$| $1|" /etc/kernel/cmdline
+	fi
+	[ "${INSTALLATION:-}" ] && return   # l'installateur fait la suite
+	for i in /boot/initramfs-*.img; do
+		v=${i#/boot/initramfs-} v=${v%.img}
+		[ -d "/usr/lib/modules/$v" ] || continue
+		lsinitrd -m "$i" 2>/dev/null | grep -qx resume || dracut -q --force --hostonly "$i" "$v"
+	done
+	grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1
+	for h in /etc/kernel.d/post-install/*plume*secureboot* ; do
+		[ -x "$h" ] && "$h" linux "$(ls /usr/lib/modules | sort -V | tail -1)"
+	done
+	return 0
+}
+
+activer() {
+	[ ! -f "$CONF" ] || { echo "La veille prolongée est déjà activée."; return 0; }
+	[ "$(findmnt -no FSTYPE /)" = btrfs ] || stop "Veille prolongée impossible : le système n'est pas sur btrfs."
+	grep -qw disk /sys/power/state || stop "Veille prolongée impossible : ce PC ne la permet pas."
+	go=$(awk '/^MemTotal/ { print int($2 / 1048576 + 1) }' /proc/meminfo)
+	libre=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
+	[ "$libre" -ge $((go + 5)) ] || stop "Il faut $((go + 5)) Go libres sur le disque ; il en reste $libre."
+	DEV=$(disque)
+	uuid=$(blkid -s UUID -o value "$DEV")
+	monter subvolid=5
+	trap 'umount "$M" 2>/dev/null || true' EXIT
+	[ -d "$M/@veille" ] || btrfs -q subvolume create "$M/@veille"
+	rm -f "$M/@veille/image"
+	btrfs -q filesystem mkswapfile --size "${go}g" "$M/@veille/image" || { rm -f "$M/@veille/image"; stop "Impossible de réserver $go Go sur le disque."; }
+	d=$(btrfs inspect-internal map-swapfile -r "$M/@veille/image")
+	mkdir -p /etc/dracut.conf.d
+	echo 'add_dracutmodules+=" resume "' > /etc/dracut.conf.d/30-plume-veille.conf
+	demarrage "resume=UUID=$uuid resume_offset=$d"
+	printf 'UUID=%s\nDECALAGE=%s\nTAILLE=%s\n' "$uuid" "$d" "$go" > "$CONF"
+	echo "Veille prolongée activée ($go Go réservés sur le disque)."
+}
+
+desactiver() {
+	[ -f "$CONF" ] || { echo "La veille prolongée n'est pas activée."; return 0; }
+	rm -f "$CONF" /etc/dracut.conf.d/30-plume-veille.conf
+	demarrage ""
+	DEV=$(disque)
+	monter subvolid=5
+	[ ! -d "$M/@veille" ] || btrfs -q subvolume delete "$M/@veille"
+	umount "$M"
+	echo "Veille prolongée désactivée, place rendue."
+}
+
+lire_conf() {
+	[ -f "$CONF" ] || stop "La veille prolongée n'est pas activée (Paramètres › Énergie)."
+	# shellcheck disable=SC1090
+	. "$CONF"
+	DEV=$(disque)
+}
+
+# Windows peut tourner pendant que Plume dort : ses partitions, ou celle de démarrage qu'ils partagent, encore
+# ouvertes à la reprise, seraient abîmées. Fermées avant ; échoue si un fichier y est ouvert.
+fermer_partagees() {
+	{ findmnt -lno TARGET -t ntfs,ntfs3,fuseblk; findmnt -no TARGET /boot/efi; } | while IFS= read -r d; do
+		umount "$d" 2>/dev/null || exit 1
+	done
+}
+
+rouvrir() { # tout remettre comme avant, même si une étape échoue
+	set +e
+	swapoff "$M/image"
+	umount "$M"
+	mount /boot/efi
+} 2>/dev/null
+
+maintenant() { # échoue sans endormir le PC si ce n'est pas possible
+	lire_conf
+	trap rouvrir EXIT
+	fermer_partagees || { echo "Un fichier d'un disque Windows est ouvert : pas de veille prolongée." >&2; return 1; }
+	monter subvol=@veille && swapon -p 32767 "$M/image" || return 1
+	# où écrire l'image (déjà connu du noyau s'il a démarré avec resume=, pas juste après « activer »)
+	echo "$DECALAGE" > /sys/power/resume_offset
+	lsblk -dno MAJ:MIN "$DEV" | tr -d ' ' > /sys/power/resume || true
+	zzz -Z
+}
+
+veille() {
+	# pilote NVIDIA officiel : reprise jamais essayée, donc seulement si on la demande (menu) ou batterie vide
+	[ -f "$CONF" ] && [ ! -e /proc/driver/nvidia/version ] || exec zzz
+	while rtcwake -m no -s "$DELAI" >/dev/null 2>&1; do
+		debut=$(date +%s)
+		zzz
+		rtcwake -m disable >/dev/null 2>&1 || true
+		dodo=$(($(date +%s) - debut))
+		# réveillé par quelqu'un, et pas par l'horloge du PC
+		if [ "$dodo" -lt "$DELAI" ] || [ "$dodo" -ge $((DELAI + 60)) ]; then return 0; fi
+		# branché : il se rendort
+		if plume-batterie --debranche && maintenant; then return 0; fi
+	done
+	zzz
+}
+
+perimer() {
+	[ -f "$CONF" ] || return 0
+	lire_conf
+	# après un retour en arrière (plume-retour), la place réservée peut avoir changé ou disparu
+	if ! monter subvol=@veille 2>/dev/null || [ "$(btrfs inspect-internal map-swapfile -r "$M/image" 2>/dev/null)" != "$DECALAGE" ]; then
+		rm -f "$CONF"
+		umount "$M" 2>/dev/null || true
+		echo "Veille prolongée : la place réservée sur le disque a changé, désactivée."
+		return 0
+	fi
+	case "$(dd if="$M/image" bs=1 skip=4086 count=10 2>/dev/null | tr -d '\0')" in
+	S1SUSPEND*) mkswap "$M/image" >/dev/null 2>&1 && echo "Veille prolongée : image non reprise, jetée." ;;
+	esac
+	umount "$M"
+}
+
+[ -z "${1:-}" ] || [ "$(id -u)" -eq 0 ] || stop "À lancer avec sudo : sudo plume-veille-prolongee $*"
+case "${1:-}" in
+"") if [ -f "$CONF" ]; then echo "Veille prolongée : ACTIVE ($(sed -n 's/^TAILLE=//p' "$CONF") Go sur le disque)"; else echo "Veille prolongée : INACTIVE"; fi ;;
+activer) [ "${2:-}" != --installation ] || INSTALLATION=1; activer ;;
+desactiver) desactiver ;;
+maintenant) maintenant ;;
+veille) veille ;;
+perimer) perimer ;;
+*) echo "Usage : plume-veille-prolongee [activer | desactiver | maintenant | veille]" >&2; exit 2 ;;
+esac

@@ -1,8 +1,9 @@
 /*
- * plume-alimentation — Verrouiller · Veille · Déconnexion · Redémarrer · Éteindre (Plume Void).
+ * plume-alimentation — Verrouiller · Veille · Veille prolongée · Déconnexion · Redémarrer · Éteindre
+ * (Plume Void). « Veille prolongée » n'apparaît que si elle est activée (Paramètres > Énergie).
  *
  * Écran plein, assombri, au-dessus de tout (wlr-layer-shell « overlay ») : ton nom, l'heure,
- * cinq gros boutons ronds. Souris ou clavier : ← → (ou Tab) pour choisir, Entrée pour valider,
+ * de gros boutons ronds. Souris ou clavier : ← → (ou Tab) pour choisir, Entrée pour valider,
  * Échap ou clic dans le vide pour annuler. Le relancer pendant qu'il est ouvert le referme.
  * Remplace la barre orange de swaynag (bouton ⏻ du dock et de la barre, Super + Maj + E).
  */
@@ -37,18 +38,19 @@
 #define BTN 104.0   /* diamètre d'un bouton */
 #define GAP 44.0
 
-enum { B_LOCK, B_SLEEP, B_LOGOUT, B_REBOOT, B_OFF, NB };
-static const char *LABEL[NB] = { "Verrouiller", "Veille", "Déconnexion", "Redémarrer", "Éteindre" };
+enum { B_LOCK, B_SLEEP, B_HIBER, B_LOGOUT, B_REBOOT, B_OFF, NB };
+static const char *LABEL[NB] = { "Verrouiller", "Veille", "Veille prolongée", "Déconnexion", "Redémarrer", "Éteindre" };
 static const char *CMD[NB] = {
 	"plume-hud -f || swaylock -f -c 02060b",
-	"sudo -n /usr/sbin/zzz",
+	"plume-veille maintenant",
+	"plume-veille prolongee",
 	"swaymsg exit",
 	"sudo -n /sbin/reboot",
 	"sudo -n /sbin/poweroff",
 };
 /* couleur de chaque bouton (dégradé haut -> bas) */
-static const uint32_t COL1[NB] = { 0x4fb8e0, 0x8b7cf6, 0x38bdf8, 0xf59e0b, 0xff5f57 };
-static const uint32_t COL2[NB] = { 0x1d5a78, 0x4c3aa8, 0x0e6a96, 0xb45309, 0xb42318 };
+static const uint32_t COL1[NB] = { 0x4fb8e0, 0x8b7cf6, 0x6366f1, 0x38bdf8, 0xf59e0b, 0xff5f57 };
+static const uint32_t COL2[NB] = { 0x1d5a78, 0x4c3aa8, 0x312e81, 0x0e6a96, 0xb45309, 0xb42318 };
 
 struct buffer { struct wl_buffer *wl; void *data; size_t size; cairo_surface_t *cs; int w, h; bool busy; };
 
@@ -76,7 +78,13 @@ static struct {
 	double t0;
 	char name[128];
 	struct { double x, y; } btn[NB];
+	bool hiber;             /* veille prolongée activée sur ce PC */
 } A = { .hover = -1, .sel = -1 };
+
+static bool hidden(int b)
+{
+	return b == B_HIBER && !A.hiber;
+}
 
 static char pid_path[256];
 
@@ -216,6 +224,21 @@ static void icon(cairo_t *cr, int b, double cx, double cy, double r)
 		cairo_pop_group_to_source(cr);
 		cairo_paint(cr);
 		break;
+	case B_HIBER: /* la lune, posée sur le disque */
+		cairo_push_group(cr);
+		cairo_set_source_rgb(cr, 1, 1, 1);
+		cairo_arc(cr, -1, -4, 14, 0, 2 * M_PI);
+		cairo_fill(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+		cairo_arc(cr, 7, -10, 12, 0, 2 * M_PI);
+		cairo_fill(cr);
+		cairo_pop_group_to_source(cr);
+		cairo_paint(cr);
+		cairo_set_source_rgb(cr, 1, 1, 1);
+		cairo_move_to(cr, -15, 19);
+		cairo_line_to(cr, 15, 19);
+		cairo_stroke(cr);
+		break;
 	case B_LOGOUT: /* porte et flèche qui sort */
 		cairo_move_to(cr, -2, -17);
 		cairo_line_to(cr, -16, -17);
@@ -274,9 +297,12 @@ static void draw(cairo_t *cr)
 	text(cr, hello, 20, PANGO_WEIGHT_NORMAL, W / 2.0, cy - 112 + lift, 0.85 * ap, 0xcdeefc);
 
 	/* boutons */
-	double total = NB * BTN + (NB - 1) * GAP, x0 = W / 2.0 - total / 2 + BTN / 2;
+	int nb = A.hiber ? NB : NB - 1, rang = 0;
+	double total = nb * BTN + (nb - 1) * GAP, x0 = W / 2.0 - total / 2 + BTN / 2;
 	for (int b = 0; b < NB; b++) {
-		double bx = x0 + b * (BTN + GAP), by = cy + 10 + lift;
+		if (hidden(b))
+			continue;
+		double bx = x0 + rang++ * (BTN + GAP), by = cy + 10 + lift;
 		A.btn[b].x = bx;
 		A.btn[b].y = by;
 		double k = A.anim[b], r = BTN / 2 * (1 + 0.08 * k);
@@ -424,6 +450,8 @@ static bool animate(double dt)
 static int button_at(double x, double y)
 {
 	for (int b = 0; b < NB; b++) {
+		if (hidden(b))
+			continue;
 		double dx = x - A.btn[b].x, dy = y - A.btn[b].y;
 		if (dx * dx + dy * dy <= (BTN / 2 + 6) * (BTN / 2 + 6) ||
 		    (fabs(dx) <= BTN / 2 + 10 && dy > 0 && dy <= BTN / 2 + 44)) /* le texte aussi */
@@ -525,9 +553,13 @@ static void kb_key(void *dd, struct wl_keyboard *k, uint32_t serial, uint32_t ti
 		A.running = false;
 	} else if (s == XKB_KEY_Right || s == XKB_KEY_Tab || s == XKB_KEY_Down) {
 		A.sel = cur < 0 ? 0 : (cur + 1) % NB;
+		if (hidden(A.sel))
+			A.sel++;
 		A.hover = -1;
 	} else if (s == XKB_KEY_Left || s == XKB_KEY_ISO_Left_Tab || s == XKB_KEY_Up) {
 		A.sel = cur < 0 ? NB - 1 : (cur + NB - 1) % NB;
+		if (hidden(A.sel))
+			A.sel--;
 		A.hover = -1;
 	} else if ((s == XKB_KEY_Return || s == XKB_KEY_KP_Enter || s == XKB_KEY_space) && cur >= 0) {
 		run(cur);
@@ -615,6 +647,7 @@ int main(int argc, char **argv)
 	if (toggle_existing())
 		return 0;
 	user_name();
+	A.hiber = access("/etc/plume/veille-prolongee", F_OK) == 0;
 	A.display = wl_display_connect(NULL);
 	if (!A.display) {
 		fprintf(stderr, "plume-alimentation : pas de connexion Wayland\n");

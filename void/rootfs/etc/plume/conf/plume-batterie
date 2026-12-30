@@ -3,6 +3,9 @@
 #   plume-batterie                 menu : économie / équilibré / performance (+ état de la batterie)
 #   plume-batterie economie|equilibre|performance
 #   plume-batterie --etat          batterie (%, temps restant) et mode actuel
+#   plume-batterie --debranche     code 0 si le PC tourne sur sa batterie
+#   plume-batterie --portable      code 0 si le PC a une batterie
+#   plume-batterie --surveiller    prévient à 20 et 10 %, met en veille avant la panne (lancé par sway)
 # Mode « économie » : processeur bridé, écran et wifi plus sobres → plus d'autonomie.
 # Mode « performance » : jeux, compilation (sur secteur de préférence).
 set -eu
@@ -10,16 +13,78 @@ set -eu
 mode_ppd() { case "$1" in economie) echo power-saver ;; equilibre) echo balanced ;; performance) echo performance ;; esac; }
 nom_mode() { case "$1" in power-saver) echo "Économie" ;; balanced) echo "Équilibré" ;; performance) echo "Performance" ;; *) echo "$1" ;; esac; }
 
+# N batteries dans le PC, niveau dans P (moyenne s'il y en a deux ; vide si illisible), D=oui si le PC tourne
+# dessus. Sans aucun programme, car lu toutes les minutes. Celles des souris et manettes (scope Device) ne
+# comptent pas ; une batterie usée se dit parfois « en décharge » alors que le PC est branché.
+lire() {
+	P="" D=non N=0 secteur=non somme=0 lues=0
+	for b in "${PLUME_BATTERIES:-/sys/class/power_supply}"/*; do
+		t="" s="" c="" e="" o=""
+		{ read -r t < "$b/type"; read -r s < "$b/scope"; read -r c < "$b/capacity"; read -r e < "$b/status"; read -r o < "$b/online"; } 2>/dev/null || true
+		if [ "$t" = Battery ] && [ "$s" != Device ]; then
+			N=$((N + 1))
+			[ -z "$c" ] || somme=$((somme + c)) lues=$((lues + 1))
+			[ "$e" != Discharging ] || D=oui
+		elif [ "$t" != Battery ] && [ "$o" = 1 ]; then
+			secteur=oui
+		fi
+	done
+	[ "$lues" -eq 0 ] || P=$((somme / lues))
+	[ "$secteur" = non ] || D=non
+}
+
+prevenir() { notify-send -a Plume -i battery-caution -u "$1" -h string:x-canonical-private-synchronous:batterie "$2" "$3" || true; }
+
+surveiller() {
+	exec 9> "${XDG_RUNTIME_DIR:-/tmp}/plume-batterie.verrou"
+	flock -n 9 || exit 0   # déjà lancé (sway relit sa configuration)
+	dit=100 avant=""       # dernier seuil annoncé ; mode d'énergie à remettre une fois branché
+	while [ -z "${SWAYSOCK:-}" ] || [ -S "$SWAYSOCK" ]; do   # jusqu'à la fin de la session
+		lire
+		[ "$N" -gt 0 ] || exit 0   # PC fixe
+		if [ -z "$P" ]; then
+			:   # illisible pour le moment
+		elif [ "$D" = non ]; then
+			[ "$dit" -eq 100 ] || prevenir normal "Batterie : $P %" "Le PC est branché."
+			dit=100
+			[ -z "$avant" ] || powerprofilesctl set "$avant" 2>/dev/null || true
+			avant=""
+		elif { [ "$P" -le 5 ] && [ "$dit" -gt 5 ]; } || { [ "$P" -le 2 ] && [ "$dit" -gt 2 ]; }; then
+			prevenir critical "Batterie presque vide : $P %" "Le PC se met en veille dans 30 secondes. Branche-le pour continuer."
+			sleep "${PLUME_SURSIS:-30}" 9>&-
+			lire
+			if [ "$D" = oui ]; then
+				dit=5
+				[ "${P:-5}" -gt 2 ] || dit=2
+				plume-veille prolongee 9>&- || true
+			fi
+		elif [ "$P" -le 10 ] && [ "$dit" -gt 10 ]; then
+			dit=10
+			prevenir critical "Batterie faible : $P %" "Branche le PC maintenant."
+		elif [ "$P" -le 20 ] && [ "$dit" -gt 20 ]; then
+			dit=20
+			m=$(powerprofilesctl get 2>/dev/null || true)
+			if [ -n "$m" ] && [ "$m" != power-saver ] && powerprofilesctl set power-saver 2>/dev/null; then
+				avant=$m
+				prevenir normal "Batterie : $P %" "Mode économie activé, jusqu'à ce que tu branches le PC."
+			else
+				prevenir normal "Batterie : $P %" "Pense à brancher le PC."
+			fi
+		fi
+		if [ "$D" = oui ] && [ "${P:-100}" -le 12 ]; then sleep "${PLUME_PAUSE:-20}" 9>&-; else sleep "${PLUME_PAUSE:-60}" 9>&-; fi
+	done
+}
+
 etat() {
-	b=$(upower -e 2>/dev/null | grep -m1 BAT || true)
-	if [ -n "$b" ]; then
-		upower -i "$b" | awk -F: '
-			/percentage/ {gsub(/ /,"",$2); p=$2}
+	lire
+	if [ "$N" -gt 0 ]; then
+		# upower ajoute le temps restant, toutes batteries du PC réunies
+		upower -i /org/freedesktop/UPower/devices/DisplayDevice 2>/dev/null | awk -F: -v p="$P" -v d="$D" '
 			/state/ {gsub(/^ +/,"",$2); s=$2}
-			/time to (empty|full)/ {gsub(/^ +/,"",$2); t=$2}
+			/time to (empty|full)/ {gsub(/^ +/,"",$2); sub(/hours?/,"heures",$2); sub(/days?/,"jours",$2); t=$2}
 			END {
-				e = (s=="charging") ? "en charge" : (s=="discharging") ? "sur batterie" : (s=="fully-charged") ? "chargée" : s
-				printf "Batterie : %s, %s%s\n", p, e, (t!="" ? " (" t ")" : "")
+				e = (d=="oui") ? "sur batterie" : (s=="charging") ? "en charge" : (s=="fully-charged") ? "chargée" : (s=="pending-charge") ? "branchée, ne se charge pas" : "branchée"
+				printf "Batterie : %s, %s%s\n", (p=="" ? "niveau illisible" : p " %"), e, (t!="" ? " (" t ")" : "")
 			}'
 	else
 		echo "Pas de batterie (PC fixe)."
@@ -58,6 +123,9 @@ menu() {
 case "${1:-}" in
 "") menu ;;
 --etat) etat ;;
+--debranche) lire; [ "$D" = oui ] ;;
+--portable) lire; [ "$N" -gt 0 ] ;;
+--surveiller) surveiller ;;
 economie|equilibre|performance) changer "$1" ;;
 *) echo "Usage : plume-batterie [economie | equilibre | performance | --etat]" >&2; exit 2 ;;
 esac

@@ -1,15 +1,21 @@
 #!/bin/sh
-# Plume (Void) — veille : verrouiller puis éteindre l'écran quand on ne touche plus à rien.
-#   plume-veille              menu (ouvert depuis Paramètres)
+# Plume (Void) — veille : verrouiller, éteindre l'écran, endormir le PC.
+#   plume-veille              menu
 #   plume-veille N            verrouille après N minutes (0 = jamais) ; l'écran s'éteint 5 min plus tard
+#   plume-veille --batterie N sur batterie, endort le PC après N minutes sans y toucher (0 = jamais)
+#   plume-veille maintenant   endort le PC tout de suite
+#   plume-veille prolongee    écrit la session sur le disque et éteint (voir plume-veille-prolongee) ;
+#                             veille normale si ce n'est pas activé
+#   plume-veille capot        capot fermé : endort le PC, sauf s'il est branché à un autre écran
+#   plume-veille bouton       bouton marche : le menu ⏻, ou la veille si l'écran est verrouillé
 #   plume-veille --demarrage  lance swayidle avec le dernier choix (lancé par sway)
-# Le verrouillage avant la mise en veille (capot fermé, bouton Veille) reste toujours actif.
-# Choix gardé dans ~/.config/plume/veille.conf : VERROU=5 ECRAN=10 (minutes, 0 = jamais).
+# L'écran est verrouillé avant toute mise en veille (/etc/zzz.d/suspend/10-plume-verrou).
+# Choix gardés dans ~/.config/plume/veille.conf : VERROU=5 ECRAN=10 DODO=20 (minutes, 0 = jamais).
 set -eu
 DIR="${XDG_CONFIG_HOME:-$HOME/.config}/plume"
 CONF="$DIR/veille.conf"
 LOCK='plume-hud -f || swaylock -f -c 1e1e2e'
-VERROU=5 ECRAN=10
+VERROU=5 ECRAN=10 DODO=20
 [ -r "$CONF" ] && . "$CONF"
 
 note() { command -v notify-send >/dev/null && notify-send -a Plume "Veille" "$1" || true; }
@@ -19,16 +25,50 @@ demarrer() {
 	set -- -w
 	[ "$VERROU" -gt 0 ] && set -- "$@" timeout $((VERROU * 60)) "$LOCK"
 	[ "$ECRAN" -gt 0 ] && set -- "$@" timeout $((ECRAN * 60)) 'swaymsg "output * power off"' resume 'swaymsg "output * power on"'
+	[ "$DODO" -gt 0 ] && set -- "$@" timeout $((DODO * 60)) 'plume-veille --inactif &' resume 'pkill -f "[p]lume-veille --inactif"'
 	set -- "$@" before-sleep "$LOCK"
 	setsid swayidle "$@" >/dev/null 2>&1 &
+}
+
+garder() { mkdir -p "$DIR" && printf 'VERROU=%s ECRAN=%s DODO=%s\n' "$VERROU" "$ECRAN" "$DODO" > "$CONF"; }
+
+# ---- endormir (l'écran est verrouillé par /etc/zzz.d/suspend/10-plume-verrou)
+dormir() { sudo -n /usr/bin/plume-veille-prolongee veille; }
+prolongee() { [ -f /etc/plume/veille-prolongee ] && sudo -n /usr/bin/plume-veille-prolongee maintenant || dormir; }
+
+inactif() { # plus personne depuis DODO minutes ; arrêté par swayidle dès qu'on retouche au PC
+	while :; do
+		# branché, ou avec du son (musique, film) : on attend
+		if plume-batterie --debranche && ! grep -qs RUNNING /proc/asound/card*/pcm*p/sub*/status; then
+			dormir
+			return
+		fi
+		sleep 60
+	done
+}
+
+INTERNE=${PLUME_ECRAN_INTERNE:-'^(eDP|LVDS|DSI)'}
+ferme() { ! ls ${PLUME_CAPOT:-/proc/acpi/button/lid/*/state} >/dev/null 2>&1 || grep -qs closed ${PLUME_CAPOT:-/proc/acpi/button/lid/*/state}; }
+autre_ecran() { swaymsg -t get_outputs -r | jq -e --arg i "$INTERNE" '[.[] | select(.active and (.name | test($i) | not))] | length > 0' >/dev/null 2>&1; }
+capot() {
+	exec 9> "${XDG_RUNTIME_DIR:-/tmp}/plume-capot.verrou"
+	flock -n 9 || exit 0   # déjà en train d'attendre
+	ecran=$(swaymsg -t get_outputs -r | jq -r --arg i "$INTERNE" '[.[].name | select(test($i))][0] // empty')
+	if [ -n "$ecran" ] && autre_ecran; then
+		# branché à un écran : on continue dessus. Écran débranché, capot toujours fermé : veille
+		swaymsg -q output "$ecran" disable
+		while ferme && autre_ecran; do sleep 2 9>&-; done
+		swaymsg -q output "$ecran" enable
+		ferme || exit 0
+	fi
+	dormir 9>&-
 }
 
 regler() {
 	case "$1" in *[!0-9]*|"") echo "Usage : plume-veille [0 | minutes]" >&2; exit 2 ;; esac
 	VERROU=$1
 	if [ "$1" -eq 0 ]; then ECRAN=0; else ECRAN=$(($1 + 5)); fi
-	mkdir -p "$DIR"
-	printf 'VERROU=%s ECRAN=%s\n' "$VERROU" "$ECRAN" > "$CONF"
+	garder
 	demarrer
 	if [ "$VERROU" -eq 0 ]; then note "Désactivée : l'écran reste allumé et déverrouillé."
 	else note "Verrouillage après $VERROU min, écran éteint après $ECRAN min."; fi
@@ -53,5 +93,15 @@ menu() {
 case "${1:-}" in
 --demarrage) pgrep -x swayidle >/dev/null || demarrer ;;   # une seule fois par session
 "") menu ;;
+--batterie)
+	case "${2:-}" in *[!0-9]*|"") echo "Usage : plume-veille --batterie [0 | minutes]" >&2; exit 2 ;; esac
+	DODO=$2
+	garder
+	demarrer ;;
+--inactif) inactif ;;
+maintenant) dormir ;;
+prolongee) prolongee ;;
+capot) capot ;;
+bouton) if pgrep -u "$(id -u)" -x 'plume-hud|swaylock' >/dev/null; then dormir; else exec plume-alimentation; fi ;;
 *) regler "$1" ;;
 esac

@@ -6,7 +6,8 @@
 #   sudo plume-heure locale     horloge du PC en heure locale (comme Windows)
 #   sudo plume-heure utc        horloge du PC en UTC (Linux seul)
 #   sudo plume-heure sync       mise à l'heure par Internet maintenant
-#   sudo plume-heure fuseau Europe/Paris
+#   sudo plume-heure fuseau Europe/Paris      (règle aussi le pays du wifi)
+#   sudo plume-heure pays       pays du wifi = celui du fuseau : sans lui, 5 GHz bridé et pas de 6 GHz
 #
 # Pourquoi : Windows règle l'horloge interne du PC sur l'heure locale, Linux sur UTC. Avec les deux
 # sur le même PC, l'heure se décale d'une heure (ou deux en été) à chaque passage de l'un à l'autre.
@@ -47,6 +48,13 @@ regler() { # $1 = utc | localtime
 	echo "Horloge du PC : $([ "$1" = localtime ] && echo 'heure locale (comme Windows)' || echo UTC). Heure : $(date '+%d/%m/%Y %H:%M')"
 }
 
+pays() { # pour iwd, au prochain démarrage
+	c=/etc/iwd/main.conf
+	p=$(awk -F '\t' -v z="$(readlink /etc/localtime | sed 's|.*/zoneinfo/||')" '!/^#/ && $3 == z { print $1; exit }' /usr/share/zoneinfo/zone.tab 2>/dev/null)
+	[ -f "$c" ] && [ -n "$p" ] || return 0
+	if grep -q '^Country=' "$c"; then sed -i "s/^Country=.*/Country=$p/" "$c"; else sed -i "s/^\[General\]\$/&\nCountry=$p/" "$c"; fi
+}
+
 case "${1:-}" in
 "")
 	echo "Heure     : $(date '+%A %d %B %Y, %H:%M:%S')"
@@ -72,7 +80,9 @@ fuseau)
 	[ -f "/usr/share/zoneinfo/$z" ] || { echo "Fuseau inconnu : $z" >&2; exit 1; }
 	ln -sf "/usr/share/zoneinfo/$z" /etc/localtime
 	sed -i "s|^#*TIMEZONE=.*|TIMEZONE=$z|" "$RC"
+	pays
 	echo "Fuseau : $z — heure : $(date '+%H:%M')"
 	;;
-*) echo "Usage : plume-heure [--windows | auto | locale | utc | sync | fuseau ZONE]" >&2; exit 2 ;;
+pays) racine pays; pays ;;
+*) echo "Usage : plume-heure [--windows | auto | locale | utc | sync | fuseau ZONE | pays]" >&2; exit 2 ;;
 esac

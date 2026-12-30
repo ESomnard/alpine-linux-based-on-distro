@@ -1,0 +1,8 @@
+#!/bin/sh
+# Plume (Void) — clés USB et disques externes ouverts dès qu'ils sont branchés (udiskie, lancé par sway),
+# avec des messages en français quand le système l'est.
+set -- --automount --notify --no-tray --file-manager pcmanfm
+C=${XDG_CONFIG_HOME:-$HOME/.config}/udiskie
+[ -e "$C/config.yml" ] || [ -e "$C/config.json" ] || set -- "$@" -c /usr/share/plume/udiskie.yml
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in fr*) export TEXTDOMAINDIR=/usr/share/plume/locale ;; esac
+exec udiskie "$@"

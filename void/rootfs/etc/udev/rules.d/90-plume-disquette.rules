@@ -1,0 +1,3 @@
+# Plume (Void) — lecteur de disquette annoncé par de vieux PC et par les machines virtuelles, mais vide ou
+# absent : sans cette ligne, une erreur « failed to mount /dev/fd0 » s'affiche à chaque ouverture de session
+KERNEL=="fd[0-9]*", SUBSYSTEM=="block", ENV{UDISKS_IGNORE}="1"

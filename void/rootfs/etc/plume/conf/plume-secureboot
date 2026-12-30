@@ -10,6 +10,8 @@
 # seule image UEFI (UKI, faite par dracut), signée avec ta clé. Le firmware ne
 # démarre que ce que tu as signé. À chaque mise à jour du noyau, l'image est
 # refaite et signée toute seule (/etc/kernel.d/post-install/90-plume-secureboot).
+# GRUB n'est pas signé : un petit menu qui l'est (systemd-boot) le remplace, avec Plume,
+# son noyau d'avant et Windows.
 # Les clés Microsoft sont gardées (-m) : cartes graphiques et Windows continuent
 # de fonctionner.
 set -eu
@@ -18,6 +20,7 @@ HOOK=/etc/kernel.d/post-install/90-plume-secureboot
 CMDLINE=/etc/kernel/cmdline
 LSM="lsm=landlock,lockdown,yama,loadpin,safesetid,integrity,apparmor"
 STUB=/usr/lib/systemd/boot/efi/linuxx64.efi.stub
+MENU=/usr/lib/systemd/boot/efi/systemd-bootx64.efi
 
 uefi() { [ -n "${PLUME_SB_TEST:-}" ] || [ -d /sys/firmware/efi ]; }
 sb_on() {
@@ -31,6 +34,7 @@ setup_mode() {
 # partition système EFI (vfat montée sous /boot)
 esp() { awk '$3 == "vfat" && $2 ~ "^/boot" {print $2; exit}' /proc/mounts; }
 esp_dev() { awk -v m="$1" '$2 == m {print $1; exit}' /proc/mounts; }
+windows() { [ -f "$1/EFI/Microsoft/Boot/bootmgfw.efi" ]; }
 
 statut() {
 	if ! uefi; then
@@ -54,8 +58,17 @@ root() { [ "$(id -u)" -eq 0 ] || { echo "À lancer avec sudo : sudo plume-secure
 preparer() {
 	E=$(esp)
 	[ -n "$E" ] || { echo "Partition EFI introuvable (montée sous /boot ?)." >&2; exit 1; }
-	echo "==> Outils : sbctl, dracut-uefi, systemd-boot-efistub, sbsigntool, efibootmgr"
-	xbps-install -Sy sbctl dracut-uefi systemd-boot-efistub sbsigntool efibootmgr >/dev/null
+	MANQUE=""
+	for p in sbctl dracut-uefi systemd-boot systemd-boot-efistub sbsigntool efibootmgr; do
+		xbps-query "$p" >/dev/null 2>&1 || MANQUE="$MANQUE $p"
+	done
+	if [ -n "$MANQUE" ]; then
+		echo "==> Outils :$MANQUE"
+		# shellcheck disable=SC2086
+		xbps-install -Sy $MANQUE >/dev/null
+	fi
+	# le noyau est déjà dans l'image signée : le crochet de systemd-boot n'a rien à faire
+	grep -qs '^SYSTEMD_BOOT_DISABLE=' /etc/default/systemd-boot || echo 'SYSTEMD_BOOT_DISABLE=1' >> /etc/default/systemd-boot
 	echo "==> Tes clés Secure Boot (gardées dans /var/lib/sbctl, à ne jamais partager)"
 	[ -f /var/lib/sbctl/keys/db/db.key ] || sbctl create-keys
 	KEY=/var/lib/sbctl/keys/db/db.key
@@ -74,13 +87,29 @@ preparer() {
 	cat > "$HOOK" <<HOOK_EOF
 #!/bin/sh
 # Plume : image UEFI signée, refaite à chaque mise à jour du noyau (\$2 = version)
-VER="\$2"
-OUT="$E/EFI/Plume"
+VER="\$2" OUT="$E/EFI/Plume"
 mkdir -p "\$OUT"
-[ -f "\$OUT/plume.efi" ] && cp "\$OUT/plume.efi" "\$OUT/plume-ancien.efi"
+T=\$(mktemp -d /var/tmp/plume-noyau.XXXXXX) || exit 1
+trap 'rm -rf "\$T"' EXIT
 dracut -q --force --uefi --uefi-stub $STUB --kernel-cmdline "\$(cat $CMDLINE)" \\
-	--kver "\$VER" "\$OUT/plume.efi.tmp" || exit 1
-sbsign --key $KEY --cert $CERT --output "\$OUT/plume.efi" "\$OUT/plume.efi.tmp" && rm -f "\$OUT/plume.efi.tmp"
+	--kver "\$VER" "\$T/brute" || exit 1
+sbsign --key $KEY --cert $CERT --output "\$T/signee" "\$T/brute" >/dev/null || exit 1
+# La partition de démarrage peut être petite (100 Mo, partagée avec Windows) : l'image d'avant n'est gardée
+# que s'il y a la place pour les deux, et rien n'est retiré si la nouvelle ne tient pas.
+cd "\$OUT" || exit 1
+ko() { if [ -f "\$1" ]; then echo \$((\$(stat -c %s "\$1") / 1024)); else echo 0; fi; }
+besoin=\$((\$(ko "\$T/signee") + 2048)) libre=\$(df -k --output=avail . | tail -1)
+[ \$((libre + \$(ko plume.efi) + \$(ko plume-ancien.efi))) -ge "\$besoin" ] || {
+	echo "Plume : l'image signée (\$((besoin / 1024)) Mo) ne tient pas dans la partition de démarrage $E." >&2
+	exit 1
+}
+rm -f plume-ancien.efi
+[ "\$(df -k --output=avail . | tail -1)" -ge "\$besoin" ] || rm -f plume.efi
+cp "\$T/signee" plume.nouveau && sync plume.nouveau && cmp -s "\$T/signee" plume.nouveau || { rm -f plume.nouveau; exit 1; }
+[ ! -f plume.efi ] || mv plume.efi plume-ancien.efi
+mv plume.nouveau plume.efi
+# le menu de démarrage, signé lui aussi
+sbsign --key $KEY --cert $CERT --output "\$T/menu" $MENU >/dev/null && cp "\$T/menu" menu.nouveau && mv menu.nouveau menu.efi
 HOOK_EOF
 	chmod 755 "$HOOK"
 
@@ -95,12 +124,22 @@ HOOK_EOF
 		echo "ERREUR : $IMG n'est pas signé correctement." >&2
 		exit 1
 	fi
+	# le menu : 5 secondes pour choisir s'il y a Windows. BitLocker : Windows redémarre alors sans passer
+	# par Plume, sinon il demanderait sa clé de récupération.
+	mkdir -p "$E/loader/entries"
+	[ -f "$E/loader/loader.conf" ] || printf 'default plume.conf\ntimeout %s\neditor no\nreboot-for-bitlocker yes\n' \
+		"$(windows "$E" && echo 5 || echo 2)" > "$E/loader/loader.conf"
+	printf 'title Plume Linux\nefi /EFI/Plume/plume.efi\n' > "$E/loader/entries/plume.conf"
+	printf "title Plume Linux (noyau d'avant)\nefi /EFI/Plume/plume-ancien.efi\n" > "$E/loader/entries/plume-ancien.conf"
 	DEV=$(esp_dev "$E")
 	DISK=$(echo "$DEV" | sed -E 's/p?[0-9]+$//')
 	PART=$(echo "$DEV" | sed -E 's/.*[^0-9]([0-9]+)$/\1/')
-	if [ -z "${PLUME_SB_TEST:-}" ] && ! efibootmgr 2>/dev/null | grep -q "Plume Secure Boot"; then
+	if [ -z "${PLUME_SB_TEST:-}" ] && ! efibootmgr -v 2>/dev/null | grep -qi 'Plume Secure Boot.*menu\.efi'; then
+		for n in $(efibootmgr 2>/dev/null | sed -n 's/^Boot\([0-9A-F]\{4\}\)[* ]* Plume Secure Boot.*/\1/p'); do
+			efibootmgr -q -B -b "$n"   # celle d'avant démarrait le noyau sans menu
+		done
 		efibootmgr -q -c -d "$DISK" -p "$PART" -L "Plume Secure Boot" \
-			-l '\EFI\Plume\plume.efi' && echo "    entrée de démarrage ajoutée (en premier)"
+			-l '\EFI\Plume\menu.efi' && echo "    entrée de démarrage ajoutée (en premier)"
 	fi
 }
 
@@ -134,6 +173,10 @@ INFO
 	echo
 	echo "Terminé. Redémarre, entre dans le firmware et ACTIVE Secure Boot."
 	echo "Plume démarrera sur « Plume Secure Boot ». Vérifier ensuite : plume-secureboot"
+	if windows "$(esp)"; then
+		echo "Windows est dans le menu de démarrage. S'il est protégé par BitLocker, il demandera une fois sa clé"
+		echo "de récupération, parce que les clés du PC ont changé : https://aka.ms/myrecoverykey"
+	fi
 	echo "En cas de souci : désactive Secure Boot dans le firmware, Plume redémarre comme avant."
 	;;
 -h|--help|aide) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
