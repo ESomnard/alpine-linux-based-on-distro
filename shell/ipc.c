@@ -128,6 +128,42 @@ static void add_running(const char *id)
 
 #ifdef PLUME_VOID
 static bool in_scratch; /* on parcourt le scratchpad : les fenêtres réduites */
+
+/* Alertes urgentes (batterie, temps d'écran, disque) : mako les montre par-dessus une vidéo en plein écran, mais
+ * pas par-dessus un jeu. Il a pour ça un mode « jeu » (plume-notifications), mis tant qu'un jeu remplit un écran. */
+static bool jeu_vu;
+
+static bool est_un_jeu(const char *id, int pid)
+{
+	size_t n = strlen(id);
+	/* Proton (Steam), gamescope, Wine, Minecraft (sans fichier .desktop), catégorie « Game » */
+	if (!strncmp(id, "steam_app_", 10) || !strcmp(id, "gamescope") || (n > 4 && !strcasecmp(id + n - 4, ".exe")) ||
+	    strcasestr(id, "minecraft") || desktop_jeu(id))
+		return true;
+	/* lancé par Steam, Lutris, Heroic ou GameMode : c'est écrit dans son environnement */
+	char p[32], *v = NULL;
+	size_t cap = 0;
+	bool oui = false;
+	snprintf(p, sizeof p, "/proc/%d/environ", pid);
+	FILE *f = fopen(p, "r");
+	while (f && !oui && getdelim(&v, &cap, 0, f) > 0)
+		oui = !strncmp(v, "SteamAppId=", 11) || !strncmp(v, "LUTRIS_GAME_UUID=", 17) ||
+		      !strncmp(v, "HEROIC_APP_NAME=", 16) || strstr(v, "libgamemodeauto");
+	free(v);
+	if (f)
+		fclose(f);
+	return oui;
+}
+
+/* appelé toutes les 2 s, pas à chaque évènement : deux changements rapprochés pourraient se croiser */
+void jeu_signaler(void)
+{
+	static bool dit;
+	if (dit == jeu_vu)
+		return;
+	dit = jeu_vu;
+	spawn(dit ? "makoctl mode -a jeu >/dev/null 2>&1" : "makoctl mode -r jeu >/dev/null 2>&1");
+}
 #endif
 
 static void walk(struct json *n)
@@ -155,6 +191,8 @@ static void walk(struct json *n)
 				snprintf(S.mini[S.nmini].title, sizeof S.mini[0].title, "%s", json_str(n, "name"));
 				S.nmini++;
 			}
+			if (!jeu_vu && json_num(n, "fullscreen_mode") > 0 && json_bool(n, "visible"))
+				jeu_vu = est_un_jeu(id, (int)json_num(n, "pid"));
 #endif
 			if (json_bool(n, "focused")) {
 				snprintf(S.title, sizeof S.title, "%s", json_str(n, "name"));
@@ -184,7 +222,7 @@ void ipc_refresh_tree(void)
 	S.title[0] = S.focused_app[0] = '\0';
 #ifdef PLUME_VOID
 	S.nmini = 0;
-	in_scratch = false;
+	in_scratch = jeu_vu = false;
 #endif
 	walk(j);
 	json_free(j);

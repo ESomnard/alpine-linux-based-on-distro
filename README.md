@@ -168,7 +168,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 
 | Partie | État |
 |---|---|
-| Dépôt `.xbps` Plume signé (`make depot-void`) | ✅ 12 paquets compilés sous glibc (les 11 d'Alpine + la police JetBrains Mono, absente de Void) |
+| Dépôt `.xbps` Plume signé (`make depot-void`) | ✅ 28 paquets compilés sous glibc : ceux d'Alpine, les applis propres à Plume Void et la police JetBrains Mono, absente de Void |
 | ISO live (`make iso-void`) | ✅ 1,6 Go, bureau inclus |
 | Démarrage du live (BIOS), utilisateur `plume` avec les groupes du bureau | ✅ Testé en VM |
 | Installation automatique (`install.sh --auto`) : partitions BIOS + UEFI, copie du live, dracut, GRUB | ✅ Testé en VM (bugs trouvés et corrigés : fuseau horaire, partition BIOS non reconnue par GRUB → `sgdisk`) |
@@ -191,7 +191,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Imprimantes, scanners | ✅ Testé en VM : CUPS et Avahi actifs, compte dans `lpadmin`, SANE + airscan, pare-feu ouvert pour la découverte (mDNS) ; vraie imprimante non testée |
 | Énergie (`plume-batterie`), firmwares (`plume-maj --bios`) | ✅ Testé en VM : mode économie sans mot de passe ; fwupd répond (en VM, son 1er démarrage est lent) |
 | VPN (`plume-vpn`) | ✅ Testé en VM : tunnel WireGuard ajouté, connecté, déconnecté (bug de nom trouvé et corrigé) ; OpenVPN et VPN d'entreprise non testés (il faut un serveur) |
-| Pilotes NVIDIA (`plume-pilotes`), wifi public (`plume-portail`) | ✅ Choix du pilote vérifié sur 10 cartes (RTX 40 → GT 430) ; détection du portail testée en VM (réseau normal) ; vrai portail non testé |
+| Pilotes NVIDIA (`plume-pilotes`), wifi public (`plume-portail`) | ✅ Choix du pilote vérifié sur 10 cartes (RTX 40 → GT 430) ; wifi d'hôtel testé en VM avec un faux portail : détecté, page ouverte dans Firefox |
 | Retour en arrière (`plume-retour`, btrfs) | ✅ Testé en VM, disque normal **et** chiffré : instantané, logiciel retiré + fichier ajouté, restauration, redémarrage → système revenu, `/home` intact, ancien système nettoyé ensuite ; aussi testé sur un disque btrfs en conteneur (6 instantanés automatiques gardés) |
 | Sauvegarde (`plume-sauvegarde`) | ✅ Testé en conteneur (dossiers datés, fichiers inchangés partagés, cache exclu) et en VM sur une clé USB |
 | Accessibilité (loupe, Orca en français, clavier à l'écran), HDR | ✅ Loupe testée en VM ; Orca, voix française et clavier installés ; HDR : passage au rendu Vulkan testé, vrai écran HDR non testé |
@@ -232,8 +232,8 @@ Les deux ISO sont sur la page **Releases** du dépôt GitHub :
 https://github.com/ESomnard/alpine-linux-based-on-distro/releases/latest
 
 - `plume-alpine-…-x86_64.iso` : connexion `root` (sans mot de passe), puis `sh /etc/plume/install.sh` ;
-- `plume-void-…-x86_64.iso` : session live `plume` / `voidlinux`, puis dans un terminal
-  `sudo sh /etc/plume/install.sh` ;
+- `plume-void-…-x86_64.iso` : session live `plume` / `voidlinux`, à essayer sans rien installer ; puis
+  **Installer Plume** dans les applications (ou, dans un terminal, `sudo sh /etc/plume/install.sh`) ;
 - `SHA256SUMS` : `sha256sum -c SHA256SUMS` pour vérifier le téléchargement.
 
 #### Secure Boot (PC récents)
@@ -1035,7 +1035,7 @@ Comparaison avec Ubuntu : ce qui manque vraiment au quotidien.
 | Priorité | Manque | Ce qui a été ajouté |
 |---|---|---|
 | ✅ fait| **Réglages du système** à la souris (comptes, applis par défaut, démarrage, stockage, clavier, souris, pare-feu, à propos) | `plume-systeme`, dans **Paramètres** |
-| ✅ fait| **Centre de contrôle** : réglages rapides, calendrier, notifications, « ne pas déranger » | `plume-centre` (`Super + c` ou clic sur l'heure) |
+| ✅ fait| **Centre de contrôle** : réglages rapides, calendrier, notifications, « ne pas déranger » | `plume-centre` (`Super + c` ou clic sur l'heure) ; les alertes urgentes (batterie, temps d'écran, disque) passent par-dessus une vidéo en plein écran, pas par-dessus un jeu |
 | ✅ fait| **Touches spéciales** : repère du volume et de la luminosité, lecture / pause / suivant pour toutes les applis, micro, clavier éclairé, pavé tactile | `plume-touches` ; mpv et les navigateurs répondent aussi |
 | ✅ fait| **Projeter** : dupliquer l'écran, l'étendre ou n'en garder qu'un | `Super + p` ; si le dernier écran allumé est débranché, celui du PC se rallume |
 | ✅ fait| **Calculatrice, Horloge** (alarmes, minuteur), **Notes** | `plume-calc`, `plume-horloge`, `plume-notes` |
@@ -1046,7 +1046,7 @@ Comparaison avec Ubuntu : ce qui manque vraiment au quotidien.
 | ✅ fait| **Formats courants** : photos iPhone (HEIC), WebP, miniatures des vidéos, archives, émojis en couleur | Paquets ajoutés, `/etc/xdg/mimeapps.list` |
 | ✅ fait| **Disques Windows** (NTFS, exFAT), dossiers partagés, **téléphones en USB**, formatage d'une clé | ntfs-3g, exfatprogs, gvfs, Disques |
 | ✅ fait| **Entretien automatique** (SSD, paquets téléchargés), **journal du système**, **mémoire pleine** | `plume-entretien`, socklog, earlyoom |
-| ✅ fait| **Vue d'ensemble** des fenêtres et des bureaux (Win + Tab, Mission Control), **gestes à trois doigts** | `Super + Tab` ; gestes pas encore essayés sur un vrai pavé tactile |
+| ✅ fait| **Vue d'ensemble** des fenêtres et des bureaux (Win + Tab, Mission Control), **gestes à trois doigts** | `Super + Tab` ; gestes testés en VM avec un pavé tactile simulé |
 | ✅ fait| **Installer à côté de Windows** : l'installateur effaçait tout le disque | `install.sh`, installateur graphique, menu de démarrage |
 | ✅ fait| **Partager sa connexion** en wifi (point d'accès mobile, Partage Internet) | `plume-partage`, dans **Paramètres** ; pas encore essayé sur une vraie carte wifi |
 | ✅ fait| **Batterie presque vide** : le PC s'éteignait d'un coup, sans prévenir | Alertes, mode économie, puis veille (`plume-batterie --surveiller`) |

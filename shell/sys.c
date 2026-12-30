@@ -335,8 +335,9 @@ void apps_load(void)
 
 /* nom et commande d'une appli d'après son fichier .desktop (même nom que l'app_id,
  * ou StartupWMClass=app_id) ; gardés en mémoire */
-static struct { char id[64], name[48], cmd[256], icon[96]; } cache[64];
+static struct { char id[64], name[48], cmd[256], icon[96]; bool jeu; } cache[64];
 static int ncache;
+static bool jeu; /* la dernière appli cherchée a la catégorie « Game » */
 
 static bool desktop_read(const char *path, const char *id, bool by_class, char *name, char *cmd, char *icon)
 {
@@ -344,7 +345,7 @@ static bool desktop_read(const char *path, const char *id, bool by_class, char *
 	if (!f)
 		return false;
 	char l[1024], nm[48] = "", ex[256] = "", ic[96] = "";
-	bool cls = !by_class, in_entry = false;
+	bool cls = !by_class, in_entry = false, game = false;
 	while (fgets(l, sizeof l, f)) {
 		l[strcspn(l, "\r\n")] = '\0';
 		if (l[0] == '[') {
@@ -361,6 +362,8 @@ static bool desktop_read(const char *path, const char *id, bool by_class, char *
 			snprintf(ic, sizeof ic, "%s", l + 5);
 		else if (!strncmp(l, "StartupWMClass=", 15) && !strcasecmp(l + 15, id))
 			cls = true;
+		else if (!strncmp(l, "Categories=", 11) && strstr(l, "Game"))
+			game = true;
 	}
 	fclose(f);
 	if (!cls || !nm[0])
@@ -376,6 +379,7 @@ static bool desktop_read(const char *path, const char *id, bool by_class, char *
 	snprintf(name, 48, "%s", nm);
 	snprintf(cmd, 256, "%s", ex);
 	snprintf(icon, 96, "%s", ic);
+	jeu = game;
 	return true;
 }
 
@@ -386,6 +390,7 @@ void desktop_info(const char *id, char *name, char *cmd, char *icon)
 			snprintf(name, 48, "%s", cache[i].name);
 			snprintf(cmd, 256, "%s", cache[i].cmd);
 			snprintf(icon, 96, "%s", cache[i].icon);
+			jeu = cache[i].jeu;
 			return;
 		}
 	const char *home = getenv("HOME");
@@ -394,7 +399,7 @@ void desktop_info(const char *id, char *name, char *cmd, char *icon)
 	snprintf(dirs[1], sizeof dirs[1], "/usr/share/applications");
 	snprintf(dirs[2], sizeof dirs[2], "%s/.local/share/flatpak/exports/share/applications", home ? home : "/nonexistent");
 	snprintf(dirs[3], sizeof dirs[3], "/var/lib/flatpak/exports/share/applications");
-	bool found = false;
+	bool found = jeu = false;
 	/* 1) fichier au nom de l'appli ; 2) StartupWMClass */
 	for (int d = 0; d < 4 && !found; d++) {
 		char p[700];
@@ -425,8 +430,16 @@ void desktop_info(const char *id, char *name, char *cmd, char *icon)
 		snprintf(cache[ncache].name, sizeof cache[0].name, "%s", name);
 		snprintf(cache[ncache].cmd, sizeof cache[0].cmd, "%s", cmd);
 		snprintf(cache[ncache].icon, sizeof cache[0].icon, "%s", icon);
+		cache[ncache].jeu = jeu;
 		ncache++;
 	}
+}
+
+bool desktop_jeu(const char *id)
+{
+	char name[48], cmd[256], icon[96];
+	desktop_info(id, name, cmd, icon);
+	return jeu;
 }
 
 /* 1re lettre d'un nom, en majuscule (icône de secours) */

@@ -35,7 +35,7 @@ mkdir -p /vp && cd /vp && wayland-scanner client-header "$WLR" wlr-virtual-point
 [ "$PARTIE" != lanceur ] || { cp -r /src/lanceur /bl && make -s -C /bl WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" >/dev/null 2>&1 && make -s -C /bl install PREFIX=/usr >/dev/null; }
 [ "$PARTIE" != energie ] || { make -s -C /v/alimentation WLR_PROTOCOLS=$S/protocoles 2>&1 | grep -E "warning|error" || true; make -s -C /v/alimentation install PREFIX=/usr >/dev/null; }
 [ "$PARTIE" != parametres ] || { make -s -C /v/parametres WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "main.c.*(warning|error)" || true; make -s -C /v/parametres install PREFIX=/usr >/dev/null; }
-[ "$PARTIE" != vue ] || { cp -r /src/shell /bs && make -s -C /bs WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" ; make -s -C /bs install PREFIX=/usr >/dev/null; }
+case "$PARTIE" in vue | alertes) cp -r /src/shell /bs; make -s -C /bs WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" || true; make -s -C /bs install PREFIX=/usr >/dev/null ;; esac
 [ "$PARTIE" != empreinte ] || { cp -r /src/hud /bh && make -s -C /bh clean; make -s -C /bh 2>&1 | grep -E "warning|error" || true; make -s -C /bh install PREFIX=/usr >/dev/null
 	sed -n 's/^printf \(.*\) > "$D\(\/etc\/pam.d\/plume-hud[a-z-]*\)"$/printf \1 > \2/p' /src/void/depot-inside.sh | sh; }   # les règles PAM livrées
 getent group _seatd >/dev/null || groupadd _seatd

@@ -33,6 +33,11 @@ if [ "${1:-}" = --preparer ]; then
 	if ! grep -qF '[app-name=plume-touches]' "$C"; then
 		printf '\n%s : repère des touches volume, luminosité…\n[app-name=plume-touches]\nanchor=bottom-center\nlayer=overlay\nouter-margin=0,0,24\nwidth=340\nhistory=0\ntext-alignment=center\nformat=<b>%%s</b>\n[mode=silence app-name=plume-touches]\ninvisible=0\n' "$MARQUE" >> "$C"
 	fi
+	# alertes urgentes (batterie, temps d'écran, disque) : par-dessus une vidéo en plein écran, pas par-dessus un jeu
+	# (plume-shell met le mode « jeu » tant qu'un jeu remplit un écran ; l'alerte se voit dès qu'on en sort)
+	if ! grep -qF '[mode=jeu' "$C"; then
+		printf '\n%s : alertes urgentes par-dessus une vidéo en plein écran, pas un jeu\n[urgency=critical]\nlayer=overlay\n[mode=jeu urgency=critical]\nlayer=top\n' "$MARQUE" >> "$C"
+	fi
 	# mako lit sa configuration au démarrage : on la lui fait relire (quand il est prêt)
 	for i in 1 2 3 4 5 6 7 8 9 10; do makoctl reload 2>/dev/null && break; sleep 1; done
 	exit 0

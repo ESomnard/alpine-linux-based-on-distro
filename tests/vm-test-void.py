@@ -253,6 +253,25 @@ ok &= vm.check("sauvegarde des fichiers sur un disque externe (plume-sauvegarde)
 ok &= vm.check("clé USB éjectée, le message est en français", "udiskie-umount /run/media/$(id -un)/PLUMEUSB && sleep 1 && makoctl list", r"Tu peux le débrancher")
 ok &= vm.check("mpv répond aux touches de lecture, 2e écran possible",
                "[ -e /etc/mpv/scripts/mpris.so ] && command -v playerctl wl-mirror && pgrep -u $(id -u) -f 'plume-ecrans --garde' && plume-ecrans --projeter && sleep 1 && makoctl list", r"Aucun autre écran")
+# faux wifi d'hôtel : tout ce qui part vers le port 80 est renvoyé vers une page de connexion
+vm.fichier("/tmp/hotel.py", "import http.server\nclass Page(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(302)\n"
+           "        self.send_header('Location', 'http://hotel.essai/connexion')\n        self.end_headers()\nhttp.server.HTTPServer(('127.0.0.1', 8099), Page).serve_forever()\n")
+vm.run("sudo nft 'add table ip hotel; add chain ip hotel sortie { type nat hook output priority -100; }; add rule ip hotel sortie tcp dport 80 redirect to :8099'; "
+       "setsid python3 -I /tmp/hotel.py >/dev/null 2>&1 & sleep 1")
+FENETRE = "swaymsg -t get_tree | jq -e '[.. | objects | select(.app_id? | strings | test(\"firefox\"; \"i\"))] | length > 0' >/dev/null"
+ok &= vm.check("wifi d'hôtel : détecté, la page de connexion s'ouvre dans Firefox ; ensuite, réseau normal",
+               f"plume-portail; for i in $(seq 60); do {FENETRE} && echo page-ouverte && break; sleep 0.5; done; pgrep -af canonical.html | head -1; "
+               "sudo nft delete table ip hotel; pkill -f /tmp/hotel.py; pkill -f /usr/lib/firefox/firefox; plume-portail",
+               r"Réseau : portail[\s\S]*page-ouverte[\s\S]*canonical\.html[\s\S]*Réseau : ok", 90)
+# gestes, avec un pavé tactile simulé (uinput) lu par le vrai sway
+vm.fichier("/tmp/pave.py", open("/tests/pave-tactile.py").read())
+vm.run("sudo modprobe uinput; swaymsg -q 'workspace 1; exec plume-calc'; sleep 5; swaymsg -q 'workspace 2; exec plume-notes'; sleep 5; swaymsg -q workspace 1")
+BUREAU = "bureau() { echo \"$1 : bureau $(swaymsg -t get_workspaces -r | jq -r '.[] | select(.focused) | .name')\"; }; "
+ok &= vm.check("pavé tactile : trois doigts vers la gauche, bureau suivant ; vers la droite, bureau d'avant",
+               BUREAU + "sudo python3 -I /tmp/pave.py gauche; bureau gauche; sudo python3 -I /tmp/pave.py droite; bureau droite", r"gauche : bureau 2\s+droite : bureau 1\s", 60)
+ok &= vm.check("pavé tactile : trois doigts vers le haut, vue d'ensemble",
+               "timeout 9 swaymsg -t subscribe -m '[\"tick\"]' > /tmp/tick.json & sleep 1; sudo python3 -I /tmp/pave.py haut; cat /tmp/tick.json; "
+               "wtype -k Escape; swaymsg -q '[app_id=plume-calc] kill'; swaymsg -q '[app_id=plume-notes] kill'", r"plume-vue", 60)
 ok &= vm.check("pas de deuxième verrou de veille : elogind laisse le capot et le bouton à Plume",
                "busctl --system get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager HandleLidSwitch 2>/dev/null || "
                "gdbus call --system -d org.freedesktop.login1 -o /org/freedesktop/login1 -m org.freedesktop.DBus.Properties.Get org.freedesktop.login1.Manager HandleLidSwitch", r"ignore")

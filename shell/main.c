@@ -1155,6 +1155,9 @@ int main(int argc, char **argv)
 			last = t;
 			if (t - last_sys >= 2.0) {
 				sys_update();
+#ifdef PLUME_VOID
+				jeu_signaler();
+#endif
 				last_sys = t;
 			}
 			time_t wall = time(NULL);

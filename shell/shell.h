@@ -196,6 +196,7 @@ void ipc_command(const char *fmt, ...);
 void ipc_refresh_workspaces(void);
 void ipc_refresh_tree(void);
 void ipc_refresh_inputs(void);
+void jeu_signaler(void); /* Plume Void : un jeu remplit l'écran, ou plus */
 
 /* sys.c */
 void sys_update(void);
@@ -237,6 +238,7 @@ void draw_menu(struct output *o, cairo_t *cr, int W, int H);
 /* sys.c : dock = épinglées | ouvertes non épinglées | ⏻ (refait à chaque changement de fenêtres) */
 void dock_compose(void);
 void desktop_info(const char *id, char *name, char *cmd, char *icon);
+bool desktop_jeu(const char *id); /* un jeu ou un émulateur, d'après son fichier .desktop */
 /* menu.c : réécrire le dock (glisser une icône pour la déplacer ou la retirer) */
 void dock_move(const char *label, const char *before_label);
 void dock_remove_label(const char *label);
