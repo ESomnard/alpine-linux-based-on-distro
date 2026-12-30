@@ -1,7 +1,7 @@
 # Plume Linux — deux versions : Alpine (musl) et Void (glibc)
 ARCH ?= x86_64
 
-.PHONY: iso depot run test vm vm-live clean iso-void depot-void test-void release isos vm-void vm-live-void run-void
+.PHONY: iso depot run test vm vm-live clean iso-void depot-void test-void test-void-usage test-void-energie test-void-wifi test-void-windows release isos vm-void vm-live-void run-void
 
 depot:          ## Construit le dépôt .apk Plume signé dans out/depot/ (via Docker)
 	./build/depot.sh
@@ -20,8 +20,16 @@ isos: iso iso-void  ## Les deux ISO
 release:        ## Prépare la mise en téléchargement des deux ISO (GitHub Releases)
 	./build/publier-release.sh
 
-test-void:      ## Test automatique de Plume Void dans une VM
+# un par un ; « make -j3 test-void » lance ensemble les trois derniers (il faut alors 9 Go de mémoire libre)
+test-void: test-void-usage test-void-energie test-void-wifi test-void-windows   ## Tests de Plume Void en VM
+test-void-usage:      ## … installation, services, session, retour en arrière, démarrage BIOS et UEFI
 	./tests/vm-test-void.sh
+test-void-energie: test-void-usage    ## … veille, batterie vide, veille prolongée
+	./tests/vm-energie-void.sh
+test-void-wifi: test-void-usage       ## … partage de connexion, avec un faux téléphone
+	./tests/vm-wifi-void.sh
+test-void-windows: test-void-usage    ## … à côté de Windows, Secure Boot
+	./tests/vm-windows-void.sh
 
 vm-void:        ## VM graphique (VNC) sur le disque installé par `make test-void`
 	PLUME=void ./tests/vm-gui.sh disk

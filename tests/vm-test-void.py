@@ -3,87 +3,28 @@
 1. démarre l'ISO live (noyau + initrd extraits, console=ttyS0), connexion root
 2. installation automatique (install.sh --auto) sur le disque virtuel
 3. redémarre sur le disque (BIOS), vérifie services, paquets Plume, sécurité, écran HUD
+4. ouvre une vraie session (greetd), tape les mots de passe au clavier de la VM
+5. retour en arrière, puis démarrage du même disque en UEFI
 """
-import glob
+import base64
 import os
 import re
 import sys
 
-import pexpect
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from vm_void import CHIFFRE, PHRASE, PW, RESULTATS, UEFI, VM, die, live, step, uefi_neuf  # noqa: E402
 
-ISO = sys.argv[1]
-DISK = "/o/test-void/disk.qcow2"
-PW = "plume-test-123"
-CHIFFRE = os.environ.get("PLUME_TEST_CHIFFRE") == "1"
-PHRASE = "phrase-test-456"
-QEMU = "qemu-system-x86_64 -accel tcg,thread=multi -cpu max -m 3072 -smp 4 -nographic"
-log = open("/o/test-void/vm.log", "w", encoding="utf-8", errors="replace", buffering=1)
-counter = 0
-
-
-def step(msg):
-    print(f"\n### {msg}", flush=True)
-    log.write(f"\n### {msg}\n")
-
-
-def die(msg):
-    step(f"ECHEC : {msg}")
-    sys.exit(1)
-
-
-class VM:
-    def __init__(self, args):
-        self.p = pexpect.spawn(f"{QEMU} {args}", encoding="utf-8", codec_errors="replace", timeout=300)
-        self.p.logfile_read = log
-
-    def expect(self, pats, timeout, what):
-        try:
-            return self.p.expect(pats, timeout=timeout)
-        except pexpect.TIMEOUT:
-            die(f"délai dépassé ({what})")
-        except pexpect.EOF:
-            die(f"la VM s'est arrêtée ({what})")
-
-    def run(self, cmd, timeout=300):
-        """Lance une commande ; renvoie (code de sortie, sortie)."""
-        global counter
-        counter += 1
-        self.p.send(f'{cmd} ; echo "@@F""IN-{counter}-$?@@"\r')
-        self.expect(rf"@@FIN-{counter}-(\d+)@@", timeout, cmd[:60])
-        code = int(self.p.match.group(1))
-        out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", self.p.before)  # sans les couleurs
-        return code, out
-
-    def check(self, what, cmd, pattern=None, timeout=300):
-        code, out = self.run(cmd, timeout)
-        ok = code == 0 and (pattern is None or re.search(pattern, out) is not None)
-        step(f"{'OK' if ok else 'ECHEC'} : {what}")
-        return ok
-
-    def login(self, user, pw):
-        self.expect(r"login: ?$", 1800, "invite de connexion")
-        self.p.send(f"{user}\r")
-        self.expect("assword:", 120, "mot de passe")
-        self.p.send(f"{pw}\r")
-        self.expect([r"\$ ?$", r"# ?$"], 180, "invite du shell")
-        self.run("export PS1='$ ' TERM=dumb; stty -echo cols 200", 60)
-
-
+DISK = f"{RESULTATS}/disk.qcow2"
 # PLUME_TEST_PHASE2=1 : disque déjà installé, on ne refait que les vérifications
 PHASE2 = os.environ.get("PLUME_TEST_PHASE2") == "1"
 
 # ============================ live + installation ============================
 if not PHASE2:
-    cfg = open("/tmp/isoboot/isolinux/isolinux.cfg").read()
-    m = re.search(r"APPEND initrd=\S+\s+(.*)", cfg)
-    kargs = re.sub(r"\s+", " ", m.group(1)).strip()
-    step(f"Phase 1 : ISO live (noyau : {kargs[:120]})")
-    vm = VM(f"-no-reboot -cdrom {ISO} -kernel /tmp/isoboot/vmlinuz -initrd /tmp/isoboot/initrd "
-            f"-append '{kargs} console=ttyS0,115200' "
-            f"-drive file={DISK},if=virtio -nic user,model=virtio-net-pci")
-    vm.login("root", "voidlinux")
+    step("Phase 1 : ISO live")
+    vm = live(f"-drive file={DISK},if=virtio,cache=unsafe")
     step("Live OK")
     vm.check("utilisateur live plume (groupes du bureau)", "id plume", r"_seatd")
+    vm.run("modprobe test_power")   # fausse batterie du noyau : l'installateur se croit sur un portable
     vm.check("paquets Plume dans le live", "xbps-query plume-bureau", r"pkgver: plume-bureau")
     conf = (f'DISQUE=/dev/vda\nUTILISATEUR=Test.Plume\nNOM_COMPLET="Élève Test"\nMOT_DE_PASSE={PW}\nREDEMARRER=non\nNOYAU_EXTRA="console=ttyS0,115200"\n')
     if CHIFFRE:
@@ -100,26 +41,22 @@ if not PHASE2:
         vm.run("chroot /mnt grub-mkconfig -o /boot/grub/grub.cfg 2>&1 | tail -5; grep -c initramfs /mnt/boot/grub/grub.cfg", 600)
         die("installation : " + out[-600:])
     step("Installation terminée")
-    vm.run("poweroff", 120) if False else vm.p.send("poweroff\r")
-    try:
-        vm.p.expect(pexpect.EOF, timeout=300)
-    except pexpect.TIMEOUT:
-        vm.p.terminate(force=True)
+    vm.fin()
 
 # ============================== système installé =============================
 step("Phase 2 : démarrage sur le disque (BIOS)")
-vm = VM(f"-no-reboot -drive file={DISK},if=virtio -nic user,model=virtio-net-pci "
-        "-device qemu-xhci -drive if=none,id=cle,format=raw,file=/tmp/usb.img -device usb-storage,drive=cle,removable=on")
-if CHIFFRE:
-    vm.expect(r"[Pp]assword|[Pp]assphrase", 900, "demande de la phrase secrète")
-    vm.p.send(f"{PHRASE}\r")
-    step("Phrase secrète acceptée")
+vm = VM(f"-no-reboot -drive file={DISK},if=virtio,cache=unsafe -nic user,model=virtio-net-pci "
+        "-device qemu-xhci -drive if=none,id=cle,format=raw,file=/tmp/usb.img -device usb-storage,drive=cle,removable=on "
+        "-drive if=none,id=nv,driver=null-co,size=64M,read-zeroes=on -device nvme,id=essai-nvme,serial=plume,drive=nv "   # sait dire sa santé
+        "-drive file=/tmp/essai.img,format=raw,if=virtio,readonly=on")
+vm.phrase()
 vm.login("Test.Plume", PW)
 step("Connexion de l'utilisateur OK")
 ok = True
 ok &= vm.check("glibc", "ldd --version | head -1", r"GNU libc|GLIBC")
 ok &= vm.check("composants Plume installés (14 ou plus)", "xbps-query -l | grep -c ' plume-'", r"\b(1[4-9]|2[0-9])\b")
-for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "bluetoothd", "zramen", "polkitd", "cupsd", "avahi-daemon", "power-profiles-daemon"):
+for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "bluetoothd", "zramen", "polkitd", "cupsd", "avahi-daemon", "power-profiles-daemon",
+          "elogind", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien"):
     ok &= vm.check(f"service {s}", f"sudo -n true 2>/dev/null; echo {PW} | sudo -S sv status {s}", r"run:")
 ok &= vm.check("écran de connexion plume-hud (greetd + cage)", "pgrep -af 'plume-hud --greeter'", r"plume-hud")
 ok &= vm.check("pare-feu actif", f"echo {PW} | sudo -S nft list chain inet filter input", r"policy drop")
@@ -197,7 +134,6 @@ dbus-run-session sh -c '
   swaymsg exit
 '
 """
-import base64
 b64 = base64.b64encode(SESSION.encode()).decode()
 code, out = vm.run(f"echo {b64} | base64 -d > /tmp/session.sh; sh /tmp/session.sh 2>&1 | grep -v 'I/O error' | tail -25", 400)
 step("OK : portail partage d'écran (wlr)" if "portail-ecran-ok" in out else "ECHEC : portail partage d'écran (wlr)")
@@ -244,10 +180,97 @@ ok &= vm.check("pare-feu : découverte des imprimantes (mDNS) ouverte",
 ok &= vm.check("VS Code natif dans la Logithèque",
                "grep -c '| vscode |' /usr/share/plume/logitheque.txt && xbps-query -R vscode | grep -m1 pkgver", r"pkgver: vscode")
 ok &= vm.check("Écrans dans la grille des applications", "grep -c '^Name=Écrans' /usr/share/applications/plume-ecrans.desktop", r"1")
+# réglages du système, accessoires, formats, entretien
+ok &= vm.check("journal du système (socklog)", "logger -t plume-essai bonjour-journal; sleep 2; "
+               f"echo {PW} | sudo -S sh -c 'grep -rhs bonjour-journal /var/log/socklog/ | tail -1'", r"bonjour-journal")
+ok &= vm.check("entretien : SSD et paquets téléchargés", f"echo {PW} | sudo -S plume-entretien && [ -e /var/lib/plume/entretien ] && echo entretien-ok", r"entretien-ok", 120)
+ok &= vm.check("santé des disques : un bon disque", "cat /var/lib/plume/disques", r"nvme0n1\|[^|\n]+\|ok\|")
+vm.moniteur("qom-set /machine/peripheral/essai-nvme smart_critical_warning 4")
+ok &= vm.check("santé des disques : panne annoncée par le disque", f"echo {PW} | sudo -S plume-entretien >/dev/null 2>&1; cat /var/lib/plume/disques", r"nvme0n1\|[^|\n]+\|danger\|", 120)
+ok &= vm.check("chaque commande lancée par les raccourcis, le démarrage et les applis Plume existe",
+               "{ grep -rhoE 'exec(_always)? +[a-zA-Z][a-zA-Z0-9_-]+' /etc/sway/config.d ~/.config/sway | sed 's/.* //'; "
+               "sed -nE 's/^Exec=(env +([A-Z_]+=[^ ]* +)*)?([^ ]+).*/\\3/p' /usr/share/applications/plume-*.desktop; } | sort -u > /tmp/cmd.txt; "
+               "while read -r c; do command -v \"$c\" >/dev/null || echo \"absente:$c\"; done < /tmp/cmd.txt; echo $(wc -l < /tmp/cmd.txt) commandes, fin-liste",
+               r"^(?![\s\S]*absente:)[\s\S]*[3-9]\d commandes, fin-liste")
+ok &= vm.check("texte d'une image : Tesseract et le français", "tesseract-ocr --list-langs", r"(?m)^fra\s*$")
+ok &= vm.check("lecteur d'empreintes : service lancé à la demande (pas de lecteur ici)", "fprintd-list $(id -un) 2>&1 | tail -2", r"No devices available")
+ok &= vm.check("plume-parefeu sans sudo", "plume-parefeu", r"Pare-feu : ACTIF")
+ok &= vm.check("veille prolongée activée d'office sur un portable", "plume-veille-prolongee; grep -o 'resume=UUID=[^ ]* resume_offset=[0-9]*' /proc/cmdline", r"ACTIVE \(\d+ Go[\s\S]*resume_offset=[1-9]")
+ok &= vm.check("pays du wifi : celui du fuseau", "grep Country /etc/iwd/main.conf; ls /usr/lib/firmware/regulatory.db", r"Country=FR[\s\S]*regulatory\.db")
+ok &= vm.check("applications par défaut", "for t in text/plain image/png video/mp4 application/pdf application/zip application/vnd.microsoft.portable-executable inode/directory x-scheme-handler/https; do "
+               "XDG_CURRENT_DESKTOP=sway xdg-mime query default $t | tr '\\n' ' '; done", r"plume-notes\S* imv\S* mpv\S* org.pwmt.zathura\S* xarchiver\S* plume-ouvrir\S* pcmanfm\S* firefox")
+ok &= vm.check("chaque application par défaut est installée",
+               "sed -n 's/.*=//p' /etc/xdg/mimeapps.list | sort -u | while read a; do [ -e /usr/share/applications/$a ] || echo absente:$a; done; echo fin-liste", r"^(?![\s\S]*absente:)[\s\S]*fin-liste")
+ok &= vm.check("calculatrice", "plume-calc '200+10%'", r"220")
+ok &= vm.check("émojis en français", "grep -c . /usr/share/plume/emojis.txt && grep -m1 'cœur rouge' /usr/share/plume/emojis.txt", r"cœur rouge")
+A = "/usr/lib/plume/systeme-admin"
+ok &= vm.check("compte standard : créé, peut éteindre, pas administrateur",
+               f"echo {PW} | sudo -S true; echo azerty12 | sudo {A} compte-ajouter lea 'Léa Essai' standard && "
+               "sudo -l -U lea | grep -q poweroff && ! id -nG lea | grep -qw wheel && ! sudo -u lea sudo -n id 2>/dev/null && echo lea-ok", r"lea-ok")
+ok &= vm.check("compte supprimé", f"sudo {A} compte-supprimer lea effacer && ! id lea 2>/dev/null && [ ! -e /home/lea ] && echo parti", r"parti")
 # capture de l'écran de connexion (cage accepte grim)
 vm.run(f"echo {PW} | sudo -S sh -c '"
        "XDG_RUNTIME_DIR=/var/lib/_greeter/runtime WAYLAND_DISPLAY=$(ls /var/lib/_greeter/runtime | grep -m1 ^wayland-[0-9]$) "
        "grim /tmp/g.png' ; echo ===B64START greeter=== ; base64 /tmp/g.png ; echo ===B64END===", 300)
+ok &= vm.session()
+ok &= vm.check("elogind : session active sur l'écran", "loginctl show-session $XDG_SESSION_ID -p Active -p Type -p Seat | tr '\\n' ' '", r"(?=.*Active=yes)(?=.*Seat=seat0)")
+ok &= vm.check("session : agent polkit, alarmes, presse-papiers lancés",
+               "pgrep -u $(id -u) -f polkit-mate-auth && pgrep -u $(id -u) -f plume-alarmes && pgrep -u $(id -u) -f 'wl-paste --watch' && echo lances", r"lances")
+ok &= vm.check("trousseau ouvert avec le mot de passe de la session",
+               "printf secret-essai | timeout 20 secret-tool store --label=essai service plume-essai && timeout 20 secret-tool lookup service plume-essai", r"secret-essai", 60)
+# changer son mot de passe (comme Paramètres > Comptes) : le trousseau suit, il s'ouvre avec le nouveau
+AUTRE = "autre-essai-456"
+CHANGER = "printf '%s\\n' {0} {1} {1} | LC_ALL=C passwd >/dev/null"
+ok &= vm.check("mot de passe changé : le trousseau s'ouvre avec le nouveau",
+               CHANGER.format(PW, AUTRE) + " && gdbus call --session -d org.freedesktop.secrets -o /org/freedesktop/secrets "
+               "-m org.freedesktop.Secret.Service.Lock \"['/org/freedesktop/secrets/collection/login']\" && "
+               f"printf {AUTRE} | gnome-keyring-daemon --unlock >/dev/null && timeout 20 secret-tool lookup service plume-essai; echo; "
+               + CHANGER.format(AUTRE, PW) + " && echo remis", r"secret-essai[\s\S]*remis", 90)
+vm.run("grim -g '0,0 64x64' /tmp/petite.png; wl-copy -t image/png < /tmp/petite.png; sleep 1; printf copie-de-texte | wl-copy; sleep 1")
+ok &= vm.check("historique du presse-papiers : textes et images", "cliphist -db-path $XDG_RUNTIME_DIR/plume-presse-papiers.db list", r"copie-de-texte[\s\S]*binary data[^\n]*png")
+# touches spéciales (vraies touches du clavier virtuel), clé USB (déjà ouverte par la session sans écran, plus haut)
+vm.run("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.50")
+for touche, attendu in (("volumeup", "Volume  55 %"), ("audiomute", "Son coupé"), ("audioplay", "Aucune musique")):
+    vm.moniteur(f"sendkey {touche}")
+    ok &= vm.check(f"touche {touche} : repère à l'écran", f"for i in $(seq 60); do makoctl list | grep -F '{attendu}' && break; sleep 0.1; done", re.escape(attendu))
+ok &= vm.check("clé USB ouverte dans la session ; éjectée, le message est en français",
+               "mountpoint /run/media/$(id -un)/PLUMEUSB && udiskie-umount /run/media/$(id -un)/PLUMEUSB && sleep 1 && makoctl list", r"Tu peux le débrancher")
+ok &= vm.check("mpv répond aux touches de lecture, 2e écran possible",
+               "[ -e /etc/mpv/scripts/mpris.so ] && command -v playerctl wl-mirror && pgrep -u $(id -u) -f 'plume-ecrans --garde' && plume-ecrans --projeter && sleep 1 && makoctl list", r"Aucun autre écran")
+ok &= vm.check("pas de deuxième verrou de veille : elogind laisse le capot et le bouton à Plume",
+               "busctl --system get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager HandleLidSwitch 2>/dev/null || "
+               "gdbus call --system -d org.freedesktop.login1 -o /org/freedesktop/login1 -m org.freedesktop.DBus.Properties.Get org.freedesktop.login1.Manager HandleLidSwitch", r"ignore")
+ok &= vm.check("formater demande toujours le mot de passe, même devant l'écran",
+               "! pkcheck --action-id org.freedesktop.udisks2.modify-device --process $(pgrep -u $(id -u) -x sway | head -1) && echo formatage-protege", r"formatage-protege")
+# mots de passe tapés avec de vraies touches (sendkey), Entrée comprise
+ATTENDRE = "for i in $(seq 40); do swaymsg -t get_tree | jq -e '[.. | objects | select(.app_id? | strings | test(\"{}\"))] | length > 0' >/dev/null && break; sleep 0.5; done; sleep 2"
+# lancés par sway (« swaymsg exec ») : polkit cherche l'agent de la session d'où vient la demande, et la
+# console série en est une autre
+vm.run("swaymsg -q 'exec plume-admin id -un > /tmp/admin.txt 2>&1'; " + ATTENDRE.format("^plume-admin$"), 60)
+vm.taper(PW + "\n")
+ok &= vm.check("mot de passe administrateur des outils Plume (plume-admin)", "sleep 3; cat /tmp/admin.txt", r"(?m)\broot\s*$")
+vm.run("swaymsg -q 'exec pkexec id -un > /tmp/pkexec.txt 2>&1'; " + ATTENDRE.format("polkit"), 60)
+vm.taper(PW + "\n")
+ok &= vm.check("mot de passe administrateur des autres applis (polkit)", "sleep 4; cat /tmp/pkexec.txt", r"(?m)\broot\s*$")
+# empreinte digitale : fprintd avec un lecteur virtuel (tests/lecteur-virtuel.sh), et les vraies règles polkit et PAM
+vm.fichier("/tmp/poser.py", "import socket, sys, time\n"
+           "for _ in range(60):\n    try:\n        s = socket.socket(socket.AF_UNIX); s.connect('/tmp/doigt.sock'); s.sendall(b'SCAN ' + sys.argv[1].encode()); break\n"
+           "    except OSError:\n        time.sleep(0.2)\nelse:\n    sys.exit('le lecteur n attend pas de doigt')\n")
+vm.run(f"echo {PW} | sudo -S sh -c 'mkdir -p /mnt/essai && mount -o ro LABEL=ESSAI /mnt/essai && install -m755 /mnt/essai/libfprint-2.so.2 /tmp/; umount /mnt/essai; pkill -x fprintd; sleep 1; "
+       "FP_VIRTUAL_DEVICE=/tmp/doigt.sock LD_LIBRARY_PATH=/tmp setsid -f /usr/libexec/fprintd -t </dev/null >/tmp/fprintd.txt 2>&1'; sleep 2")
+vm.run("swaymsg -q 'exec fprintd-enroll -f right-index-finger > /tmp/doigt.txt 2>&1'; " + ATTENDRE.format("polkit"), 60)
+vm.taper(PW + "\n")
+ok &= vm.check("empreinte : un doigt enregistré, avec son mot de passe",
+               "sleep 3; for i in 1 2 3 4 5; do sudo python3 -I /tmp/poser.py index || break; sleep 0.5; done; sleep 1; cat /tmp/doigt.txt", r"enroll-completed", 60)
+VERROUILLE = "pgrep -u $(id -u) -x plume-hud >/dev/null"
+ok &= vm.check("empreinte : mauvais doigt refusé, le bon déverrouille l'écran",
+               f"swaymsg -q 'exec plume-hud -f'; sleep 4; {VERROUILLE} && sudo python3 -I /tmp/poser.py majeur && sleep 2 && {VERROUILLE} && "
+               f"sudo python3 -I /tmp/poser.py index && sleep 3 && ! {VERROUILLE} && echo ouvert-au-doigt", r"ouvert-au-doigt", 60)
+vm.run("sudo pkill -x fprintd; sudo rm -rf /var/lib/fprint/$(id -un)")
+vm.run("swaymsg -q exec plume-systeme; sleep 5; swaymsg -q exec plume-centre; sleep 5; grim /tmp/s.png; echo ===B64START session===; base64 /tmp/s.png; echo ===B64END===", 120)
+vm.run("swaymsg exit; sleep 6")
+ok &= vm.check("déconnexion : retour à l'écran de connexion", "pgrep -af 'plume-hud --greeter'", r"plume-hud", 60)
+
 vm.run("df -h / | tail -1; free -m | sed -n 2p")
 # slim-firmware (en dernier : allège le disque de test)
 ok &= vm.check("slim-firmware : firmwares allégés, mises à jour xbps toujours possibles",
@@ -274,22 +297,27 @@ step("OK : instantané créé" if m else "ECHEC : instantané")
 if m:
     vm.run(f"echo {PW} | sudo -S xbps-remove -y micro >/dev/null; sudo touch /etc/plume-marqueur; echo apres > ~/apres.txt; command -v micro || echo micro-retire", 300)
     ok &= vm.check("retour en arrière (restauration)", f"echo {PW} | sudo -S plume-retour restaurer {m.group(1)} --oui", r"Système remis", 300)
-    vm.p.send(f"echo {PW} | sudo -S reboot\r")
-    try:
-        vm.p.expect(pexpect.EOF, timeout=300)
-    except pexpect.TIMEOUT:
-        vm.p.terminate(force=True)
+    vm.fin("reboot")
     # ============================ après le retour en arrière ============================
     step("Phase 3 : redémarrage après le retour en arrière")
-    vm = VM(f"-no-reboot -drive file={DISK},if=virtio -nic user,model=virtio-net-pci")
-    if CHIFFRE:
-        vm.expect(r"[Pp]assword|[Pp]assphrase", 900, "demande de la phrase secrète")
-        vm.p.send(f"{PHRASE}\r")
+    vm = VM(f"-no-reboot -drive file={DISK},if=virtio,cache=unsafe -nic user,model=virtio-net-pci")
+    vm.phrase()
     vm.login("Test.Plume", PW)
     ok &= vm.check("après retour : logiciel retiré revenu, fichier système ajouté disparu",
                    "command -v micro && [ ! -e /etc/plume-marqueur ] && echo systeme-revenu", r"systeme-revenu")
     ok &= vm.check("après retour : fichiers personnels intacts (/home)", "cat ~/doc.txt ~/apres.txt", r"doc[\s\S]*apres")
     ok &= vm.check("après retour : ancien système nettoyé au prochain instantané",
                    f"echo {PW} | sudo -S plume-retour creer suivant >/dev/null && [ \"$(sudo plume-retour | grep -c ancien)\" = 0 ] && echo ancien-nettoye", r"ancien-nettoye")
+vm.fin()
+
+# ============================== démarrage UEFI ===============================
+step("Phase 4 : le même disque démarré en UEFI (OVMF)")
+uefi_neuf()
+vm = VM(f"-no-reboot {UEFI} -drive file={DISK},if=virtio,cache=unsafe -nic user,model=virtio-net-pci")
+vm.phrase()
+vm.login("Test.Plume", PW)
+ok &= vm.check("démarrage UEFI", "[ -d /sys/firmware/efi/efivars ] && echo uefi-ok", r"uefi-ok")
+ok &= vm.check("UEFI : écran de connexion", "for i in $(seq 30); do pgrep -f 'plume-hud --greeter' >/dev/null && break; sleep 1; done; pgrep -af 'plume-hud --greeter'", r"plume-hud", 60)
 step("SUCCES : tous les tests sont passés" if ok else "ECHEC : au moins un test a échoué")
-vm.p.send(f"echo {PW} | sudo -S poweroff\r")
+vm.fin()
+sys.exit(0 if ok else 1)
