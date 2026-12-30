@@ -28,10 +28,17 @@ if os.environ.get("PLUME_TEST_PHASE2") != "1":
     vm.fin()
 
 subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", ANCIEN, "-F", "qcow2", "/tmp/maj.qcow2"], check=True)
+# paquets Void déjà téléchargés pour fabriquer l'ISO : la VM ne va chercher sur Internet que les plus récents
+CACHE = "-virtfs local,path=/o/cache-void,mount_tag=paquets,security_model=none,readonly=on"
+PRENDRE = """modprobe 9pnet_virtio && mount -t 9p -o trans=virtio,version=9p2000.L,ro,msize=262144 paquets /mnt || exit
+mkdir -p /var/cache/xbps && cd /mnt && for f in *.xbps *.xbps.sig2; do
+	case $f in plume-*) ;; *) [ -e /var/cache/xbps/$f ] || ln -s /mnt/$f /var/cache/xbps/ ;; esac
+done
+"""
 MACHINE = f"-no-reboot -drive file=/tmp/maj.qcow2,if=virtio,cache=unsafe {RESEAU}"
 
 step("Phase 2 : mise à jour par plume-maj")
-vm = VM(MACHINE)
+vm = VM(f"{MACHINE} {CACHE}")
 vm.login("Test.Plume", PW)
 vm.sudo_durable()
 vm.run("xbps-query -l | grep -E ' plume-(bureau|outils|reglages|shell)-' | awk '{print $2}'; ls /var/service/")
@@ -41,12 +48,15 @@ vm.run("AVANT=$(pgrep -u $(id -u) -x sway | head -1)")
 vm.run("echo 'bindsym Mod4+F12 exec foot   # à moi' >> ~/.config/sway/config; mkdir -p ~/.config/plume; echo 'VERROU=15 ECRAN=20' > ~/.config/plume/veille.conf; cp ~/.config/sway/config /tmp/avant.conf; cp ~/.config/sway/config ~/avant.conf")
 ok &= vm.internet()
 vm.run("printf 'repository=http://10.0.2.2:8000\\n' | sudo tee /etc/xbps.d/05-essai.conf")
+vm.fichier("/tmp/prendre.sh", PRENDRE)
+vm.run("sudo sh /tmp/prendre.sh; ls /var/cache/xbps | wc -l")
 code, out = vm.run("sudo xbps-install -S 2>&1 | tail -4; plume-maj -y 2>&1 | tail -40", 3600)
 ok &= vm.check("mise à jour faite", "[ \"$(xbps-query -p pkgver plume-bureau)\" = \"$(xbps-query -R -p pkgver plume-bureau)\" ] && xbps-query -p pkgver plume-bureau && xbps-query plume-centre | grep -m1 pkgver", r"plume-centre")
 if not ok:
     step("Fin de la mise à jour :\n" + out[-2500:])
 ok &= vm.check("la session ouverte pendant la mise à jour continue", "sleep 5; [ -n \"$AVANT\" ] && [ \"$AVANT\" = \"$(pgrep -u $(id -u) -x sway | head -1)\" ] && swaymsg -t get_version && "
                "pgrep -u $(id -u) -x plume-shell && echo continue", r"continue")
+vm.run("sudo find /var/cache/xbps -type l -delete; sudo umount /mnt")
 ok &= vm.check("plus rien à mettre à jour", "sudo xbps-install -Sun; echo fini", r"fini")
 ok &= vm.check("paquets en ordre", "sudo xbps-pkgdb -a 2>&1 | grep -viE 'plume-void|sha256 mismatch|^$' | tail; echo verifie", r"verifie", 300)
 vm.fin("reboot")
@@ -66,7 +76,7 @@ ok &= vm.check("configuration sway acceptée, sans avertissement", "swaymsg relo
 ok &= vm.check("nouveautés lancées dans la session (presse-papiers, alarmes, batterie, mots de passe)",
                "pgrep -u $(id -u) -f 'wl-paste --watch' && pgrep -u $(id -u) -f plume-alarmes && pgrep -u $(id -u) -f polkit-mate-auth && echo lances", r"lances")
 ok &= vm.check("touches de lecture, 2e écran, clés USB en français",
-               "command -v playerctl wl-mirror && [ -e /etc/mpv/scripts/mpris.so ] && pgrep -u $(id -u) -f 'plume-ecrans --garde' && grep -qF '[app-name=plume-touches]' ~/.config/mako/config && "
+               "command -v playerctl wl-mirror && [ -e /etc/mpv/scripts/mpris.so ] && pgrep -u $(id -u) -f 'plume-ecrans --garde' && grep -qF '[app-name=plume-touches]' ~/.config/mako/config && grep -qF '[mode=jeu' ~/.config/mako/config && "
                "tr '\\0' '\\n' < /proc/$(pgrep -u $(id -u) -f bin/udiskie | head -1)/cmdline | grep udiskie.yml", r"udiskie\.yml")
 ok &= vm.check("elogind : session active", "loginctl show-session $XDG_SESSION_ID -p Active", r"Active=yes")
 ok &= vm.check("trousseau ouvert avec le mot de passe de la session",

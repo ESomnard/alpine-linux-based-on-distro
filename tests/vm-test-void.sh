@@ -19,15 +19,15 @@ fi
 
 ./tests/lecteur-virtuel.sh   # empreintes digitales
 
+IMAGE=$(./tests/image-vm.sh)
 # KVM s'il existe : une dizaine de minutes au lieu d'une heure et plus en émulation
 KVM=""
 [ -w /dev/kvm ] && KVM="--device /dev/kvm"
 CODE=0
 docker run --rm $KVM --platform linux/amd64 --name plume-void-test -e PLUME_TEST_CHIFFRE -e PLUME_TEST_RAM -e PLUME_TEST_PHASE2 -e PLUME_TEST_DEPOT \
 	-v "$PWD/out":/o -v "$PWD/tests":/tests:ro -v "$PWD/void/rootfs/etc":/depot:ro \
-	alpine:latest sh -c "
+	"$IMAGE" sh -c "
 		set -e
-		apk add -q --no-cache qemu-system-x86_64 qemu-img python3 py3-pexpect xorriso dosfstools mtools ovmf >/dev/null
 		# fausse clé USB (FAT) pour le test de montage sans mot de passe
 		truncate -s 512M /tmp/usb.img && mkfs.vfat -n PLUMEUSB /tmp/usb.img >/dev/null
 		echo cle-usb-lue > /tmp/bonjour.txt && mcopy -i /tmp/usb.img /tmp/bonjour.txt ::/bonjour.txt

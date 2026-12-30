@@ -13,14 +13,14 @@ if [ "${PLUME_TEST_PHASE2:-}" = 1 ]; then
 else
 	rm -rf out/test-maj && mkdir -p out/test-maj
 fi
+IMAGE=$(./tests/image-vm.sh)
 KVM=""
 [ -w /dev/kvm ] && KVM="--device /dev/kvm"
 CODE=0
 docker run --rm $KVM --platform linux/amd64 --name plume-maj-test -e PLUME_TEST_RAM -e PLUME_TEST_PHASE2 -e PLUME_TEST_DOSSIER=/o/test-maj \
 	-v "$PWD/out":/o -v "$(realpath "$ISO")":/ancienne.iso:ro -v "$PWD/tests":/tests:ro \
-	alpine:latest sh -c "
+	"$IMAGE" sh -c "
 		set -e
-		apk add -q --no-cache qemu-system-x86_64 qemu-img python3 py3-pexpect xorriso netpbm >/dev/null
 		cd /tmp && xorriso -osirrox on -indev /ancienne.iso -extract /boot /tmp/isoboot >/dev/null 2>&1
 		[ \"\${PLUME_TEST_PHASE2:-}\" = 1 ] || qemu-img create -q -f qcow2 /o/test-maj/ancien.qcow2 32G
 		(cd /o/depot-void/x86_64 && exec python3 -I -m http.server 8000 >/dev/null 2>&1) &

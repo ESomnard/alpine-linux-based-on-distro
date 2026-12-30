@@ -11,12 +11,12 @@ DISQUE=out/test-void/disk.qcow2
 ISO="$(ls -t out/plume-void-*.iso 2>/dev/null | head -1)"
 [ -n "$ISO" ] || { echo "Aucune ISO Void dans out/ — lance d'abord 'make iso-void'." >&2; exit 1; }
 rm -rf out/test-wifi && mkdir -p out/test-wifi out/hwsim out/cache-void
+IMAGE=$(./tests/image-vm.sh)
 KVM=""
 [ -w /dev/kvm ] && KVM="--device /dev/kvm"
 
 # version du noyau : écrite dans l'en-tête de vmlinuz
-NOYAU=$(docker run --rm -v "$PWD/out":/o:ro alpine:latest sh -c "
-	apk add -q --no-cache xorriso python3 >/dev/null
+NOYAU=$(docker run --rm -v "$PWD/out":/o:ro "$IMAGE" sh -c "
 	xorriso -osirrox on -indev /o/$(basename "$ISO") -extract /boot/vmlinuz /tmp/v >/dev/null 2>&1
 	python3 -I -c 'b = open(\"/tmp/v\", \"rb\").read(65536); o = int.from_bytes(b[0x20e:0x210], \"little\") + 0x200; print(b[o:b.index(0, o)].split()[0].decode())'")
 if [ ! -s "out/hwsim/$NOYAU.ko" ]; then
@@ -34,9 +34,8 @@ fi
 CODE=0
 docker run --rm $KVM --platform linux/amd64 --name plume-wifi-test -e PLUME_TEST_CHIFFRE -e PLUME_TEST_RAM -e PLUME_TEST_DEPOT -e PLUME_TEST_DOSSIER=/o/test-wifi \
 	-v "$PWD/out":/o -v "$PWD/tests":/tests:ro -v "$PWD/void/rootfs/etc/plume/conf":/depot:ro \
-	alpine:latest sh -c "
+	"$IMAGE" sh -c "
 		set -e
-		apk add -q --no-cache qemu-system-x86_64 python3 py3-pexpect dosfstools mtools >/dev/null
 		truncate -s 32M /tmp/wifi.img && mkfs.vfat -n WIFI /tmp/wifi.img >/dev/null
 		mcopy -i /tmp/wifi.img /o/hwsim/$NOYAU.ko ::/hwsim.ko
 		mcopy -i /tmp/wifi.img /depot/plume-partage ::/

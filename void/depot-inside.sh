@@ -124,9 +124,14 @@ finir plume-outils "Scripts Plume : mises à jour, pare-feu, thème, écrans, je
 
 # police JetBrains Mono (terminal, barre, HUD) : absente des dépôts Void
 rm -rf "$D" && mkdir -p "$D/usr/share/fonts/TTF" /tmp/jb
-JB=2.304
-[ -f /tmp/jb.zip ] || curl -fsSL -o /tmp/jb.zip "https://github.com/JetBrains/JetBrainsMono/releases/download/v$JB/JetBrainsMono-$JB.zip"
-unzip -qo /tmp/jb.zip 'fonts/ttf/*' -d /tmp/jb
+JB=2.304 JB_SHA=6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf
+JBZ=/var/cache/xbps/JetBrainsMono-$JB.zip   # gardée avec les paquets téléchargés (out/cache-void)
+mkdir -p /var/cache/xbps
+bonne() { echo "$JB_SHA  $JBZ" | sha256sum -c --status 2>/dev/null; }
+bonne || curl -fsSL --retry 5 --retry-all-errors --speed-time 30 --speed-limit 100 -o "$JBZ" \
+	"https://github.com/JetBrains/JetBrainsMono/releases/download/v$JB/JetBrainsMono-$JB.zip"
+bonne || { echo "ÉCHEC : la police JetBrains Mono n'est pas celle attendue" >&2; exit 1; }
+unzip -qo "$JBZ" 'fonts/ttf/*' -d /tmp/jb
 cp /tmp/jb/fonts/ttf/*.ttf "$D/usr/share/fonts/TTF/"
 (cd "$OUT" && xbps-create -q -A noarch -n "font-jetbrains-mono-${JB}_1" -s "Police JetBrains Mono (OFL-1.1)" \
 	-l OFL-1.1 -H https://www.jetbrains.com/lp/mono/ -m "Plume <plume@localhost>" "$D")
