@@ -1,0 +1,12 @@
+#!/bin/sh
+# Plume — verrouille l'écran avant la mise en veille, d'où qu'elle vienne (capot, menu, bouton, batterie vide).
+# Installé dans /etc/zzz.d/suspend/ : zzz le lance en root et attend sa fin avant d'endormir le PC.
+# Sans lui, un portable refermé puis rouvert montrait la session ouverte.
+for p in $(pgrep -x sway); do
+	u=$(stat -c %u "/proc/$p" 2>/dev/null) || continue
+	pgrep -u "$u" -x 'plume-hud|swaylock' >/dev/null && continue   # déjà verrouillé
+	d=$(tr '\0' '\n' < "/proc/$p/environ" | sed -n 's/^XDG_RUNTIME_DIR=//p')
+	w=$(ls "$d" 2>/dev/null | grep -x -m1 'wayland-[0-9]*') || continue
+	sudo -u "#$u" env XDG_RUNTIME_DIR="$d" WAYLAND_DISPLAY="$w" sh -c 'plume-hud -f || swaylock -f -c 1e1e2e' </dev/null >/dev/null 2>&1
+done
+exit 0
