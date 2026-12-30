@@ -76,14 +76,44 @@ printf '#!/bin/sh\necho "$(id -un) $WAYLAND_DISPLAY $XDG_RUNTIME_DIR $*" > /tmp/
 chmod 755 /usr/bin/plume-hud; rm -f /usr/local/bin/sudo
 sh /src/rootfs/etc/plume/conf/plume-verrou-veille; grep -qx "esomnard wayland-1 $XDG_RUNTIME_DIR -f" /tmp/verrou.log && ok "avant toute veille : écran verrouillé dans la session" || { ko "verrou d'avant veille"; cat /tmp/verrou.log; }
 
+# ---- ménager la batterie : le vrai UPower, avec une batterie simulée (umockdev)
+run "plume-batterie --menager" 2>/tmp/r && ko "limite de charge sur un PC qui ne sait pas" || { grep -q "ne sait pas" /tmp/r && ok "PC qui ne sait pas limiter la charge : c'est dit"; }
+mkdir -p /run/dbus && dbus-uuidgen --ensure && dbus-daemon --system --fork
+printf 'polkit.addRule(function(a) { if (a.id == "org.freedesktop.UPower.enable-charging-limit") return polkit.Result.YES; });\n' > /etc/polkit-1/rules.d/00-essai.rules
+cat > /tmp/bat.umockdev <<'F'
+P: /devices/platform/BAT0
+E: SUBSYSTEM=power_supply
+E: POWER_SUPPLY_TYPE=Battery
+E: CHARGE_LIMIT=75,80
+A: type=Battery\n
+A: present=1\n
+A: status=Charging\n
+A: energy_full=60000000\n
+A: energy_full_design=80000000\n
+A: energy_now=48000000\n
+A: voltage_now=12000000\n
+A: charge_control_start_threshold=0\n
+A: charge_control_end_threshold=100\n
+F
+umockdev-run -d /tmp/bat.umockdev -- sh -c 'echo $UMOCKDEV_DIR/sys/devices/platform/BAT0 > /tmp/faux; exec /usr/libexec/upowerd' > /tmp/upowerd.txt 2>&1 &
+printf '#!/bin/sh\n[ "$1" != -e ] || exec /usr/bin/upower -e\necho "    state:               pending-charge"\n' > /usr/local/bin/upower
+connue() { /usr/bin/upower -e | grep -q battery_BAT0; }
+arret() { [ "$(cat "$(cat /tmp/faux)/charge_control_end_threshold")" = "$1" ]; }
+att 10 connue; [ "$(run "plume-batterie --menager")" = non ] && ok "limite de charge possible, pas encore mise" || { ko "--menager"; tail -5 /tmp/upowerd.txt; }
+[ "$(run "plume-batterie --menager oui")" = oui ] && arret 80 && ok "ménager la batterie : charge arrêtée à 80 %" || ko "ménager la batterie"
+echo 100 > "$(cat /tmp/faux)/charge_control_end_threshold"; echo 1 > $B/AC/online; att 6 arret 80 && ok "limite oubliée par le PC : redonnée au branchement" || ko "limite pas redonnée"
+run "PLUME_BATTERIES=$B plume-batterie --etat" | grep -q "branchée, arrêtée à la limite choisie" && ok "état : arrêtée à la limite" || { ko "état à la limite"; run "PLUME_BATTERIES=$B plume-batterie --etat"; }
+echo 0 > $B/AC/online
+
 # ---- page de réglages
 run "PLUME_BATTERIES=$B plume-systeme energie > /tmp/page.log 2>&1 &"; att 15 titre plume-systeme "Énergie" && ok "page Énergie" || { ko "page Énergie"; cat /tmp/page.log; }
 sleep 2; photo page
 C=/home/esomnard/.config/plume/veille.conf
-clic 1170 213; sleep 0.8; clic 1160 243; att 5 grep -q performance /tmp/profil && ok "page : mode d'énergie choisi" || ko "page : mode d'énergie ($(cat /tmp/profil))"
-sleep 0.5; clic 1175 289; sleep 0.8; clic 1165 319; att 5 grep -q "VERROU=10" $C && ok "page : délai du verrou" || { ko "page : délai du verrou"; cat $C; }
-sleep 0.5; clic 1175 365; sleep 0.8; clic 1165 395; att 5 grep -q "DODO=30" $C && ok "page : délai de veille" || { ko "page : délai de veille"; cat $C; }
-sleep 0.5; clic 1216 450; att 8 grep -q "plume-veille-prolongee activer" /tmp/admin.log && sleep 1.5 && photo page-apres && ok "page : veille prolongée activée" || { ko "page : veille prolongée"; cat /tmp/admin.log; }
+clic 1216 217; att 6 arret 100 && ok "page : ménager la batterie coupé" || ko "page : ménager la batterie"
+sleep 0.5; clic 1170 307; sleep 0.8; clic 1160 337; att 5 grep -q performance /tmp/profil && ok "page : mode d'énergie choisi" || ko "page : mode d'énergie ($(cat /tmp/profil))"
+sleep 0.5; clic 1175 383; sleep 0.8; clic 1165 413; att 5 grep -q "VERROU=10" $C && ok "page : délai du verrou" || { ko "page : délai du verrou"; cat $C; }
+sleep 0.5; clic 1175 459; sleep 0.8; clic 1165 489; att 5 grep -q "DODO=30" $C && ok "page : délai de veille" || { ko "page : délai de veille"; cat $C; }
+sleep 0.5; clic 1216 544; att 8 grep -q "plume-veille-prolongee activer" /tmp/admin.log && sleep 1.5 && photo page-apres && ok "page : veille prolongée activée" || { ko "page : veille prolongée"; cat /tmp/admin.log; }
 run "plume-veille --batterie 45" 2>/dev/null; grep -q "DODO=45" /home/esomnard/.config/plume/veille.conf && ok "délai sur batterie gardé" || ko "veille.conf"
 run "swaymsg -q exit" || true
 finie() { ! pgrep -f "plume-batterie --surveiller"; }

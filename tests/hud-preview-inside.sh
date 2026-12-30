@@ -30,7 +30,7 @@ run "plume-hud --lock > /tmp/lock.log 2>&1 &"
 sleep 2.5
 run "grim /out/2-lock.png"
 # un seul clavier virtuel : mauvais mot de passe, pause 4 s, bon mot de passe
-run "wtype faux -k Return -s 4000 plume123 -k Return &"
+run "wtype -s 500 faux -k Return -s 4000 plume123 -k Return &"   # -s 500 : le temps que ce clavier soit vu
 sleep 3
 run "grim /out/3-lock-erreur.png"
 sleep 3.5
@@ -43,9 +43,19 @@ sleep 1
 run "GREETD_SOCK=/tmp/greetd.sock plume-hud --greeter > /tmp/greeter.log 2>&1 &"
 sleep 2.5
 run "grim /out/4-greeter.png"
-run "wtype mauvais -k Return -s 4000 plume123 -k Return &"
+run "wtype -s 500 mauvais -k Return -s 4000 plume123 -k Return &"
 sleep 3
 run "grim /out/5-greeter-erreur.png"
 sleep 3.5
 if pgrep -f 'plume-hud --greeter' >/dev/null; then echo "ECHEC : greeter toujours ouvert"; else echo "OK : greeter fermé après connexion"; fi
+[ "$(grep -c create_session /tmp/greetd.log)" = 2 ] && echo "OK : mauvais mot de passe refusé, puis le bon accepté" || echo "ECHEC : les deux tentatives attendues ne sont pas là"
 cat /tmp/greetd.log /tmp/greeter.log
+
+echo "== contrôle parental de Plume Void : compte refusé, la raison s'affiche"
+mkdir -p /var/lib/plume/temps && echo "Temps d'écran fini pour aujourd'hui" > /var/lib/plume/temps/esomnard.refus
+run "GREETD_SOCK=/tmp/greetd.sock plume-hud --greeter > /tmp/greeter.log 2>&1 &"
+sleep 2.5
+run "wtype -s 500 mauvais -k Return &"
+sleep 3
+run "grim /out/6-greeter-temps.png"
+run "pkill -f 'plume-hud --greeter'" || true

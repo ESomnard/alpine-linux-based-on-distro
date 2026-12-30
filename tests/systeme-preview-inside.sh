@@ -7,7 +7,7 @@ if ! command -v sway >/dev/null || ! command -v cliphist >/dev/null; then
 	xbps-install -Sy gcc make pkg-config wayland-devel wayland-protocols cairo-devel pango-devel libxkbcommon-devel librsvg-devel \
 		sway grim wtype jq foot dbus dejavu-fonts-ttf noto-fonts-emoji procps-ng python3-gobject gtk+3 gtk-layer-shell gtksourceview4 \
 		yad fuzzel mako libnotify cliphist wl-clipboard cldr-emoji-annotation unicode-emoji sudo xdg-utils shared-mime-info \
-		pcmanfm imv mpv zathura pciutils papirus-icon-theme pam-devel fprintd polkit >/dev/null 2>&1
+		pcmanfm imv mpv zathura pciutils papirus-icon-theme pam-devel fprintd polkit nftables upower umockdev >/dev/null 2>&1
 fi
 setcap -r /usr/bin/sway 2>/dev/null || true
 S=/src/void
@@ -21,7 +21,7 @@ make -s -C /v/systeme install PREFIX=/usr
 make -s -C /v/accessoires install PREFIX=/usr
 make -s -C /v/centre install PREFIX=/usr
 for s in plume-presse-papiers plume-emojis plume-ouvrir plume-notifications plume-touches plume-ecrans; do install -m755 $S/rootfs/etc/plume/conf/$s /usr/bin/$s; done
-for s in plume-batterie plume-veille; do install -m755 $S/rootfs/etc/plume/conf/$s /usr/bin/$s; done
+for s in plume-batterie plume-veille plume-temps; do install -m755 $S/rootfs/etc/plume/conf/$s /usr/bin/$s; done
 install -m755 /src/rootfs/etc/plume/conf/plume-parefeu /usr/bin/plume-parefeu
 install -Dm644 -t /usr/share/icons/hicolor/scalable/apps $S/icones/*.svg
 install -m644 $S/plume-presse-papiers.desktop $S/plume-emojis.desktop $S/plume-ouvrir.desktop $S/plume-notifications.desktop /usr/share/applications/
@@ -88,17 +88,21 @@ clic_coin() { set -- "$2" "$3" $(rect "$1"); clic $(($3 + $5 - $1)) $(($4 + $6 -
 att 15 test -s /tmp/bus && att 15 run "swaymsg -t get_version" || { ko "sway ne démarre pas"; cat /tmp/sway.log; exit 1; }
 
 # les trois pastilles : jaune = réduire, verte = plein écran, rouge = fermer (la fenêtre occupe tout l'écran)
+PASTILLES="18 39 60 23"   # rouge, jaune, verte, hauteur (fenêtres GTK ; dans les applis en C : 34 54 74 32)
 pastilles() { # pastilles APP_ID COMMANDE…
+	read -r rouge jaune verte haut <<-P
+		$PASTILLES
+	P
 	i=$1; shift
 	run "$* > /tmp/$i.log 2>&1 &"
 	att 15 a_fenetre "$i" || { ko "$i : pas de fenêtre"; cat "/tmp/$i.log"; return; }
 	sleep 1.5
 	photo "$i"
-	clic_dans "$i" 60 23; att 5 plein "$i" && ok "$i : pastille verte = plein écran" || ko "$i : la verte ne met pas en plein écran"
-	clic_dans "$i" 60 23; att 5 pas_plein "$i" && ok "$i : pastille verte, encore = retour" || ko "$i : reste en plein écran"
-	clic_dans "$i" 39 23; att 5 reduite "$i" && ok "$i : pastille jaune = réduire" || ko "$i : la jaune ne réduit pas"
+	clic_dans "$i" $verte $haut; att 5 plein "$i" && ok "$i : pastille verte = plein écran" || ko "$i : la verte ne met pas en plein écran"
+	clic_dans "$i" $verte $haut; att 5 pas_plein "$i" && ok "$i : pastille verte, encore = retour" || ko "$i : reste en plein écran"
+	clic_dans "$i" $jaune $haut; att 5 reduite "$i" && ok "$i : pastille jaune = réduire" || ko "$i : la jaune ne réduit pas"
 	run "swaymsg -q '[app_id=\"$i\"] scratchpad show, floating disable'" || true; sleep 1
-	clic_dans "$i" 18 23; att 5 sans_fenetre "$i" && ok "$i : pastille rouge = fermer" || ko "$i : la rouge ne ferme pas"
+	clic_dans "$i" $rouge $haut; att 5 sans_fenetre "$i" && ok "$i : pastille rouge = fermer" || ko "$i : la rouge ne ferme pas"
 }
 . "/src/tests/systeme-preview/$PARTIE.sh"
 grep -hE "Traceback|Error:|CRITICAL" /tmp/*.log | grep -v playerctl-WARNING | sort | uniq -c > /tmp/erreurs || true

@@ -21,7 +21,7 @@ for e in re.findall(r'\{\s*((?:"(?:[^"\\]|\\.)*",?\s*){6})\}', table):
 print(n, "réglages")
 P
 R=$(python3 -I /tmp/commandes.py); echo "$R" | grep -qx "[2-9][0-9] réglages" && [ "$(echo "$R" | wc -l)" = 1 ] && ok "Paramètres : $R, commandes et icônes livrées" || ko "Paramètres : $R"
-pastilles plume-parametres plume-parametres
+PASTILLES="34 54 74 32"; pastilles plume-parametres plume-parametres
 printf '#!/bin/sh\necho "$*" > /tmp/imprimantes\n' > /usr/local/bin/system-config-printer; chmod 755 /usr/local/bin/system-config-printer
 run "plume-parametres >> /tmp/plume-parametres.log 2>&1 &"; att 10 a_fenetre plume-parametres || ko "Paramètres ne s'ouvre pas"; sleep 1
 run "wtype -s 500 impression"; photo recherche

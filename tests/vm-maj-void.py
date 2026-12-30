@@ -55,7 +55,7 @@ step("Phase 3 : après la mise à jour")
 vm = VM(MACHINE)
 vm.login("Test.Plume", PW)
 vm.sudo_durable()
-for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "polkitd", "elogind", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien"):
+for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "polkitd", "elogind", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien", "plume-temps"):
     ok &= vm.check(f"service {s}", f"sudo sv status {s}", r"run:")
 ok &= vm.check("écran de connexion", "for i in $(seq 30); do pgrep -f 'plume-hud --greeter' >/dev/null && break; sleep 1; done; pgrep -af 'plume-hud --greeter'", r"plume-hud", 60)
 ok &= vm.check("pays du wifi réglé", "grep Country /etc/iwd/main.conf", r"Country=")

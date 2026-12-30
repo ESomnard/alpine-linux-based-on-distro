@@ -12,7 +12,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from vm_void import CHIFFRE, PHRASE, PW, RESULTATS, UEFI, VM, die, live, step, uefi_neuf  # noqa: E402
+from vm_void import CHIFFRE, CONNEXION, PHRASE, PW, RESULTATS, UEFI, VM, die, live, step, uefi_neuf  # noqa: E402
 
 DISK = f"{RESULTATS}/disk.qcow2"
 # PLUME_TEST_PHASE2=1 : disque déjà installé, on ne refait que les vérifications
@@ -56,7 +56,7 @@ ok = True
 ok &= vm.check("glibc", "ldd --version | head -1", r"GNU libc|GLIBC")
 ok &= vm.check("composants Plume installés (14 ou plus)", "xbps-query -l | grep -c ' plume-'", r"\b(1[4-9]|2[0-9])\b")
 for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "bluetoothd", "zramen", "polkitd", "cupsd", "avahi-daemon", "power-profiles-daemon",
-          "elogind", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien"):
+          "elogind", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien", "plume-temps"):
     ok &= vm.check(f"service {s}", f"sudo -n true 2>/dev/null; echo {PW} | sudo -S sv status {s}", r"run:")
 ok &= vm.check("écran de connexion plume-hud (greetd + cage)", "pgrep -af 'plume-hud --greeter'", r"plume-hud")
 ok &= vm.check("pare-feu actif", f"echo {PW} | sudo -S nft list chain inet filter input", r"policy drop")
@@ -91,11 +91,6 @@ ok &= vm.check("Firefox démarre confiné (plume-firefox)",
 ok &= vm.check("AppArmor : mpv ne lit pas le profil Firefox (cookies, mots de passe)",
                "P=$(ls -d ~/.config/mozilla/firefox ~/.mozilla/firefox 2>/dev/null | head -1); ls \"$P\" >/dev/null && "
                "! aa-exec -p plume-mpv -- ls \"$P\" 2>/dev/null && echo cookies-proteges", r"cookies-proteges")
-# clé USB : montée par l'utilisateur sans mot de passe (udisks2 + règle polkit du groupe storage)
-ok &= vm.check("clé USB montée sans mot de passe (udisks2 + polkit)",
-               "udisksctl mount --no-user-interaction -b /dev/disk/by-label/PLUMEUSB && "
-               "cat /run/media/$(id -un)/PLUMEUSB/bonjour.txt && "
-               "udisksctl unmount --no-user-interaction -b /dev/disk/by-label/PLUMEUSB", r"cle-usb-lue", 180)
 ok &= vm.check("polkit : clé USB permise, disque interne et formatage refusés sans mot de passe",
                "pkcheck --action-id org.freedesktop.udisks2.filesystem-mount --process $$ && "
                "! pkcheck --action-id org.freedesktop.udisks2.filesystem-mount-system --process $$ && "
@@ -207,6 +202,20 @@ A = "/usr/lib/plume/systeme-admin"
 ok &= vm.check("compte standard : créé, peut éteindre, pas administrateur",
                f"echo {PW} | sudo -S true; echo azerty12 | sudo {A} compte-ajouter lea 'Léa Essai' standard && "
                "sudo -l -U lea | grep -q poweroff && ! id -nG lea | grep -qw wheel && ! sudo -u lea sudo -n id 2>/dev/null && echo lea-ok", r"lea-ok")
+# contrôle parental : une vraie session de Léa, comptée, prévenue, fermée ; puis refusée (greetd et console)
+vm.fichier("/tmp/connexion.py", CONNEXION)
+OUVRIR = f"echo {PW} | sudo -S python3 -I /tmp/connexion.py lea azerty12 2>&1 | tail -4"
+ok &= vm.check("contrôle parental : limites posées", f"sudo {A} temps lea 1 00:00 24:00 1 00:00 24:00 oui && plume-temps lea", r"Encore 1 min \(0 min")
+ok &= vm.check("contrôle parental : Léa peut encore se connecter", OUVRIR + "; for i in $(seq 30); do pgrep -u lea -x sway && break; sleep 1; done", r"^(?![\s\S]*Traceback)[\s\S]*success", 60)
+ok &= vm.check("contrôle parental : sites pour adultes bloqués pour Léa seulement",
+               "sleep 22; a=$(getent ahostsv4 pornhub.com | head -1) b=$(sudo -u lea getent ahostsv4 pornhub.com | head -1) c=$(sudo -u lea getent ahostsv4 example.com | head -1); "
+               "echo \"$a / $b / $c\"; [ -n \"$a\" ] && [ \"$a\" != \"$b\" ] && [ -n \"$c\" ] && echo filtre-ok", r"filtre-ok", 90)
+ok &= vm.check("contrôle parental : prévenue, puis session fermée à la fin du temps",
+               "sudo ls /run/plume-temps/lea; for i in $(seq 110); do pgrep -u lea -x sway >/dev/null || break; sleep 1; done; ! pgrep -u lea -x sway && plume-temps lea; "
+               "for i in $(seq 20); do pgrep -f 'plume-hud --greeter' >/dev/null && break; sleep 1; done; pgrep -af 'plume-hud --greeter'",
+               r"plume-temps/lea[\s\S]*Temps d'écran fini pour aujourd'hui[\s\S]*plume-hud", 150)
+ok &= vm.check("contrôle parental : connexion refusée, avec la raison", OUVRIR + "; cat /var/lib/plume/temps/lea.refus", r"error[\s\S]*Temps d'écran fini", 60)
+ok &= vm.check("contrôle parental : encore 15 minutes", "sudo plume-temps ajouter lea 15 && ! grep -q lea /var/lib/plume/temps/refuses && echo accordees", r"Encore 15 min[\s\S]*accordees")
 ok &= vm.check("compte supprimé", f"sudo {A} compte-supprimer lea effacer && ! id lea 2>/dev/null && [ ! -e /home/lea ] && echo parti", r"parti")
 # capture de l'écran de connexion (cage accepte grim)
 vm.run(f"echo {PW} | sudo -S sh -c '"
@@ -221,11 +230,13 @@ ok &= vm.check("trousseau ouvert avec le mot de passe de la session",
 # changer son mot de passe (comme Paramètres > Comptes) : le trousseau suit, il s'ouvre avec le nouveau
 AUTRE = "autre-essai-456"
 CHANGER = "printf '%s\\n' {0} {1} {1} | LC_ALL=C passwd >/dev/null"
-ok &= vm.check("mot de passe changé : le trousseau s'ouvre avec le nouveau",
-               CHANGER.format(PW, AUTRE) + " && gdbus call --session -d org.freedesktop.secrets -o /org/freedesktop/secrets "
-               "-m org.freedesktop.Secret.Service.Lock \"['/org/freedesktop/secrets/collection/login']\" && "
-               f"printf {AUTRE} | gnome-keyring-daemon --unlock >/dev/null && timeout 20 secret-tool lookup service plume-essai; echo; "
-               + CHANGER.format(AUTRE, PW) + " && echo remis", r"secret-essai[\s\S]*remis", 90)
+# comme à une nouvelle connexion : un trousseau neuf, à qui PAM donne le mot de passe
+ROUVRIR = ("printf {} | setsid gnome-keyring-daemon --replace --unlock --daemonize --components=secrets >/dev/null 2>&1; sleep 2; echo \"ferme : $(gdbus call --session "
+           "-d org.freedesktop.secrets -o /org/freedesktop/secrets/collection/login -m org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Collection Locked)\"; ")
+ok &= vm.check("mot de passe changé : le trousseau ne s'ouvre plus avec l'ancien, mais avec le nouveau",
+               CHANGER.format(PW, AUTRE) + "; " + ROUVRIR.format(PW) + ROUVRIR.format(AUTRE) + "timeout 10 secret-tool lookup service plume-essai; echo; "
+               + CHANGER.format(AUTRE, PW) + " && echo remis; " + ROUVRIR.format(PW),
+               r"ferme : \(<true>,\)\s+ferme : \(<false>,\)\s+secret-essai[\s\S]*remis\s+ferme : \(<false>,\)", 90)
 vm.run("grim -g '0,0 64x64' /tmp/petite.png; wl-copy -t image/png < /tmp/petite.png; sleep 1; printf copie-de-texte | wl-copy; sleep 1")
 ok &= vm.check("historique du presse-papiers : textes et images", "cliphist -db-path $XDG_RUNTIME_DIR/plume-presse-papiers.db list", r"copie-de-texte[\s\S]*binary data[^\n]*png")
 # touches spéciales (vraies touches du clavier virtuel), clé USB (déjà ouverte par la session sans écran, plus haut)
@@ -233,8 +244,13 @@ vm.run("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.50")
 for touche, attendu in (("volumeup", "Volume  55 %"), ("audiomute", "Son coupé"), ("audioplay", "Aucune musique")):
     vm.moniteur(f"sendkey {touche}")
     ok &= vm.check(f"touche {touche} : repère à l'écran", f"for i in $(seq 60); do makoctl list | grep -F '{attendu}' && break; sleep 0.1; done", re.escape(attendu))
-ok &= vm.check("clé USB ouverte dans la session ; éjectée, le message est en français",
-               "mountpoint /run/media/$(id -un)/PLUMEUSB && udiskie-umount /run/media/$(id -un)/PLUMEUSB && sleep 1 && makoctl list", r"Tu peux le débrancher")
+# devant l'écran seulement (udisks2 2.12 le vérifie) : la console série, elle, devrait donner le mot de passe
+ok &= vm.check("clé USB ouverte toute seule dans la session, sans mot de passe",
+               "for i in $(seq 20); do mountpoint -q /run/media/$(id -un)/PLUMEUSB && break; sleep 1; done; cat /run/media/$(id -un)/PLUMEUSB/bonjour.txt", r"cle-usb-lue", 60)
+ok &= vm.check("sauvegarde des fichiers sur un disque externe (plume-sauvegarde)",
+               "plume-sauvegarde --disque /run/media/$(id -un)/PLUMEUSB && plume-sauvegarde maintenant && "
+               "ls /run/media/$(id -un)/PLUMEUSB/Plume-sauvegardes/$(id -un)/*/doc.txt", r"doc\.txt", 300)
+ok &= vm.check("clé USB éjectée, le message est en français", "udiskie-umount /run/media/$(id -un)/PLUMEUSB && sleep 1 && makoctl list", r"Tu peux le débrancher")
 ok &= vm.check("mpv répond aux touches de lecture, 2e écran possible",
                "[ -e /etc/mpv/scripts/mpris.so ] && command -v playerctl wl-mirror && pgrep -u $(id -u) -f 'plume-ecrans --garde' && plume-ecrans --projeter && sleep 1 && makoctl list", r"Aucun autre écran")
 ok &= vm.check("pas de deuxième verrou de veille : elogind laisse le capot et le bouton à Plume",
@@ -268,6 +284,14 @@ ok &= vm.check("empreinte : mauvais doigt refusé, le bon déverrouille l'écran
                f"sudo python3 -I /tmp/poser.py index && sleep 3 && ! {VERROUILLE} && echo ouvert-au-doigt", r"ouvert-au-doigt", 60)
 vm.run("sudo pkill -x fprintd; sudo rm -rf /var/lib/fprint/$(id -un)")
 vm.run("swaymsg -q exec plume-systeme; sleep 5; swaymsg -q exec plume-centre; sleep 5; grim /tmp/s.png; echo ===B64START session===; base64 /tmp/s.png; echo ===B64END===", 120)
+# lumière du soir : sur un écran virtuel du noyau (vkms) ajouté à la session, on relit la courbe de couleurs qu'il reçoit
+vm.fichier("/tmp/courbe.py", open("/tests/courbe-ecran.py").read())
+vm.run("sudo modprobe vkms; sleep 4; C=/dev/dri/$(for c in /sys/class/drm/card?; do readlink -f $c/device | grep -q vkms && echo ${c##*/}; done); "
+       "courbe() { echo \"courbe $1 : $(sudo python3 -I /tmp/courbe.py $C | head -1)\"; }; "
+       "mkdir -p ~/.config/plume; printf 'COUCHER=00:02\\nLEVER=00:01\\n' > ~/.config/plume/nuit.conf")   # la nuit, à toute heure
+ok &= vm.check("lumière du soir : l'écran devient vraiment plus chaud, puis redevient normal",
+               "courbe avant; plume-nuit on; sleep 3; plume-nuit on; sleep 3; courbe le-soir; plume-nuit off; sleep 2; courbe apres; rm ~/.config/plume/nuit.conf",
+               r"avant : aucune courbe[\s\S]*le-soir : 65535 50\d{3} 32\d{3}\s[\s\S]*apres : aucune courbe", 60)
 vm.run("swaymsg exit; sleep 6")
 ok &= vm.check("déconnexion : retour à l'écran de connexion", "pgrep -af 'plume-hud --greeter'", r"plume-hud", 60)
 
@@ -282,12 +306,6 @@ ok &= vm.check("slim-firmware : firmwares allégés, mises à jour xbps toujours
 vm.run("tail -4 /tmp/slim.log")
 ok &= vm.check("accessibilité : Orca, voix française, clavier à l'écran",
                "command -v orca wvkbd-mobintl && grep -q '^DefaultLanguage \"fr\"' /etc/speech-dispatcher/speechd.conf && echo a11y-ok", r"a11y-ok")
-# sauvegarde sur la clé USB (FAT)
-ok &= vm.check("sauvegarde des fichiers sur un disque externe (plume-sauvegarde)",
-               "{ udisksctl mount --no-user-interaction -b /dev/disk/by-label/PLUMEUSB >/dev/null 2>&1 || mountpoint -q /run/media/$(id -un)/PLUMEUSB; } && "
-               "plume-sauvegarde --disque /run/media/$(id -un)/PLUMEUSB && plume-sauvegarde maintenant && "
-               "ls /run/media/$(id -un)/PLUMEUSB/Plume-sauvegardes/$(id -un)/*/doc.txt && "
-               "udisksctl unmount --no-user-interaction -b /dev/disk/by-label/PLUMEUSB", r"doc\.txt", 300)
 # retour en arrière : instantané, on casse le système (logiciel retiré, fichier ajouté), on restaure
 ok &= vm.check("système sur btrfs (sous-volume @)", "findmnt -no FSTYPE,FSROOT /", r"btrfs\s+/@")
 code, out = vm.run(f"echo {PW} | sudo -S plume-retour creer 'test du retour'", 120)

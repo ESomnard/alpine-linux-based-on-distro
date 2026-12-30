@@ -88,6 +88,7 @@ ok &= vm.check("le mot de passe déverrouille", "sleep 4; pgrep -u $(id -u) -x p
 
 step("Partie 2 : batterie vide")
 ok &= vm.check("niveau de la batterie lu", "plume-batterie --etat", r"80 ?%, sur batterie")
+ok &= vm.check("limite de charge : cette batterie ne sait pas, c'est dit", "plume-batterie --menager; echo code=$?", r"ne sait pas[\s\S]*code=1")
 vm.run(f"sudo rm -f /run/repris; echo 4 | sudo tee {B}/battery_capacity; pgrep -af 'plume-batterie --surveiller'")
 # rien à lancer : la surveillance de la session s'en charge (une minute au plus, puis 30 s de sursis)
 vm_void.counter += 1

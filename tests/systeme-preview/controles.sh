@@ -59,5 +59,5 @@ clic 1029 137; run "wtype -s 300 -M ctrl a -m ctrl pc-du-salon"; clic 1185 137; 
 sleep 1; clic 290 489; sleep 0.5; run "timeout 3 wl-paste" > /tmp/colle.txt 2>/dev/null; essai "à propos : copié" dans "^Noyau : " /tmp/colle.txt
 
 page comptes Comptes
-clic 1216 270; essai "connexion automatique" dans 'user = "esomnard"' /etc/greetd/config.toml
-sleep 1; clic 1216 270; essai "connexion automatique coupée" absent 'user = "esomnard"' /etc/greetd/config.toml
+clic 1216 372; essai "connexion automatique" dans 'user = "esomnard"' /etc/greetd/config.toml
+sleep 1; clic 1216 372; essai "connexion automatique coupée" absent 'user = "esomnard"' /etc/greetd/config.toml
