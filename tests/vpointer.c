@@ -6,6 +6,7 @@
  *   vpointer W H click X Y [left|right|middle]
  *   vpointer W H drag X1 Y1 X2 Y2
  *   vpointer W H move X Y
+ *   vpointer W H wheel X Y CRANS             (molette ; négatif : vers le haut)
  *   vpointer W H trace X1 Y1 X2 Y2 X3 Y3 …   (bouton gauche tenu le long du tracé)
  */
 #define _POSIX_C_SOURCE 200809L
@@ -71,6 +72,7 @@ int main(int argc, char **argv)
 	zwlr_virtual_pointer_v1_frame(p); wl_display_roundtrip(dpy); pause_ms(120); } while (0)
 	const char *cmd = argv[3];
 	if (!strcmp(cmd, "move")) {
+		MOVE(atoi(argv[4]) > 6 ? atoi(argv[4]) - 6 : 6, atoi(argv[5])); /* une vraie souris passe par plusieurs points */
 		MOVE(atoi(argv[4]), atoi(argv[5]));
 		if (argc > 6) /* garder la souris là (capture d'un survol) */
 			pause_ms(atoi(argv[6]));
@@ -83,6 +85,18 @@ int main(int argc, char **argv)
 		BTN(b, WL_POINTER_BUTTON_STATE_RELEASED);
 		if (argc > 7) /* garder la souris là après le clic (menus) */
 			pause_ms(atoi(argv[7]));
+	} else if (!strcmp(cmd, "wheel") && argc >= 7) {
+		int n = atoi(argv[6]), s = n < 0 ? -1 : 1;
+		MOVE(atoi(argv[4]) - 6, atoi(argv[5]));
+		MOVE(atoi(argv[4]), atoi(argv[5]));
+		for (int i = 0; i < n * s; i++) {
+			zwlr_virtual_pointer_v1_axis_source(p, WL_POINTER_AXIS_SOURCE_WHEEL);
+			zwlr_virtual_pointer_v1_axis_discrete(p, now_ms(), WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(15 * s), s);
+			zwlr_virtual_pointer_v1_frame(p);
+			wl_display_roundtrip(dpy);
+			pause_ms(80);
+		}
+		pause_ms(300);
 	} else if (!strcmp(cmd, "menu") && argc >= 8) {
 		/* clic droit en (X1,Y1), pause, puis clic gauche en (X2,Y2), avec la même souris */
 		MOVE(atoi(argv[4]), atoi(argv[5]));

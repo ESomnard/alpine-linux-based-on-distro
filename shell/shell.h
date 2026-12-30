@@ -265,6 +265,7 @@ struct at_win {
 	char ws[32];
 	char ident[40];         /* identifiant ext-foreign-toplevel (pour l'aperçu) */
 	double ratio;           /* largeur / hauteur de la fenêtre */
+	struct rect place;      /* sa place sur l'écran, de 0 à 1 (bureaux de la vue d'ensemble) */
 	struct apercu *ap;      /* son aperçu, NULL : seulement l'icône */
 	bool focused;
 };
@@ -276,9 +277,23 @@ struct alttab {
 	struct rect hit[AT_MAX];
 	char cur_ws[32];
 	struct surf surf;
-	int finish;             /* 0 : rien · 1 : aller sur la fenêtre choisie · 2 : annuler */
+	int finish;             /* 0 : rien · 1 : aller sur la fenêtre choisie · 2 : annuler · 3 : sur le bureau dvise */
+	/* vue d'ensemble (Super + Tab, comme sous Windows ; Mission Control sur Mac) : les mêmes cartes,
+	 * mais elle reste ouverte, avec les bureaux en haut et la souris (glisser, fermer) */
+	bool vue;
+	struct { int num; char name[32]; struct rect r; } d[MAX_WS + 1]; /* bureaux, puis « nouveau » (sans nom) */
+	int nd, dvise;          /* dvise : bureau sous la souris, -1 : aucun */
+	int survol, appui;      /* carte sous la souris, carte où le bouton est enfoncé (-1 : aucune) */
+	double mx, my, ax, ay;  /* la souris, et où elle a appuyé */
+	bool glisse;            /* une carte est tirée vers un bureau */
+	double t_images;        /* fenêtres qui ont changé de taille : heure où reprendre leur image (0 : non) */
 };
 extern struct alttab A;
+void vue_ouvrir(void);                     /* ouvre la vue d'ensemble, ou la referme */
+void vue_evenement(void);                  /* fenêtres ou bureaux changés pendant qu'elle est ouverte */
+void vue_souris(double x, double y);
+void vue_bouton(uint32_t button, bool down);
+struct rect vue_croix(struct rect carte);  /* la croix pour fermer, dans le coin d'une carte */
 void alttab_binding(const char *cmd);      /* « nop plume-alttab … » reçu de sway */
 void alttab_window_event(const char *ev);  /* fenêtres : l'ordre « plus récente d'abord » */
 void alttab_seed(void);
@@ -291,6 +306,7 @@ void draw_alttab(cairo_t *cr, int w, int h);
 /* apercu.c : l'image de chaque fenêtre de la liste */
 bool apercu_global(struct wl_registry *r, uint32_t name, const char *iface);
 void apercus_start(void);
+void apercus_refaire(void);                /* reprendre toutes les images (l'ancienne reste en attendant) */
 void apercus_free(void);
 cairo_surface_t *apercu_image(const struct apercu *a);
 /* main.c : la surface plein écran de la liste */

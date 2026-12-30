@@ -926,47 +926,230 @@ static void at_icon(cairo_t *cr, const struct at_win *w, double x, double y, dou
 #endif
 }
 
-void draw_alttab(cairo_t *cr, int W, int H)
+/* l'aperçu d'une fenêtre dans un cadre, entier et centré ; à défaut son icône */
+static void at_image(cairo_t *cr, const struct at_win *w, struct rect r, double rayon, bool sel)
 {
-	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+	cairo_save(cr);
+	rrect(cr, r.x, r.y, r.w, r.h, rayon);
+	cairo_clip(cr);
+	rgba(cr, C_BG, 0.85);
 	cairo_paint(cr);
-	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-	if (!A.shown || A.n <= 0) /* Alt + Tab tapé vite : rien à l'écran */
-		return;
-	double al = (now_s() - A.t_shown) / 0.12;
-	if (al > 1) al = 1;
-	cairo_push_group(cr);
+	cairo_surface_t *img = apercu_image(w->ap);
+	if (img) {
+		double iw = cairo_image_surface_get_width(img), ih = cairo_image_surface_get_height(img);
+		double k = r.w / iw < r.h / ih ? r.w / iw : r.h / ih;
+		cairo_translate(cr, r.x + (r.w - iw * k) / 2, r.y + (r.h - ih * k) / 2);
+		cairo_scale(cr, k, k);
+		cairo_set_source_surface(cr, img, 0, 0);
+		cairo_paint(cr);
+	} else {
+		double s = (r.h < r.w ? r.h : r.w) * 0.45;
+		at_icon(cr, w, r.x + (r.w - s) / 2, r.y + (r.h - s) / 2, s, sel);
+	}
+	cairo_restore(cr);
+}
 
-	/* écran un peu assombri, comme sous Windows */
-	cairo_set_source_rgba(cr, 2 / 255.0, 6 / 255.0, 11 / 255.0, 0.38);
-	cairo_paint(cr);
+/* une carte : icône, titre, aperçu */
+static void at_card(cairo_t *cr, const struct at_win *w, struct rect c, double th, bool sel)
+{
+	rrect(cr, c.x, c.y, c.w, c.h, 12);
+	cairo_set_source_rgba(cr, ACC_RGB, sel ? 0.14 : 0.035);
+	cairo_fill_preserve(cr);
+	if (sel) {
+		glow_stroke(cr, C_LINE, 1.6, 1);
+		bracket(cr, c.x + 4, c.y + 4, 1, 1, 12);
+		bracket(cr, c.x + c.w - 4, c.y + c.h - 4, -1, -1, 12);
+	} else {
+		rgba(cr, C_LINEDIM, 0.9);
+		cairo_set_line_width(cr, 1);
+		cairo_stroke(cr);
+	}
+	at_icon(cr, w, c.x + AT_IN, c.y + 7, 20, sel);
+	txt(cr, FONT_SYM, 11, PANGO_WEIGHT_SEMIBOLD, 0, sel ? C_BRIGHT : C_TEXT, 1, c.x + AT_IN + 28, c.y + 17, 0,
+	    c.w - 2 * AT_IN - 28 - (A.vue && sel ? 24 : 0), w->title[0] ? w->title : w->label);
+	double ty = c.y + AT_TITLE;
+	at_image(cr, w, (struct rect){ c.x + AT_IN, ty, c.w - 2 * AT_IN, th }, 6, sel);
+	/* sur un autre bureau (ou réduite) : son numéro dans le coin */
+	if (w->ws[0] && strcmp(w->ws, A.cur_ws)) {
+		double bw = txt_w(cr, FONT, 10, PANGO_WEIGHT_BOLD, 0.04, w->ws) + 12;
+		rrect(cr, c.x + c.w - bw - AT_IN - 4, ty + 4, bw, 18, 5);
+		rgba(cr, C_BG, 0.9);
+		cairo_fill_preserve(cr);
+		rgba(cr, C_LINEDIM, 1);
+		cairo_set_line_width(cr, 1);
+		cairo_stroke(cr);
+		txt(cr, FONT, 10, PANGO_WEIGHT_BOLD, 0.04, C_LINE, 1, c.x + c.w - AT_IN - 4 - bw / 2, ty + 13, 1, 0, w->ws);
+	}
+}
 
-	/* les cartes à la suite, ligne par ligne, chacune à la forme de sa fenêtre ;
-	 * trop de fenêtres pour l'écran : aperçus plus petits */
-	double cw[AT_MAX], rw[AT_MAX], th = AT_TH, pw, ph;
-	int row[AT_MAX], rows;
-	for (;; th *= 0.88) {
-		double k = th / AT_TH, max = W - 2 * AT_PAD - 40, widest = 0;
-		rows = 0;
+/* les cartes à la suite, ligne par ligne, chacune à la forme de sa fenêtre ; elles rétrécissent
+ * jusqu'à tenir dans maxw × maxh. Rend la hauteur d'un aperçu. */
+static double at_layout(double base, double maxw, double maxh, double *cw, double *rw, int *row, int *rows, double *widest)
+{
+	for (double th = base;; th *= 0.88) {
+		double k = th / AT_TH;
+		int n = 0;
+		*widest = 0;
 		rw[0] = -AT_GAP;
 		for (int i = 0; i < A.n; i++) {
 			double tw = A.w[i].ratio * th;
 			if (tw < AT_TW_MIN * k) tw = AT_TW_MIN * k;
 			if (tw > AT_TW_MAX * k) tw = AT_TW_MAX * k;
 			cw[i] = tw + 2 * AT_IN;
-			if (rw[rows] > 0 && rw[rows] + AT_GAP + cw[i] > max)
-				rw[++rows] = -AT_GAP;
-			row[i] = rows;
-			rw[rows] += AT_GAP + cw[i];
-			if (rw[rows] > widest) widest = rw[rows];
+			if (rw[n] > 0 && rw[n] + AT_GAP + cw[i] > maxw)
+				rw[++n] = -AT_GAP;
+			row[i] = n;
+			rw[n] += AT_GAP + cw[i];
+			if (rw[n] > *widest) *widest = rw[n];
 		}
-		rows++;
-		pw = widest + 2 * AT_PAD;
-		if (pw < 720) pw = 720; /* la ligne d'aide tient en entier */
-		ph = AT_HEAD + rows * (AT_TITLE + th + AT_IN) + (rows - 1) * AT_GAP + AT_FOOT + AT_PAD;
-		if (ph <= H - 40 || th < 50)
-			break;
+		*rows = n + 1;
+		if (*rows * (AT_TITLE + th + AT_IN) + n * AT_GAP <= maxh || th < 50)
+			return th;
 	}
+}
+
+/* ------------------------------ vue d'ensemble ------------------------------ */
+#define VUE_HAUT 22    /* au-dessus des bureaux */
+#define VUE_BUREAU 100 /* hauteur d'un bureau en petit */
+#define VUE_NOM 24     /* son nom, dessous */
+#define VUE_AIDE 44
+
+static void draw_vue(cairo_t *cr, int W, int H)
+{
+	rgba(cr, C_BG, 0.95); /* le bureau derrière se devine à peine */
+	cairo_paint(cr);
+
+	/* les bureaux en petit, avec leurs fenêtres à leur place */
+	double bh = VUE_BUREAU, bw = bh * W / H, gap = 18, tot = A.nd * bw + (A.nd - 1) * gap;
+	if (tot > W - 80) {
+		double k = (W - 80) / tot;
+		bh *= k; bw *= k; gap *= k; tot *= k;
+	}
+	double x = (W - tot) / 2;
+	for (int d = 0; d < A.nd; d++, x += bw + gap) {
+		bool neuf = !A.d[d].name[0], ici = !neuf && !strcmp(A.d[d].name, A.cur_ws), vise = d == A.dvise;
+		struct rect r = { x, VUE_HAUT, bw, bh };
+		A.d[d].r = (struct rect){ x, VUE_HAUT, bw, bh + VUE_NOM };
+		rrect(cr, r.x, r.y, r.w, r.h, 8);
+		cairo_set_source_rgba(cr, ACC_RGB, vise ? 0.24 : neuf ? 0.03 : 0.08);
+		cairo_fill(cr);
+		cairo_save(cr);
+		rrect(cr, r.x, r.y, r.w, r.h, 8);
+		cairo_clip(cr);
+		for (int i = A.n - 1; i >= 0 && !neuf; i--) { /* la plus récente par-dessus */
+			const struct at_win *w = &A.w[i];
+			if (strcmp(w->ws, A.d[d].name) || (A.glisse && i == A.appui))
+				continue;
+			at_image(cr, w, (struct rect){ r.x + w->place.x * r.w, r.y + w->place.y * r.h,
+						       w->place.w * r.w, w->place.h * r.h }, 2, false);
+		}
+		cairo_restore(cr);
+		if (neuf)
+			txt(cr, FONT, 26, PANGO_WEIGHT_NORMAL, 0, vise ? C_BRIGHT : C_MUTED, 1, r.x + r.w / 2, r.y + r.h / 2, 1, 0, "+");
+		rrect(cr, r.x, r.y, r.w, r.h, 8);
+		if (ici || vise) {
+			glow_stroke(cr, vise ? C_BRIGHT : C_LINE, 1.6, 1);
+		} else {
+			rgba(cr, C_LINEDIM, 0.9);
+			cairo_set_line_width(cr, 1);
+			cairo_stroke(cr);
+		}
+		char nom[48];
+		if (neuf)
+			snprintf(nom, sizeof nom, "Nouveau");
+		else
+			snprintf(nom, sizeof nom, "Bureau %s", A.d[d].name);
+		txt(cr, FONT_SYM, 11, ici ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, 0.04, ici || vise ? C_BRIGHT : C_MUTED, 1,
+		    r.x + r.w / 2, r.y + r.h + VUE_NOM / 2.0 + 1, 1, bw + gap, nom);
+	}
+	double haut = VUE_HAUT + bh + VUE_NOM + 12;
+	rgba(cr, C_LINEDIM, 0.7);
+	cairo_rectangle(cr, 40, haut, W - 80, 1);
+	cairo_fill(cr);
+
+	/* les fenêtres : les mêmes cartes que Alt + Tab, en plus grand */
+	double y0 = haut + 18, place = H - VUE_AIDE - y0;
+	if (A.n > 0) {
+		double cw[AT_MAX], rw[AT_MAX], widest;
+		int row[AT_MAX], rows;
+		double th = at_layout(AT_TH * 1.7, W - 80, place, cw, rw, row, &rows, &widest);
+		double ch = AT_TITLE + th + AT_IN, cx = 0;
+		y0 += (place - rows * ch - (rows - 1) * AT_GAP) / 2;
+		for (int i = 0; i < A.n; i++) {
+			cx = i && row[i] == row[i - 1] ? cx + cw[i - 1] + AT_GAP : (W - rw[row[i]]) / 2;
+			struct rect c = { cx, y0 + row[i] * (ch + AT_GAP), cw[i], ch };
+			A.hit[i] = c;
+			bool tiree = A.glisse && i == A.appui;
+			if (tiree)
+				cairo_push_group(cr);
+			at_card(cr, &A.w[i], c, th, i == A.sel);
+			if (i == A.sel && !A.glisse) { /* la croix pour fermer */
+				struct rect f = vue_croix(c);
+				bool sur = A.mx >= f.x && A.mx <= f.x + f.w && A.my >= f.y && A.my <= f.y + f.h;
+				double mx = f.x + f.w / 2, my = f.y + f.h / 2;
+				cairo_arc(cr, mx, my, 9, 0, 2 * M_PI);
+				rgba(cr, C_ERR, sur ? 1 : 0.55);
+				cairo_fill(cr);
+				rgba(cr, C_BG, 1);
+				cairo_set_line_width(cr, 1.8);
+				cairo_move_to(cr, mx - 3.4, my - 3.4);
+				cairo_line_to(cr, mx + 3.4, my + 3.4);
+				cairo_move_to(cr, mx + 3.4, my - 3.4);
+				cairo_line_to(cr, mx - 3.4, my + 3.4);
+				cairo_stroke(cr);
+			}
+			if (tiree) {
+				cairo_pop_group_to_source(cr);
+				cairo_paint_with_alpha(cr, 0.3);
+			}
+		}
+	} else {
+		txt(cr, FONT_SYM, 16, PANGO_WEIGHT_SEMIBOLD, 0.02, C_MUTED, 1, W / 2.0, y0 + place / 2, 1, 0,
+		    "Aucune fenêtre ouverte");
+	}
+	txt(cr, FONT_SYM, 11, PANGO_WEIGHT_NORMAL, 0.04, C_MUTED, 1, W / 2.0, H - VUE_AIDE / 2.0, 1, W - 40,
+	    A.glisse ? "Lâche la fenêtre sur un bureau, en haut"
+		     : "Clic ou Entrée  y aller   ·   glisser vers un bureau  déplacer   ·   Suppr  fermer   ·   Échap  quitter");
+
+	/* la fenêtre glissée suit la souris */
+	if (A.glisse && A.appui >= 0 && A.appui < A.n) {
+		const struct at_win *w = &A.w[A.appui];
+		double lh = 92, lw = lh * (w->ratio > 2 ? 2 : w->ratio < 0.8 ? 0.8 : w->ratio);
+		struct rect r = { A.mx - lw / 2, A.my - lh / 2, lw, lh };
+		at_image(cr, w, r, 6, true);
+		rrect(cr, r.x, r.y, r.w, r.h, 6);
+		glow_stroke(cr, C_LINE, 1.6, 1);
+	}
+}
+
+void draw_alttab(cairo_t *cr, int W, int H)
+{
+	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	if (!A.shown || (A.n <= 0 && !A.vue)) /* Alt + Tab tapé vite : rien à l'écran */
+		return;
+	double al = (now_s() - A.t_shown) / 0.12;
+	if (al > 1) al = 1;
+	cairo_push_group(cr);
+	if (A.vue) {
+		draw_vue(cr, W, H);
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, al);
+		return;
+	}
+
+	/* écran un peu assombri, comme sous Windows */
+	cairo_set_source_rgba(cr, 2 / 255.0, 6 / 255.0, 11 / 255.0, 0.38);
+	cairo_paint(cr);
+
+	/* trop de fenêtres pour l'écran : aperçus plus petits */
+	double cw[AT_MAX], rw[AT_MAX], widest;
+	int row[AT_MAX], rows;
+	double th = at_layout(AT_TH, W - 2 * AT_PAD - 40, H - 40 - AT_HEAD - AT_FOOT - AT_PAD, cw, rw, row, &rows, &widest);
+	double pw = widest + 2 * AT_PAD;
+	if (pw < 720) pw = 720; /* la ligne d'aide tient en entier */
+	double ph = AT_HEAD + rows * (AT_TITLE + th + AT_IN) + (rows - 1) * AT_GAP + AT_FOOT + AT_PAD;
 	double ch = AT_TITLE + th + AT_IN;
 	double px = (W - pw) / 2, py = (H - ph) / 2;
 	if (py < 8) py = 8;
@@ -1001,59 +1184,8 @@ void draw_alttab(cairo_t *cr, int W, int H)
 	for (int i = 0; i < A.n; i++) {
 		x = i && row[i] == row[i - 1] ? x + cw[i - 1] + AT_GAP : (W - rw[row[i]]) / 2;
 		double y = gy + row[i] * (ch + AT_GAP);
-		const struct at_win *w = &A.w[i];
-		bool sel = i == A.sel;
 		A.hit[i] = (struct rect){ x, y, cw[i], ch };
-
-		rrect(cr, x, y, cw[i], ch, 12);
-		cairo_set_source_rgba(cr, ACC_RGB, sel ? 0.14 : 0.035);
-		cairo_fill_preserve(cr);
-		if (sel) {
-			glow_stroke(cr, C_LINE, 1.6, 1);
-			bracket(cr, x + 4, y + 4, 1, 1, 12);
-			bracket(cr, x + cw[i] - 4, y + ch - 4, -1, -1, 12);
-		} else {
-			rgba(cr, C_LINEDIM, 0.9);
-			cairo_set_line_width(cr, 1);
-			cairo_stroke(cr);
-		}
-
-		/* icône + titre */
-		at_icon(cr, w, x + AT_IN, y + 7, 20, sel);
-		txt(cr, FONT_SYM, 11, PANGO_WEIGHT_SEMIBOLD, 0, sel ? C_BRIGHT : C_TEXT, 1, x + AT_IN + 28, y + 17, 0,
-		    cw[i] - 2 * AT_IN - 28, w->title[0] ? w->title : w->label);
-
-		/* l'aperçu, entier et centré ; à défaut une grande icône */
-		double tx = x + AT_IN, ty = y + AT_TITLE, tw_ = cw[i] - 2 * AT_IN;
-		cairo_save(cr);
-		rrect(cr, tx, ty, tw_, th, 6);
-		cairo_clip(cr);
-		rgba(cr, C_BG, 0.85);
-		cairo_paint(cr);
-		cairo_surface_t *img = apercu_image(w->ap);
-		if (img) {
-			double iw = cairo_image_surface_get_width(img), ih = cairo_image_surface_get_height(img);
-			double k = tw_ / iw < th / ih ? tw_ / iw : th / ih;
-			cairo_translate(cr, tx + (tw_ - iw * k) / 2, ty + (th - ih * k) / 2);
-			cairo_scale(cr, k, k);
-			cairo_set_source_surface(cr, img, 0, 0);
-			cairo_paint(cr);
-		} else {
-			double s = th * 0.45;
-			at_icon(cr, w, tx + (tw_ - s) / 2, ty + (th - s) / 2, s, sel);
-		}
-		cairo_restore(cr);
-		/* sur un autre bureau (ou réduite) : son numéro dans le coin */
-		if (w->ws[0] && strcmp(w->ws, A.cur_ws)) {
-			double bw = txt_w(cr, FONT, 10, PANGO_WEIGHT_BOLD, 0.04, w->ws) + 12;
-			rrect(cr, x + cw[i] - bw - AT_IN - 4, ty + 4, bw, 18, 5);
-			rgba(cr, C_BG, 0.9);
-			cairo_fill_preserve(cr);
-			rgba(cr, C_LINEDIM, 1);
-			cairo_set_line_width(cr, 1);
-			cairo_stroke(cr);
-			txt(cr, FONT, 10, PANGO_WEIGHT_BOLD, 0.04, C_LINE, 1, x + cw[i] - AT_IN - 4 - bw / 2, ty + 13, 1, 0, w->ws);
-		}
+		at_card(cr, &A.w[i], A.hit[i], th, i == A.sel);
 	}
 
 	/* aide */

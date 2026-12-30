@@ -399,7 +399,10 @@ static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl
 	S.px = wl_fixed_to_double(x);
 	S.py = wl_fixed_to_double(y);
 	if (S.ptr_surf && S.ptr_surf->kind == SURF_ALTTAB) {
-		alttab_pointer(S.px, S.py, false);
+		if (A.vue)
+			vue_souris(S.px, S.py);
+		else
+			alttab_pointer(S.px, S.py, false);
 		return;
 	}
 #ifdef PLUME_VOID
@@ -449,7 +452,10 @@ static void click_bar(struct output *o, uint32_t button)
 	}
 	for (int i = 0; i < S.nws; i++)
 		if (in_rect(o->hit_ws[i], x, y)) {
-			ipc_command("workspace \"%s\"", S.ws[i].name);
+			if (S.ws[i].focused) /* déjà dessus : la vue d'ensemble */
+				vue_ouvrir();
+			else
+				ipc_command("workspace \"%s\"", S.ws[i].name);
 			return;
 		}
 #ifdef PLUME_VOID
@@ -514,7 +520,10 @@ static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t,
 {
 	(void)d; (void)p; (void)serial; (void)t;
 	if (S.ptr_surf && S.ptr_surf->kind == SURF_ALTTAB) {
-		if (state == WL_POINTER_BUTTON_STATE_PRESSED)
+		if (A.vue) {
+			vue_souris(S.px, S.py);
+			vue_bouton(button, state == WL_POINTER_BUTTON_STATE_PRESSED);
+		} else if (state == WL_POINTER_BUTTON_STATE_PRESSED)
 			alttab_pointer(S.px, S.py, true);
 		return;
 	}
@@ -1011,14 +1020,24 @@ static void handle_ipc_event(void)
 	if (type == 0) {               /* workspace */
 		ipc_refresh_workspaces();
 		ipc_refresh_tree();
+		vue_evenement();
 	} else if (type == 3) {        /* window */
 		alttab_window_event(ev);
 		ipc_refresh_tree();
+		if (A.open && A.vue) {
+			ipc_refresh_workspaces();
+			vue_evenement();
+		}
 	} else if (type == 5) {        /* binding : « nop plume-alttab … » (Alt + Tab) */
 		struct json *j = json_parse(ev);
 		const char *cmd = j ? json_str(json_get(j, "binding"), "command") : "";
 		if (!strncmp(cmd, "nop plume-alttab", 16))
 			alttab_binding(cmd);
+		json_free(j);
+	} else if (type == 7) {        /* tick : « swaymsg -t send_tick plume-vue » (geste à trois doigts, scripts) */
+		struct json *j = json_parse(ev);
+		if (j && !strcmp(json_str(j, "payload"), "plume-vue"))
+			vue_ouvrir();
 		json_free(j);
 	} else if (type == 15) {       /* input */
 		ipc_refresh_inputs();
@@ -1064,7 +1083,7 @@ int main(int argc, char **argv)
 	S.ipc_cmd = ipc_connect();
 	S.ipc_ev = ipc_connect();
 	if (S.ipc_ev >= 0) {
-		ipc_send(S.ipc_ev, 2, "[\"workspace\",\"window\",\"binding\",\"input\"]"); /* SUBSCRIBE */
+		ipc_send(S.ipc_ev, 2, "[\"workspace\",\"window\",\"binding\",\"tick\",\"input\"]"); /* SUBSCRIBE */
 		free(ipc_recv(S.ipc_ev, NULL));
 	}
 	apps_load();

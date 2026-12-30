@@ -96,6 +96,7 @@ struct apercu {
 	uint32_t w, h, fmt;
 	bool has_fmt;
 	cairo_surface_t *img; /* le résultat, réduit */
+	int rates;            /* captures ratées à la suite */
 };
 static struct apercu ap[AT_MAX];
 
@@ -139,6 +140,9 @@ static void f_ready(void *d, struct ext_image_copy_capture_frame_v1 *f)
 	if (kh < k) k = kh;
 	if (k > 1) k = 1;
 	int w = (int)(a->w * k + 0.5), h = (int)(a->h * k + 0.5);
+	if (a->img) /* image reprise : la nouvelle remplace l'ancienne */
+		cairo_surface_destroy(a->img);
+	a->rates = 0;
 	a->img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w > 0 ? w : 1, h > 0 ? h : 1);
 	cairo_t *cr = cairo_create(a->img);
 	cairo_scale(cr, k, k);
@@ -153,7 +157,10 @@ static void f_ready(void *d, struct ext_image_copy_capture_frame_v1 *f)
 static void f_failed(void *d, struct ext_image_copy_capture_frame_v1 *f, uint32_t why)
 {
 	(void)f; (void)why;
-	finish(d);
+	struct apercu *a = d;
+	finish(a);
+	if (A.vue && a->rates++ < 5) /* la fenêtre change de taille au même moment : on recommence */
+		A.t_images = now_s() + 0.4;
 }
 static const struct ext_image_copy_capture_frame_v1_listener f_listener = {
 	.transform = f_transform, .damage = f_damage, .presentation_time = f_time, .ready = f_ready, .failed = f_failed,
@@ -226,27 +233,54 @@ static const struct ext_image_copy_capture_session_v1_listener s_listener = {
 	.done = s_done, .stopped = s_stopped,
 };
 
-void apercus_start(void)
+/* une place qu'aucune fenêtre de la liste n'utilise */
+static struct apercu *place_libre(void)
+{
+	for (int k = 0; k < AT_MAX; k++) {
+		bool prise = false;
+		for (int i = 0; i < A.n && !prise; i++)
+			prise = A.w[i].ap == &ap[k];
+		if (prise)
+			continue;
+		finish(&ap[k]);
+		if (ap[k].img)
+			cairo_surface_destroy(ap[k].img);
+		memset(&ap[k], 0, sizeof ap[k]);
+		return &ap[k];
+	}
+	return NULL;
+}
+
+/* une image par fenêtre : celles qui n'en ont pas, ou toutes (« refaire ») */
+static void prendre(bool refaire)
 {
 	if (!list || !sources || !copies)
 		return;
 	for (int i = 0; i < A.n; i++) {
-		if (!A.w[i].ident[0])
+		struct apercu *a = A.w[i].ap;
+		if (!A.w[i].ident[0] || (a && (!refaire || a->session)))
 			continue;
 		struct fen *f;
 		wl_list_for_each(f, &fens, link) {
 			if (strcmp(f->ident, A.w[i].ident))
 				continue;
+			if (!a && !(a = place_libre()))
+				return;
+			a->w = a->h = 0;
+			a->has_fmt = false;
 			struct ext_image_capture_source_v1 *src =
 				ext_foreign_toplevel_image_capture_source_manager_v1_create_source(sources, f->h);
-			ap[i].session = ext_image_copy_capture_manager_v1_create_session(copies, src, 0);
-			ext_image_copy_capture_session_v1_add_listener(ap[i].session, &s_listener, &ap[i]);
+			a->session = ext_image_copy_capture_manager_v1_create_session(copies, src, 0);
+			ext_image_copy_capture_session_v1_add_listener(a->session, &s_listener, a);
 			ext_image_capture_source_v1_destroy(src);
-			A.w[i].ap = &ap[i];
+			A.w[i].ap = a;
 			break;
 		}
 	}
 }
+
+void apercus_start(void) { prendre(false); }
+void apercus_refaire(void) { prendre(true); }
 
 void apercus_free(void)
 {
