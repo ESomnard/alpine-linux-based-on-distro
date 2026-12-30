@@ -182,7 +182,8 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Disque chiffré LUKS2 | ✅ Testé en VM (phrase demandée au démarrage, racine chiffrée, toutes les vérifications OK) |
 | Session sway ouverte : barre, dock, son (PipeWire), terminal, lanceur | ✅ Vue en VM (captures d'écran) : sway 1.12, ~420 Mo de RAM avec le terminal ouvert ; texte du fond d'écran (« VOID LINUX ») et raccourcis Foot en double corrigés |
 | Profils AppArmor Plume : Firefox, mpv, imv, Zathura | ✅ Testé en VM : 4 profils en mode enforce ; Firefox démarre confiné ; une appli confinée lit tes documents mais pas `~/.ssh`, ne peut ni modifier `.bashrc` ni exécuter un fichier téléchargé ; Zathura (PDF) n'a pas Internet |
-| `plume-secureboot` (UKI dracut signée), pack émulation | 🟡 Codés, pas testés |
+| Secure Boot (`plume-secureboot`, noyau signé avec tes clés) | ✅ Testé en VM UEFI (`tests/vm-windows-void.sh`), Secure Boot vraiment actif : clés inscrites, Plume démarre, GRUB non signé est refusé, Windows se choisit dans un menu signé. Pas encore essayé sur un vrai PC |
+| Pack émulation | 🟡 Codé, pas testé |
 | Pack jeux (`plume-jeux`) : Steam natif + 32 bits, Heroic (Epic, GOG), Vulkan ; manettes (`plume-manette`) ; émulateurs Switch et PS4 | 🟡 Testé dans un Void vierge : tous les paquets existent (plus de 200 à installer avec le 32 bits), applis Flathub vérifiées (Heroic, ProtonUp-Qt, Ryujinx, shadPS4), règles manettes et groupe `input` posés ; vrais jeux et vraies manettes non testés |
 | Clés USB et disques externes (udisks2, polkit, udiskie) | ✅ Testé en VM : une clé USB est montée et lue sans mot de passe ; disque interne et formatage refusés sans mot de passe |
 | Portails Wayland (partage d'écran, fichiers) | ✅ Testé en VM (session sway sans écran) : portails ScreenCast (wlr) et FileChooser (gtk) répondent ; vrai partage en réunion non testé |
@@ -195,8 +196,16 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Sauvegarde (`plume-sauvegarde`) | ✅ Testé en conteneur (dossiers datés, fichiers inchangés partagés, cache exclu) et en VM sur une clé USB |
 | Accessibilité (loupe, Orca en français, clavier à l'écran), HDR | ✅ Loupe testée en VM ; Orca, voix française et clavier installés ; HDR : passage au rendu Vulkan testé, vrai écran HDR non testé |
 | Publication automatique du dépôt (GitHub Action) | 🟡 Écrite et vérifiée (actionlint) ; à lancer sur GitHub une fois le secret `PLUME_VOID_KEY` ajouté |
-| Lumière du soir (`plume-nuit`), installateur graphique | 🟡 Codés, pas encore vus à l'écran |
-| UEFI, wifi, son, Bluetooth, veille sur un vrai PC | ⚪ À tester |
+| Démarrage UEFI, installation à côté de Windows | ✅ Testé en VM (`tests/vm-windows-void.sh`), avec un faux Windows (mêmes partitions, faux chargeur) : intact au bit près, proposé au menu, heure juste des deux côtés, disque en lecture seule s'il est en « démarrage rapide ». Pas encore essayé avec un vrai Windows |
+| Veille, veille prolongée, batterie presque vide | ✅ Testé en VM (`tests/vm-energie-void.sh`) : session retrouvée et verrouillée, disque chiffré ou non ; image périmée ou disque Windows ouvert : refusé proprement. Pas essayé avec le pilote officiel NVIDIA |
+| Partage de connexion en wifi | ✅ Testé en VM avec deux cartes wifi simulées (`tests/vm-wifi-void.sh`) : WPA2, adresse, Internet, pare-feu, arrêt propre |
+| Réglages, centre de contrôle, calculatrice, horloge, notes, presse-papiers, émojis, recherche, vue d'ensemble, touches volume et lecture, 2e écran, installateur graphique | ✅ Testés dans un sway virtuel sous Void (`tests/systeme-preview.sh`, 17 parties) : chaque commande est cliquée et son effet vérifié, avec captures d'écran |
+| Empreinte digitale (déverrouiller l'écran) | ✅ Testé avec un lecteur virtuel, dans un sway virtuel et en VM : doigt enregistré, bon doigt accepté, autres refusés, mot de passe obligatoire après 5 refus. Pas encore essayé avec un vrai lecteur |
+| Santé des disques | ✅ Testé en VM avec un SSD simulé qui annonce sa panne |
+| Mot de passe du compte et trousseau des applis | ✅ Testé en VM : changer son mot de passe change aussi celui du trousseau (avant, les mots de passe enregistrés devenaient illisibles) |
+| Mise à jour d'un PC installé avec une ancienne version | ✅ Testé en VM (`tests/vm-maj-void.sh`) : nouveaux services lancés, réglages gardés |
+| Lumière du soir (`plume-nuit`) | 🟡 Codée, pas encore vue à l'écran |
+| UEFI, wifi, son, Bluetooth, veille, gestes du pavé tactile sur un vrai PC | ⚪ À tester |
 | `slim-firmware.sh` (alléger les firmwares) | ✅ Testé en VM : 667 Mo → 1 Mo ; seuls les fichiers utiles à ton matériel restent, et des règles `noextract` de xbps empêchent les mises à jour de remettre les autres (`--restaurer` remet tout). Bug trouvé et corrigé : noms de firmwares avec espaces |
 
 ---
@@ -243,11 +252,38 @@ avec **tes propres clés**, ce qui est encore plus strict (seul ce que tu as sig
 
 Les mises à jour du noyau sont signées automatiquement. L'installateur rappelle ces étapes à la fin.
 
+Au démarrage, un petit menu signé remplace celui de GRUB : Plume, son noyau d'avant et Windows. Si Windows est
+protégé par BitLocker, il demandera une fois sa clé de récupération, parce que les clés du PC ont changé.
+
+#### À côté de Windows (Plume Void, PC en UEFI)
+
+Windows et tes fichiers restent en place ; un menu demande lequel ouvrir au démarrage.
+
+1. **Sauvegarde** tes fichiers importants. Si Windows est chiffré (BitLocker, « Chiffrement de l'appareil »),
+   note d'abord ta clé de récupération : https://aka.ms/myrecoverykey
+2. Dans Windows, **libère de la place** (20 Go au moins, 60 conseillés) : clic droit sur le menu Démarrer →
+   *Gestion des disques* → clic droit sur `C:` → *Réduire le volume*. Laisse cette place « non allouée ».
+3. Coupe le *démarrage rapide* de Windows (Panneau de configuration → Options d'alimentation → Choisir
+   l'action des boutons), puis éteins le PC.
+4. Démarre sur la clé Plume → **Installer Plume** → « à côté de Windows ».
+
+L'installateur ne crée ses partitions que dans la place libre, et s'arrête avant de formater si la table des
+partitions n'est pas exactement celle attendue. En automatique : `ESPACE=libre` dans `install-auto.conf`.
+
+Les fichiers de Windows s'ouvrent depuis Plume (Fichiers → le disque). S'ils sont **en lecture seule**, c'est que
+Windows a été arrêté avec le *démarrage rapide* : y écrire à ce moment-là l'abîmerait. Coupe-le (étape 3), ou choisis
+*Redémarrer* dans Windows au lieu d'*Arrêter*.
+
 ### Construire et publier (mainteneur)
 
 ```sh
 make isos            # les deux ISO dans out/ (Docker)
-make test test-void  # installation complète automatique de chacune dans une VM
+make test test-void  # installation complète automatique de chacune dans une VM (Void : aussi la veille, le wifi, Windows)
+make -j3 test-void   # plus vite, si le PC a 9 Go de mémoire libre
+./tests/vm-maj-void.sh ANCIENNE.iso   # mise à jour d'un PC installé avec une ancienne version (après make depot-void)
+./tests/systeme-preview.sh            # fenêtres et panneaux de Plume Void, sans VM (images dans out/systeme/)
+PLUME_COMPRESSION=lz4 make iso-void   # ISO d'essai : bien plus rapide à faire, mais plus grosse
+PLUME_DEPOT=garder make iso-void      # reprend les paquets Plume déjà construits par make depot-void
 make release         # out/release/ : ISO renommées, SHA256SUMS, notes ; affiche la commande gh
 ./build/publier-depot.sh   # dépôts .apk et .xbps signés -> branche gh-pages
 ```
@@ -587,6 +623,8 @@ La touche `Super` est la touche Windows (⌘ sur Mac).
 |---|---|
 | Clic sur `◆ PLUME` ou `⣿` dans le dock | Toutes les applications (grille) |
 | Clic sur un bureau / molette sur la barre | Changer de bureau |
+| `Super + Tab`, ou clic sur le bureau affiché | **Vue d'ensemble** (Plume Void) : toutes les fenêtres et tous les bureaux ; glisse une fenêtre sur un bureau pour l'y mettre |
+| Pavé tactile, trois doigts | Vers le haut : vue d'ensemble ; à gauche ou à droite : changer de bureau (Plume Void) |
 | Clic sur `SON` / molette dessus | Couper le son / régler le volume |
 | Clic sur le réseau | Ouvre le panneau wifi (`plume-wifi`) |
 | Clic sur `AZERTY` | Change de disposition |
@@ -595,6 +633,10 @@ La touche `Super` est la touche Windows (⌘ sur Mac).
 | `Super + Entrée` | Terminal (plume-term) |
 | `Super + Maj + Entrée` | Terminal de secours (foot) |
 | `Super + d` ou `Super + a` | Toutes les applications (grille) ; encore une fois pour fermer |
+| `Super + c` | Centre de contrôle : réglages rapides, calendrier, notifications (Plume Void) |
+| `Super + v` | Historique du presse-papiers (Plume Void) |
+| `Super + ;` | Émojis (Plume Void) |
+| `Super + p`, touche écran du portable | 2e écran ou vidéoprojecteur : dupliquer, étendre, ou un seul des deux (Plume Void) |
 | `Super + b` | Firefox |
 | `Super + e` | Gestionnaire de fichiers |
 | `Super + Maj + q` | Fermer la fenêtre |
@@ -608,12 +650,14 @@ La touche `Super` est la touche Windows (⌘ sur Mac).
 | `Super + w` | Fenêtres en onglets |
 | `Super + r` | Redimensionner (flèches, puis Échap) |
 | `Super + Échap` | **Verrouiller l'écran** |
-| `Super + Maj + e` | Éteindre, redémarrer, veille ou déconnexion |
+| `Super + Maj + e`, bouton marche du PC | Éteindre, redémarrer, veille ou déconnexion |
 | `Impr` | Capture d'une zone dans le presse-papiers |
 | `Maj + Impr` | Capture d'écran dans un fichier de ton dossier |
-| Touches volume et luminosité | Fonctionnent directement |
+| `Super + Maj + t` | Copier le **texte** d'une zone de l'écran : photo, vidéo, document scanné (Plume Void) |
+| Touches volume, luminosité, micro, lecture, clavier éclairé, pavé tactile, mode avion | Fonctionnent directement. Plume Void montre un repère à l'écran, et elles marchent aussi écran verrouillé |
 
-Fermer le capot = mise en veille. L'écran se verrouille après 5 min et s'éteint après 10.
+Fermer le capot = mise en veille, écran verrouillé sur Plume Void (sauf si un écran externe est branché : le PC
+continue alors dessus). L'écran se verrouille après 5 min et s'éteint après 10.
 
 ### Écran de connexion et de verrouillage (plume-hud)
 
@@ -799,18 +843,29 @@ Tout est dans la grille des applications (`Super + a`) ou en une commande :
 |---|---|---|
 | **Clé USB, disque externe** | Branche-la : elle s'ouvre toute seule | Montée automatiquement (udiskie) avec une notification, sans mot de passe pour les clés et disques externes ; les disques internes et le formatage demandent le mot de passe administrateur (règle polkit, groupe `storage`) |
 | **Partage d'écran** (Teams, Meet, Zoom, Discord, OBS) | Dans l'appli : « Partager l'écran » | Portails Wayland : `xdg-desktop-portal-wlr` (écran ; s'il y en a plusieurs, clique sur celui à partager) et `-gtk` (fenêtres « Ouvrir un fichier » des applis Flatpak) |
-| **Écrans** : résolution, zoom 4K, 2e écran, vidéoprojecteur | **Écrans** ou `plume-ecrans` | Fenêtre de réglage (wdisplays) ; les réglages sont gardés au redémarrage, par modèle d'écran (`~/.config/sway/ecrans.conf`). Un écran éteint n'est jamais enregistré éteint : pas d'écran noir en débranchant l'autre. `plume-ecrans --oublier` : réglages automatiques |
+| **Écrans** : résolution, zoom 4K, 2e écran, vidéoprojecteur | **Écrans** ou `plume-ecrans` | Fenêtre de réglage (wdisplays) ; les réglages sont gardés au redémarrage, par modèle d'écran (`~/.config/sway/ecrans.conf`). Un écran éteint n'est jamais enregistré éteint : pas d'écran noir en débranchant l'autre. `Super + p` : dupliquer, étendre, ou un seul des deux. `plume-ecrans --oublier` : réglages automatiques |
 | **VS Code** | Logithèque → Visual Studio Code | Version Void (native) proposée en premier : son terminal voit tes compilateurs et Docker. Extensions via Open VSX |
-| **Imprimante** | **Paramètres d'impression** | Imprimantes réseau et USB récentes reconnues sans pilote (IPP Everywhere : CUPS + Avahi) ; pilotes HP, Epson, Brother, Samsung, Gutenprint dans la Logithèque (catégorie Système) |
+| **Imprimante** | **Paramètres** → Imprimantes | Imprimantes réseau et USB récentes reconnues sans pilote (IPP Everywhere : CUPS + Avahi) ; pilotes HP, Epson, Brother, Samsung, Gutenprint dans la Logithèque (catégorie Système) |
 | **Scanner** | **Numériser** (Simple Scan) | Scanners réseau sans pilote (sane-airscan) et USB (SANE) |
-| **Batterie** | **Énergie** ou `plume-batterie` | Modes Économie / Équilibré / Performance sans mot de passe, état de la batterie ; le % est aussi dans la barre |
+| **Batterie** | **Paramètres** → Énergie, ou `plume-batterie` | Modes Économie / Équilibré / Performance sans mot de passe, état de la batterie ; le % est aussi dans la barre. Sur batterie : mode économie à 20 %, alerte à 10 %, veille à 5 % ou après 20 min sans y toucher (réglable) |
+| **Veille prolongée** | Menu ⏻ → Veille prolongée | La session est écrite sur le disque et le PC s'éteint tout à fait ; au démarrage, tout revient. Choisie toute seule quand la batterie est presque vide, ou après 3 h de veille sur batterie. Activée d'office sur un portable si le disque est assez grand ; sinon **Paramètres** → Énergie |
 | **BIOS et firmwares** (SSD, dock, Thunderbolt…) | `plume-maj --bios` | fwupd et le catalogue des fabricants (LVFS) ; redémarrage pour appliquer |
 | **VPN** | **VPN** ou `plume-vpn` | `sudo plume-vpn ajouter fichier.conf` (WireGuard) ou `.ovpn` (OpenVPN) ; VPN d'entreprise : `sudo plume-vpn entreprise travail vpn.entreprise.fr anyconnect` (aussi `gp` GlobalProtect, `fortinet`, `pulse`). Puis connexion depuis le menu |
 | **Wifi d'hôtel, de gare** | Rien à faire | La page de connexion du réseau s'ouvre toute seule dans Firefox (`plume-portail`) |
+| **Partage de connexion** (le PC devient une borne wifi) | **Paramètres** → Partage de connexion, ou `sudo plume-partage demarrer` | Internet arrive par le câble ou un téléphone en USB ; un QR code connecte le téléphone. Les appareils invités vont sur Internet, pas sur ton PC |
 | **Lumière du soir** | `Super + n`, **Lumière du soir** ou `plume-nuit` | Écran plus chaud de 20 h à 7 h 30 (`~/.config/plume/nuit.conf`) |
 | **Carte NVIDIA** | `sudo plume-pilotes --installer` (fait par `plume-jeux`) | RTX 20 et plus : pilote `nvidia` ; GTX 900 à 16 : `nvidia580` ; plus anciennes : pilote libre gardé (les pilotes officiels anciens ne font pas tourner sway) |
 | **Retour en arrière** après une mauvaise mise à jour | **Retour en arrière** ou `sudo plume-retour` | Système sur btrfs : un instantané est pris tout seul avant chaque `plume-maj` (6 gardés). `sudo plume-retour restaurer N` puis redémarrage : le système revient à cet état, **tes fichiers (/home) ne bougent pas**. Si Plume ne démarre plus : depuis la clé USB live, `sudo plume-retour --disque /dev/sdX3 restaurer N` (disque chiffré : `cryptsetup open` d'abord) |
 | **Sauvegarde** de tes fichiers | **Sauvegarde** ou `plume-sauvegarde` | Choisis un disque externe une fois : ton dossier personnel y est copié, puis **tout seul une fois par jour** quand le disque est branché. Chaque sauvegarde est un dossier daté, lisible sans logiciel ; les fichiers inchangés ne prennent pas de place en plus ; 20 gardées |
+| **Réglages du système** | **Paramètres** ou `plume-systeme` | Comptes, applications par défaut, applications au démarrage, stockage (ce qui prend de la place, nettoyage), langue et clavier, souris et pavé tactile, énergie, partage de connexion, pare-feu, à propos. Le mot de passe est demandé dans une fenêtre |
+| **Réglages rapides, calendrier, notifications** | `Super + c` ou clic sur l'heure | Wifi, Bluetooth, mode avion, ne pas déranger, lumière du soir, économie d'énergie, volume, luminosité, musique en cours ; clic droit sur un bouton : tous ses réglages |
+| **Alarmes, minuteur** | **Horloge** | Sonnent même fenêtre fermée, tant que la session est ouverte (`plume-horloge minuteur 10 Pâtes`) |
+| **Notes** | **Notes** ou double-clic sur un fichier texte | Enregistrées toutes seules dans `Documents/Notes` (fichiers texte simples) |
+| **Programme téléchargé** (AppImage, `.exe`, `.deb`, `.rpm`) | Double-clic | AppImage : lancée ou ajoutée aux applications ; les autres : la version Plume est proposée si elle existe, sinon Bottles pour les `.exe` (`plume-ouvrir`) |
+| **Déverrouiller d'un doigt** | **Paramètres** → Comptes → Empreinte digitale | Si le PC a un lecteur pris en charge par [libfprint](https://fprint.freedesktop.org/supported-devices.html). Le mot de passe marche toujours, et reste demandé à l'allumage : il ouvre aussi le trousseau des applis |
+| **Santé des disques** | **Paramètres** → Stockage | Relevée chaque jour (SMART) ; un disque qui annonce sa panne : notification, avec un bouton pour sauvegarder |
+| **Texte d'une image** | `Super + Maj + t`, ou le bouton **Texte** de Capture | Reconnu sur le PC, sans Internet (Tesseract, français) ; autres langues : `sudo xbps-install tesseract-ocr-eng`… |
+| **Formater une clé, voir un disque** | **Disques** | GNOME Disques ; demande le mot de passe administrateur |
 | **Accessibilité** | **Accessibilité**, ou `Super + Alt + z` (loupe ×1,5 / ×2), `Super + Alt + s` (lecteur d'écran Orca, voix française), `Super + Alt + k` (clavier à l'écran) | Les choix sont gardés d'une session à l'autre |
 | **HDR** | `plume-ecrans --hdr on` | Sur les écrans qui le permettent ; la 1re fois, déconnexion / reconnexion (moteur de rendu Vulkan). Jeux : `gamescope --hdr-enabled -- %command%` dans Steam |
 | **Installer Plume** (session live) | **Installer Plume** | Installateur graphique : disque, compte, clavier, chiffrement à la souris, puis l'installation se déroule dans le terminal |
@@ -820,8 +875,10 @@ Tout est dans la grille des applications (`Super + a`) ou en une commande :
 `Super + a` (comme GNOME), `Super + d`, `◆ PLUME` dans la barre ou `⣿` au bout du dock : toutes les
 applications installées (Alpine, Flathub, les tiennes) en **grille plein écran**, avec leurs icônes.
 
-- **Tape pour chercher** (nom, description, mots-clés, en français si l'appli est traduite) ; les applis
-  que tu lances souvent passent en premier dans les résultats ;
+- **Tape pour chercher** (nom, description, mots-clés, en français si l'appli est traduite, avec ou sans
+  accents) ; les applis que tu lances souvent passent en premier dans les résultats ;
+- la recherche trouve aussi les **fichiers** de ton dossier personnel (sauf les cachés), les **réglages**
+  Plume, et fait les **calculs** : `12,5*4`, `200+10%`, `√16` (`Entrée` copie le résultat) ;
 - `Entrée` ou clic : lancer · flèches : choisir · `Page↑ / Page↓`, molette ou points en bas : changer de page ;
 - `Échap`, clic dans le vide, clic droit, ou le même raccourci : fermer.
 
@@ -944,6 +1001,12 @@ ps -o pid,rss,comm | sort -k2 -n | tail   # processus les plus gourmands
 | ✅ | **plume-hud : clavier débranché puis rebranché** (corrigé) | L'écran de connexion et de verrouillage abandonne l'ancien clavier ou l'ancienne souris quand ils disparaissent et en reprend un neuf au retour. Testé (`tests/hud-cpu-inside.sh`) : un 1er clavier tape un mauvais mot de passe puis disparaît, un 2e tape le bon et déverrouille ; l'ancienne version restait bloquée. |
 | ✅ | **plume-hud : processeur** (corrigé) | Il redessinait tout l'écran 20 fois par seconde, même écran éteint. Il attend maintenant que l'image soit affichée, et ralentit à 5 images/s après 8 s sans frappe. Mesuré en 1920×1080 (rendu logiciel) : **42 % → 11 %** écran allumé, **42 % → 0 %** écran éteint, apparence identique. |
 
+| ✅ | **Capot fermé puis rouvert : session ouverte, sans mot de passe** (corrigé, Plume Void) | `swayidle` ne savait pas que le PC s'endormait : `zzz` ne prévient personne. L'écran est maintenant verrouillé par `/etc/zzz.d/suspend/10-plume-verrou`, lancé avant toute mise en veille, d'où qu'elle vienne. |
+| ✅ | **`make test-void` disait toujours « réussi »** (corrigé) | Il renvoie maintenant un vrai code d'échec : le garde-fou avant `git push` fait son travail. |
+| ✅ | **Plume Void ne s'installait plus** (corrigé) | Void a changé `useradd` : l'option `--badnames` n'existe plus, la création du compte échouait. `install.sh` utilise maintenant une écriture que les deux versions acceptent. |
+| ✅ | **Un disque Windows pouvait être abîmé** (corrigé) | Un Windows arrêté avec le « démarrage rapide » garde son disque ouvert : y écrire depuis Plume l'abîmait. Il s'ouvre maintenant en lecture seule. |
+| ✅ | **La clé USB changeait l'heure de Windows** (corrigé) | En session live, l'horloge du PC était réglée à l'heure universelle dès la connexion à Internet. La clé n'y touche plus. |
+
 ### Ce qu'Ubuntu a en plus (à ajouter à Plume Void)
 
 Comparaison avec Ubuntu : ce qui manque vraiment au quotidien.
@@ -965,6 +1028,36 @@ Comparaison avec Ubuntu : ce qui manque vraiment au quotidien.
 | ✅ fait| **VPN** en un clic | Il faut tout configurer à la main | WireGuard / OpenVPN dans un panneau |
 | ✅ fait| **Accessibilité** | Ni loupe ni lecteur d'écran | Loupe, lecteur d'écran, clavier à l'écran hors du terminal |
 
+### Ce que Windows, macOS et Debian ont en plus (Plume Void)
+
+| Priorité | Manque | Ce qui a été ajouté |
+|---|---|---|
+| ✅ fait| **Réglages du système** à la souris (comptes, applis par défaut, démarrage, stockage, clavier, souris, pare-feu, à propos) | `plume-systeme`, dans **Paramètres** |
+| ✅ fait| **Centre de contrôle** : réglages rapides, calendrier, notifications, « ne pas déranger » | `plume-centre` (`Super + c` ou clic sur l'heure) |
+| ✅ fait| **Touches spéciales** : repère du volume et de la luminosité, lecture / pause / suivant pour toutes les applis, micro, clavier éclairé, pavé tactile | `plume-touches` ; mpv et les navigateurs répondent aussi |
+| ✅ fait| **Projeter** : dupliquer l'écran, l'étendre ou n'en garder qu'un | `Super + p` ; si le dernier écran allumé est débranché, celui du PC se rallume |
+| ✅ fait| **Calculatrice, Horloge** (alarmes, minuteur), **Notes** | `plume-calc`, `plume-horloge`, `plume-notes` |
+| ✅ fait| **Historique du presse-papiers, émojis** | `Super + v`, `Super + ;` |
+| ✅ fait| **Recherche** de fichiers, de réglages et calculs (Spotlight, menu Démarrer) | Dans la grille des applications |
+| ✅ fait| **Mot de passe administrateur** demandé par les applis (Disques, GParted) et **trousseau** de mots de passe | elogind, mate-polkit, gnome-keyring |
+| ✅ fait| **Ouvrir un `.exe`, un `.deb`, une AppImage** : rien ne se passait | `plume-ouvrir` : lance, ou propose la version Plume |
+| ✅ fait| **Formats courants** : photos iPhone (HEIC), WebP, miniatures des vidéos, archives, émojis en couleur | Paquets ajoutés, `/etc/xdg/mimeapps.list` |
+| ✅ fait| **Disques Windows** (NTFS, exFAT), dossiers partagés, **téléphones en USB**, formatage d'une clé | ntfs-3g, exfatprogs, gvfs, Disques |
+| ✅ fait| **Entretien automatique** (SSD, paquets téléchargés), **journal du système**, **mémoire pleine** | `plume-entretien`, socklog, earlyoom |
+| ✅ fait| **Vue d'ensemble** des fenêtres et des bureaux (Win + Tab, Mission Control), **gestes à trois doigts** | `Super + Tab` ; gestes pas encore essayés sur un vrai pavé tactile |
+| ✅ fait| **Installer à côté de Windows** : l'installateur effaçait tout le disque | `install.sh`, installateur graphique, menu de démarrage |
+| ✅ fait| **Partager sa connexion** en wifi (point d'accès mobile, Partage Internet) | `plume-partage`, dans **Paramètres** ; pas encore essayé sur une vraie carte wifi |
+| ✅ fait| **Batterie presque vide** : le PC s'éteignait d'un coup, sans prévenir | Alertes, mode économie, puis veille (`plume-batterie --surveiller`) |
+| ✅ fait| **Veille prolongée**, veille automatique sur batterie, capot fermé avec un écran externe, bouton marche | `plume-veille`, `plume-veille-prolongee`, page **Énergie** |
+| ✅ fait| **Wifi 5 et 6 GHz** : canaux bridés sans la base des fréquences ni le pays | `wireless-regdb`, pays du fuseau horaire (`plume-heure pays`) |
+| ✅ fait| **Documents Word et Excel** : mise en page décalée sans Arial, Times, Calibri, Cambria | Polices de mêmes largeurs : Liberation, Carlito, Caladea |
+| ✅ fait| **Applis du quotidien** : agenda, contacts, météo, cartes, webcam, dictaphone, photos, machines virtuelles | Logithèque |
+| ✅ fait| **Empreinte digitale** (Windows Hello, Touch ID) | fprintd, `plume-hud` ; pas encore essayée avec un vrai lecteur |
+| ✅ fait| **Santé des disques** : prévenir avant la panne (Disques d'Ubuntu, Windows 11) | `plume-entretien`, smartmontools |
+| ✅ fait| **Copier le texte d'une image** (Live Text du Mac, Outil Capture de Windows) | Bouton **Texte** de Capture, Tesseract |
+| 🟢 | **Contrôle parental** | — |
+| 🟢 | **Secure Boot sans réglage** : il faut le couper pour installer (Ubuntu et Debian ont un démarrage signé par Microsoft) | Faire signer « shim » par Microsoft : dossier long, à déposer par l'auteur de la distro |
+
 #### Pour le jeu vidéo et le développement pro
 
 | Priorité | Usage | Ce qui coince | Ce qu'il faut |
@@ -974,7 +1067,7 @@ Comparaison avec Ubuntu : ce qui manque vraiment au quotidien.
 | ✅ fait| Jeux | **Carte NVIDIA** : pilote officiel à installer à la main (`plume-jeux` donne seulement la commande) | Détection et installation automatiques du bon pilote (`nvidia` ou `nvidia470` + 32 bits) |
 | ✅ fait| Dev pro | **VPN d'entreprise** (OpenVPN, Cisco AnyConnect, GlobalProtect, WireGuard) souvent obligatoire au travail | Paquets VPN + panneau (ligne VPN ci-dessus, à remonter en 🟠) |
 | ✅ fait| Jeux | **HDR** : sway ne le gère pas encore bien | Attendre sway, ou gamescope en HDR |
-| 🟢 | Dev pro | **Pas de systemd** : quelques outils et tutoriels supposent `systemctl` | Distrobox (Ubuntu dans un conteneur) ; Docker marche déjà avec runit |
+| 🟢 | Dev pro | **Pas de systemd** : quelques outils et tutoriels supposent `systemctl` | Podman ou Docker (Ubuntu dans un conteneur) : les deux marchent avec runit |
 | — | Jeux | **Anti-triche noyau** (Valorant, Fortnite, Call of Duty…) | Rien à faire : ces jeux ne marchent sur aucune distro Linux |
 | — | Dev pro | **PC géré par l'entreprise** (antivirus imposé, gestion à distance) | Hors de portée : ces outils ne supportent qu'Ubuntu ou RHEL |
 
@@ -987,7 +1080,7 @@ et environ 150 Mo de RAM pour le bureau.
 | Priorité | Tâche |
 |---|---|
 | 🔴 | Tester sur un vrai PC : wifi, veille, son, luminosité, touches multimédia |
-| 🔴 | Tester le démarrage UEFI |
+| 🟡 | Démarrage UEFI : testé en VM avec Plume Void ; reste un vrai PC |
 
 ### Sécurité et mises à jour
 
