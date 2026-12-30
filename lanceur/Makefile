@@ -3,7 +3,7 @@ PREFIX  ?= /usr/local
 PKGS     = wayland-client wayland-cursor xkbcommon cairo pangocairo librsvg-2.0
 CFLAGS  ?= -O2
 CFLAGS  += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation $(shell pkg-config --cflags $(PKGS))
-LDLIBS  += $(shell pkg-config --libs $(PKGS)) -lm
+LDLIBS  += $(shell pkg-config --libs $(PKGS)) -lm -pthread
 
 WL_PROTOCOLS  := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WLR_PROTOCOLS ?= $(shell pkg-config --variable=pkgdatadir wlr-protocols 2>/dev/null || echo /usr/share/wlr-protocols)
@@ -12,7 +12,7 @@ LAYER_XML      = $(WLR_PROTOCOLS)/unstable/wlr-layer-shell-unstable-v1.xml
 XDG_XML        = $(WL_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml
 
 PROTO_H = wlr-layer-shell-unstable-v1-client-protocol.h xdg-shell-client-protocol.h
-OBJ = main.o apps.o draw.o wlr-layer-shell-unstable-v1-protocol.o xdg-shell-protocol.o
+OBJ = main.o apps.o draw.o recherche.o wlr-layer-shell-unstable-v1-protocol.o xdg-shell-protocol.o
 
 all: plume-lanceur
 

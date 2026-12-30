@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/timerfd.h>
 #include <time.h>
@@ -483,6 +484,7 @@ int main(int argc, char **argv)
 {
 	if (argc > 1 && (!strcmp(argv[1], "-h") || !strcmp(argv[1], "--help"))) {
 		printf("Usage : %s\n  Toutes les applications installées, en grille (à la GNOME).\n"
+		       "  Taper cherche aussi dans les fichiers et les réglages, et calcule (12,5*3).\n"
 		       "  Relancer la commande ferme la grille.\n", argv[0]);
 		return 0;
 	}
@@ -518,6 +520,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	L.fichiers_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 	apps_load();
 
 #ifdef PLUME_VOID
@@ -545,11 +548,12 @@ int main(int argc, char **argv)
 		while (wl_display_prepare_read(L.display) != 0)
 			wl_display_dispatch_pending(L.display);
 		wl_display_flush(L.display);
-		struct pollfd fds[2] = {
+		struct pollfd fds[3] = {
 			{ .fd = wl_display_get_fd(L.display), .events = POLLIN },
 			{ .fd = L.repeat_fd, .events = POLLIN },
+			{ .fd = L.fichiers_fd, .events = POLLIN },
 		};
-		if (poll(fds, 2, anim || (L.dirty && !L.frame_cb) ? 16 : -1) < 0) {
+		if (poll(fds, 3, anim || (L.dirty && !L.frame_cb) ? 16 : -1) < 0) {
 			wl_display_cancel_read(L.display);
 			if (errno == EINTR)
 				continue;
@@ -568,6 +572,13 @@ int main(int argc, char **argv)
 		uint64_t exp;
 		if ((fds[1].revents & POLLIN) && read(L.repeat_fd, &exp, sizeof exp) > 0 && L.repeat_key && L.xkb_state)
 			key_press(L.repeat_key);
+		/* fichiers prêts : on complète les résultats, sans bouger la case choisie */
+		if ((fds[2].revents & POLLIN) && read(L.fichiers_fd, &exp, sizeof exp) > 0 && L.query[0]) {
+			int sel = L.sel, page = L.page;
+			apps_filter();
+			L.sel = sel;
+			L.page = page;
+		}
 	}
 	/* on retire la couche tout de suite (l'appli lancée prend le relais) */
 	if (L.layer)

@@ -140,7 +140,7 @@ static void parse_desktop(const char *path, const char *id)
 	memset(&a, 0, sizeof a);
 	snprintf(a.id, sizeof a.id, "%s", id);
 	char line[1024];
-	bool in_entry = false, is_app = false, hidden = false;
+	bool in_entry = false, is_app = false, hidden = false, nodisplay = false;
 	int rn = 0, rg = 0, rc = 0, rk = 0;
 	char only[256] = "", notshow[256] = "", tryexec[256] = "";
 	while (fgets(line, sizeof line, f)) {
@@ -175,7 +175,8 @@ static void parse_desktop(const char *path, const char *id)
 		else if (!strcmp(key, "Exec")) snprintf(a.exec, sizeof a.exec, "%s", val);
 		else if (!strcmp(key, "Icon")) snprintf(a.icon, sizeof a.icon, "%s", val);
 		else if (!strcmp(key, "Terminal")) a.terminal = !strcmp(val, "true");
-		else if (!strcmp(key, "NoDisplay") || !strcmp(key, "Hidden")) hidden |= !strcmp(val, "true");
+		else if (!strcmp(key, "Hidden")) hidden |= !strcmp(val, "true");
+		else if (!strcmp(key, "NoDisplay")) nodisplay = !strcmp(val, "true");
 		else if (!strcmp(key, "OnlyShowIn")) snprintf(only, sizeof only, "%s", val);
 		else if (!strcmp(key, "NotShowIn")) snprintf(notshow, sizeof notshow, "%s", val);
 		else if (!strcmp(key, "TryExec")) snprintf(tryexec, sizeof tryexec, "%s", val);
@@ -183,6 +184,12 @@ static void parse_desktop(const char *path, const char *id)
 	fclose(f);
 	if (!is_app || hidden || !a.name[0] || !a.exec[0])
 		return;
+	/* réglages de Plume (rangés dans Paramètres) : pas dans la grille, mais la recherche les trouve */
+	if (nodisplay) {
+		if (strncmp(id, "plume-", 6) || strchr(a.exec, '%'))
+			return;
+		a.kind = K_REGLAGE;
+	}
 	/* réservé à un autre bureau (réglages GNOME, KDE…) */
 	if (only[0] && !listed(only, "sway") && !listed(only, "wlroots") && !listed(only, "Plume"))
 		return;
@@ -250,19 +257,29 @@ void apps_load(void)
 
 /* ---------------------------- recherche ------------------------------ */
 
+static bool contient(const char *texte, const char *q)
+{
+	char t[512];
+	plier(texte, t, sizeof t);
+	return strstr(t, q) != NULL;
+}
+
+/* q : déjà sans accents ni majuscules (« ecran » trouve « Écrans ») */
 static int score(const struct app_entry *a, const char *q)
 {
 	if (!*q)
-		return 1;
-	if (!strncasecmp(a->name, q, strlen(q))) return 100;
+		return a->kind == K_APPLI;
+	char nom[256];
+	plier(a->name, nom, sizeof nom);
+	if (!strncmp(nom, q, strlen(q))) return 100;
 	/* début d'un mot du nom */
-	for (const char *p = a->name; (p = strchr(p, ' ')); p++)
-		if (!strncasecmp(p + 1, q, strlen(q))) return 80;
-	if (strcasestr(a->name, q)) return 60;
-	if (strcasestr(a->generic, q)) return 40;
-	if (strcasestr(a->keywords, q)) return 30;
-	if (strcasestr(a->comment, q)) return 20;
-	if (strcasestr(a->exec, q)) return 10;
+	for (const char *p = nom; (p = strchr(p, ' ')); p++)
+		if (!strncmp(p + 1, q, strlen(q))) return 80;
+	if (strstr(nom, q)) return 60;
+	if (contient(a->generic, q)) return 40;
+	if (contient(a->keywords, q)) return 30;
+	if (contient(a->comment, q)) return 20;
+	if (contient(a->exec, q)) return 10;
 	return 0;
 }
 
@@ -280,13 +297,32 @@ static int cmp_view(const void *x, const void *y)
 
 void apps_filter(void)
 {
+	char q[sizeof L.query];
+	plier(L.query, q, sizeof q);
 	L.nview = 0;
 	for (int i = 0; i < L.napps; i++) {
-		g_scores[i] = score(&L.apps[i], L.query);
+		g_scores[i] = score(&L.apps[i], q);
 		if (g_scores[i] > 0)
 			L.view[L.nview++] = i;
 	}
 	qsort(L.view, L.nview, sizeof L.view[0], cmp_view);
+	if (L.query[0]) {
+		/* les fichiers après les applis ; un calcul passe devant tout (Entrée copie le résultat) */
+		fichiers_indexer();
+		int n = fichiers_chercher(L.query, &L.apps[MAX_APPS + 1], MAX_EXTRA - 1);
+		for (int i = 0; i < n; i++)
+			L.view[L.nview++] = MAX_APPS + 1 + i;
+		struct app_entry *a = &L.apps[MAX_APPS];
+		if (calcul(L.query, a->chemin, 64)) {
+			a->kind = K_CALCUL;
+			snprintf(a->name, sizeof a->name, "= %.64s", a->chemin);
+			snprintf(a->comment, sizeof a->comment, "Entrée : copier");
+			snprintf(a->icon, sizeof a->icon, "plume-calc");
+			memmove(L.view + 1, L.view, L.nview * sizeof L.view[0]);
+			L.view[0] = MAX_APPS;
+			L.nview++;
+		}
+	}
 	L.sel = 0;
 	L.page = 0;
 	L.dirty = true;
@@ -430,8 +466,35 @@ cairo_surface_t *app_icon(struct app_entry *a, int size)
 
 /* ----------------------------- lancement ----------------------------- */
 
+/* programme détaché, sans passer par un shell : un nom de fichier peut contenir n'importe quoi */
+static void detacher(const char *prog, const char *opt, const char *arg)
+{
+	pid_t p = fork();
+	if (p == 0) {
+		setsid();
+		for (int s = 1; s < NSIG; s++)
+			signal(s, SIG_DFL);
+		if (fork() == 0) {
+			execlp(prog, prog, opt ? opt : arg, opt ? arg : NULL, (char *)NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	if (p > 0)
+		while (waitpid(p, NULL, 0) < 0 && errno == EINTR)
+			;
+}
+
 void app_launch(struct app_entry *a)
 {
+	if (a->kind == K_CALCUL) {
+		detacher("wl-copy", "--", a->chemin); /* « -- » : le résultat peut être négatif */
+		return;
+	}
+	if (a->kind == K_FICHIER || a->kind == K_DOSSIER) {
+		detacher("xdg-open", NULL, a->chemin);
+		return;
+	}
 	/* retire les codes %f %U … du champ Exec */
 	char cmd[1024];
 	size_t k = 0;

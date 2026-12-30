@@ -129,6 +129,34 @@ static void badge(cairo_t *cr, double x, double y, double s, const char *name, d
 	txt(cr, s * 0.36, PANGO_WEIGHT_BOLD, C_BRIGHT, a, x + s / 2, y + s / 2, 1, 0, ini);
 }
 
+/* fichier : une feuille avec son extension ; dossier : une chemise */
+static void feuille(cairo_t *cr, double x, double y, double s, const struct app_entry *ap, double a)
+{
+	if (ap->kind == K_DOSSIER) {
+		rrect(cr, x + 4, y + s * 0.18, s * 0.42, s * 0.3, 7);
+		rgba(cr, C_LINEDIM, a);
+		cairo_fill(cr);
+		rrect(cr, x + 4, y + s * 0.28, s - 8, s * 0.56, 9);
+		rgba(cr, C_LINE, 0.55 * a);
+		cairo_fill_preserve(cr);
+		glow_stroke(cr, C_LINE, 1.2, 0.4 * a);
+		return;
+	}
+	double w = s * 0.66, px = x + (s - w) / 2;
+	rrect(cr, px, y + 2, w, s - 4, 8);
+	rgba(cr, C_TEXT, 0.12 * a);
+	cairo_fill_preserve(cr);
+	glow_stroke(cr, C_LINE, 1.2, 0.4 * a);
+	for (int i = 0; i < 3; i++) {
+		rgba(cr, C_TEXT, 0.35 * a);
+		cairo_rectangle(cr, px + 10, y + 18 + i * 9, w - (i == 2 ? 30 : 20), 2);
+		cairo_fill(cr);
+	}
+	const char *e = strrchr(ap->name, '.');
+	if (e && e != ap->name && strlen(e + 1) <= 5 && e[1])
+		txt(cr, 13, PANGO_WEIGHT_BOLD, C_BRIGHT, a, px + w / 2, y + s * 0.72, 1, w - 6, e + 1);
+}
+
 static bool hovering(struct rect r)
 {
 	return L.px >= r.x && L.px <= r.x + r.w && L.py >= r.y && L.py <= r.y + r.h;
@@ -164,7 +192,7 @@ void draw(cairo_t *cr, int W, int H)
 		qw = txt(cr, 16, PANGO_WEIGHT_NORMAL, C_BRIGHT, a, qx, sy + sh / 2, 0, sw - (qx - sx) - 24, L.query);
 	else
 		txt(cr, 15, PANGO_WEIGHT_NORMAL, C_MUTED, 0.85 * a, qx, sy + sh / 2, 0, sw - (qx - sx) - 24,
-		    "Rechercher une application…");
+		    "Application, fichier, réglage ou calcul…");
 	rgba(cr, C_LINE, 0.9 * a);
 	cairo_rectangle(cr, qx + qw + 2, sy + 13, 1.5, sh - 26);
 	cairo_fill(cr);
@@ -184,7 +212,7 @@ void draw(cairo_t *cr, int W, int H)
 	L.ncells = 0;
 	if (!L.nview) {
 		txt(cr, 16, PANGO_WEIGHT_NORMAL, C_MUTED, a, W / 2.0, (top + bottom) / 2, 1, 0,
-		    L.napps ? "Aucune application ne correspond" : "Aucune application trouvée");
+		    L.napps ? "Rien ne correspond" : "Aucune application trouvée");
 	}
 	int first = L.page * L.per_page;
 	for (int k = 0; k < L.per_page && first + k < L.nview; k++) {
@@ -208,14 +236,23 @@ void draw(cairo_t *cr, int W, int H)
 			}
 		}
 		double ix = cx + (CELL_W - ICON) / 2, iy = cy + 16;
-		cairo_surface_t *ic = app_icon(ap, ICON);
-		if (ic) {
+		bool fichier = ap->kind == K_FICHIER || ap->kind == K_DOSSIER;
+		cairo_surface_t *ic = fichier ? NULL : app_icon(ap, ICON);
+		if (fichier) {
+			feuille(cr, ix, iy, ICON, ap, a);
+		} else if (ic) {
 			cairo_set_source_surface(cr, ic, ix, iy);
 			cairo_paint_with_alpha(cr, a);
 		} else {
 			badge(cr, ix + 6, iy + 6, ICON - 12, ap->name, a);
 		}
-		label(cr, cx + CELL_W / 2, iy + ICON + 10, CELL_W - 18, sel ? C_BRIGHT : C_TEXT, a, ap->name);
+		if (fichier || ap->kind == K_CALCUL) { /* nom, puis où il se trouve */
+			txt(cr, ap->kind == K_CALCUL ? 16 : 13, PANGO_WEIGHT_NORMAL, sel ? C_BRIGHT : C_TEXT, a, cx + CELL_W / 2,
+			    iy + ICON + 18, 1, CELL_W - 18, ap->name);
+			txt(cr, 11, PANGO_WEIGHT_NORMAL, C_MUTED, a, cx + CELL_W / 2, iy + ICON + 37, 1, CELL_W - 18, ap->comment);
+		} else {
+			label(cr, cx + CELL_W / 2, iy + ICON + 10, CELL_W - 18, sel ? C_BRIGHT : C_TEXT, a, ap->name);
+		}
 	}
 
 	/* points de page */
