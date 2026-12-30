@@ -85,12 +85,12 @@ traits cyan lumineux `#4fb8e0`, équerres dans les coins, police **JetBrains Mon
 | Rôle | Logiciel |
 |---|---|
 | Gestionnaire de fenêtres | **sway** (mosaïque, marges, bordures cyan lumineuses) |
-| Barre du haut + dock | **plume-shell** (maison, ~80 Ko) : bureaux, fenêtre active, CPU en graphe, RAM, réseau, son, batterie, heure ; dock avec applis ouvertes et info-bulles |
+| Barre du haut + dock | **plume-shell** (maison, ~80 Ko) : bureaux, fenêtre active, CPU en graphe, RAM, réseau (force du wifi en quatre barres, rouges si elle ne suffit plus), son, batterie, heure ; dock avec applis ouvertes et info-bulles |
 | Fond d'écran | **plume-wall** (maison) : grille, anneaux HUD, logo PLUME ; **plume-fonds** (maison, ~80 Ko) pour en changer : 6 autres fonds Plume, couleurs unies ou tes photos |
 | Poste de pilotage | **plume-term --hud** : le terminal en grand (la barre du haut et le dock restent visibles), entouré des performances (CPU, cœurs, RAM, swap, réseau, disques, processus), d'un **orbe CLAUDE façon JARVIS** qui s'anime quand tu parles à Claude Code, d'un explorateur de fichiers avec recherche et d'un clavier à l'écran — `Super + x` ou `◈` dans le dock |
 | Mises à jour | **plume-maj** : la barre vérifie toute seule (2 min après l'ouverture de session, puis toutes les 6 h) et affiche **⬆ N MAJ** + une notification ; un clic ouvre la liste (ancienne → nouvelle version), puis met à jour les paquets Alpine **et** les applis Flathub ; prévient s'il faut redémarrer (nouveau noyau). En terminal : `plume-maj`, `plume-maj --liste`, `plume-maj -y` |
 | Son | **plume-son** (maison) : clic sur SON dans la barre → sortie et micro par défaut, volume de chaque appareil et de chaque application, muet ; clic du milieu = muet, molette = volume |
-| Bluetooth | **plume-bluetooth** (maison) : clic sur ᛒ BT dans la barre (si la machine a le Bluetooth) → appareils associés (connecter, déconnecter, oublier, batterie) et à proximité (associer en un clic : association, confiance, connexion) |
+| Bluetooth | **plume-bluetooth** (maison) : clic sur BT dans la barre (si la machine a le Bluetooth) → appareils associés (connecter, déconnecter, oublier, batterie) et à proximité (associer en un clic : association, confiance, connexion) |
 | Wifi | **plume-wifi** (maison, aucune dépendance en plus) : clic sur le réseau dans la barre → réseaux visibles avec leur signal, mot de passe, réseaux connus, déconnexion, wifi activé/désactivé ; parle à **iwd** par `iwctl` |
 | Logithèque | **plume-logitheque** (maison, ~120 Ko) : installer et désinstaller des applications comme GNOME Logiciels — catalogue en français par catégories, recherche dans tous les paquets Alpine et Flathub, mises à jour ; `▦` dans le dock ou « Logithèque » dans le lanceur |
 | Terminal | **plume-term** (maison, ~150 Ko + libvterm ~100 Ko) : terminal HUD avec onglets, historique, copier/coller, couleurs complètes, et mode poste de pilotage — **foot** reste installé en secours (`Super + Maj + Entrée`) |
@@ -1052,6 +1052,7 @@ Comparaison avec Ubuntu : ce qui manque vraiment au quotidien.
 | ✅ fait| **Batterie presque vide** : le PC s'éteignait d'un coup, sans prévenir | Alertes, mode économie, puis veille (`plume-batterie --surveiller`) |
 | ✅ fait| **Ménager la batterie** : charge arrêtée vers 80 % (Mac, Windows, Ubuntu) | UPower, page **Énergie** ; essayé avec une batterie simulée |
 | ✅ fait| **Veille prolongée**, veille automatique sur batterie, capot fermé avec un écran externe, bouton marche | `plume-veille`, `plume-veille-prolongee`, page **Énergie** |
+| ✅ fait| **Force du wifi** toujours visible : un point vert s'affichait même quand la connexion coupait | Quatre barres dans la barre du haut, orange puis rouges ; essayé sur un vrai wifi trop loin de la box |
 | ✅ fait| **Wifi 5 et 6 GHz** : canaux bridés sans la base des fréquences ni le pays | `wireless-regdb`, pays du fuseau horaire (`plume-heure pays`) |
 | ✅ fait| **Documents Word et Excel** : mise en page décalée sans Arial, Times, Calibri, Cambria | Polices de mêmes largeurs : Liberation, Carlito, Caladea |
 | ✅ fait| **Applis du quotidien** : agenda, contacts, météo, cartes, webcam, dictaphone, photos, machines virtuelles | Logithèque |

@@ -20,7 +20,7 @@ A="$R/plume-alpine-$VERSION-x86_64.iso"
 V="$R/plume-void-$VERSION-x86_64.iso"
 ln "$ALP" "$A" 2>/dev/null || cp "$ALP" "$A"
 ln "$VOI" "$V" 2>/dev/null || cp "$VOI" "$V"
-(cd "$R" && shasum -a 256 ./*.iso | sed 's| \./| |' > SHA256SUMS)
+(cd "$R" && { sha256sum ./*.iso 2>/dev/null || shasum -a 256 ./*.iso; } | sed 's| \./| |' > SHA256SUMS)
 taille() { du -h "$1" | cut -f1; }
 cat > "$R/notes.md" <<NOTES
 ## Plume Linux $VERSION
@@ -37,7 +37,8 @@ Bluetooth, Logithèque, mises à jour en un clic, pare-feu, AppArmor, disque chi
 1. Copier l'ISO sur une clé USB (Balena Etcher, Ventoy, ou \`dd\`).
 2. Démarrer dessus (BIOS ou UEFI).
 3. **Alpine** : se connecter en \`root\` puis \`sh /etc/plume/install.sh\`.
-   **Void** : session live \`plume\` / mot de passe \`voidlinux\`, puis dans un terminal \`sudo sh /etc/plume/install.sh\`.
+   **Void** : session live \`plume\` / mot de passe \`voidlinux\`, à essayer sans rien installer, puis **Installer Plume**
+   dans les applications (seul sur le disque, ou à côté de Windows).
 
 ### Vérifier le téléchargement
 \`\`\`
@@ -53,7 +54,7 @@ cat <<FIN
 
 Pour les mettre en téléchargement sur GitHub :
 
-  A) avec l'outil gh (brew install gh, puis gh auth login) :
+  A) avec l'outil gh (paquet github-cli, puis gh auth login) :
      gh release create $TAG --title "Plume Linux $VERSION" --notes-file $R/notes.md \\
          $A $V $R/SHA256SUMS
 

@@ -179,6 +179,7 @@ struct shell {
 	int maj;            /* mises à jour disponibles (plume-maj) */
 	char maj_version[16]; /* nouvelle version d'Alpine publiée, ex. « 3.25 » */
 	bool charging, online, wifi, muted, bt;
+	int wifi_dbm;       /* force du wifi, 0 = inconnue */
 	int cpu_hist[CPU_HIST];
 	unsigned long long prev_idle, prev_total;
 

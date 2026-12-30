@@ -119,6 +119,26 @@ static void power_icon(cairo_t *cr, double cx, double cy, double r, uint32_t col
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
 }
 
+/* symbole Bluetooth d'un seul trait (aucune police de Plume n'a la rune ᛒ) */
+static void bt_icon(cairo_t *cr, double cx, double cy, double h, uint32_t col)
+{
+	double q = h / 4;
+	cairo_new_path(cr);
+	cairo_move_to(cr, cx - q, cy - q);
+	cairo_line_to(cr, cx + q, cy + q);
+	cairo_line_to(cr, cx, cy + 2 * q);
+	cairo_line_to(cr, cx, cy - 2 * q);
+	cairo_line_to(cr, cx + q, cy - q);
+	cairo_line_to(cr, cx - q, cy + q);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	rgba(cr, col, 1);
+	cairo_set_line_width(cr, 1.4);
+	cairo_stroke(cr);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_MITER);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+}
+
 static void bracket(cairo_t *cr, double x, double y, double dx, double dy, double L)
 {
 	cairo_move_to(cr, x, y + dy * L);
@@ -280,7 +300,8 @@ void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 
 	if (S.bt) {
 		double bx0 = rx;
-		seg_text(cr, &rx, cy, C_TEXT, "ᛒ");
+		bt_icon(cr, rx - 4, cy, 14, C_TEXT);
+		rx -= 8;
 		seg_key(cr, &rx, cy, "BT");
 		o->hit_bt = (struct rect){ rx - 4, 0, bx0 - rx + 8, H };
 		sep(cr, &rx, cy);
@@ -291,13 +312,25 @@ void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 	double nx0 = rx;
 	seg_text(cr, &rx, cy, S.online ? C_TEXT : C_ERR, S.online ? (S.wifi ? "WIFI" : "ETH") : "HORS LIGNE");
 	rx -= 8;
-	cairo_arc(cr, rx - 3, cy, 6, 0, 2 * M_PI);
-	rgba(cr, S.online ? C_OK : C_ERR, 0.22);
-	cairo_fill(cr);
-	cairo_arc(cr, rx - 3, cy, 3, 0, 2 * M_PI);
-	rgba(cr, S.online ? C_OK : C_ERR, 1);
-	cairo_fill(cr);
-	rx -= 6;
+	if (S.wifi && S.wifi_dbm) {
+		/* force du wifi, mêmes seuils que plume-wifi ; orange puis rouge : trop faible, la connexion coupe */
+		int f = S.wifi_dbm, lvl = f >= -60 ? 4 : f >= -67 ? 3 : f >= -75 ? 2 : 1;
+		for (int i = 3; i >= 0; i--) {
+			double h = 4 + i * 3;
+			cairo_rectangle(cr, rx - 3, cy + 6.5 - h, 3, h);
+			rgba(cr, i >= lvl ? C_LINEDIM : lvl > 1 ? C_OK : f >= -80 ? 0xffb454 : C_ERR, i >= lvl ? 0.7 : 1);
+			cairo_fill(cr);
+			rx -= i ? 4.5 : 5;
+		}
+	} else {
+		cairo_arc(cr, rx - 3, cy, 6, 0, 2 * M_PI);
+		rgba(cr, S.online ? C_OK : C_ERR, 0.22);
+		cairo_fill(cr);
+		cairo_arc(cr, rx - 3, cy, 3, 0, 2 * M_PI);
+		rgba(cr, S.online ? C_OK : C_ERR, 1);
+		cairo_fill(cr);
+		rx -= 6;
+	}
 	o->hit_net = (struct rect){ rx - 4, 0, nx0 - rx + 8, H };
 	sep(cr, &rx, cy);
 

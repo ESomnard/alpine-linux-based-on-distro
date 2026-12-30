@@ -2,10 +2,15 @@
 #include "shell.h"
 
 #include <dirent.h>
+#include <linux/genetlink.h>
+#include <linux/nl80211.h>
+#include <net/if.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 static bool read_line(const char *path, char *out, size_t cap)
@@ -93,9 +98,84 @@ static void read_power(void)
 	S.charging = chg || ac;
 }
 
+/* ---- le wifi vu par le noyau (nl80211) ; /proc/net/wireless ne connaît pas les cartes Wi-Fi 7 ---- */
+
+/* une question avec un seul attribut ; renvoie la réponse (attributs, sans les en-têtes) et sa taille */
+static const char *nl_demander(int fd, int famille, int flags, int cmd, int attr, const void *v, int n, char *buf, int cap, int *len)
+{
+	struct { struct nlmsghdr h; struct genlmsghdr g; struct nlattr a; char v[16]; } q = {
+		.h = { .nlmsg_len = NLMSG_HDRLEN + GENL_HDRLEN + NLA_HDRLEN + n, .nlmsg_type = famille, .nlmsg_flags = NLM_F_REQUEST | flags },
+		.g = { .cmd = cmd, .version = 1 },
+		.a = { .nla_len = NLA_HDRLEN + n, .nla_type = attr },
+	};
+	memcpy(q.v, v, n);
+	ssize_t r = send(fd, &q, NLMSG_ALIGN(q.h.nlmsg_len), 0) < 0 ? -1 : recv(fd, buf, cap, 0);
+	struct nlmsghdr *h = (void *)buf;
+	int entete = NLMSG_HDRLEN + GENL_HDRLEN;
+	if (r < entete || h->nlmsg_type != famille || h->nlmsg_len > (size_t)r || (int)h->nlmsg_len < entete)
+		return NULL; /* erreur, ou aucun résultat */
+	*len = h->nlmsg_len - entete;
+	return buf + entete;
+}
+
+static const char *nl_attribut(const char *p, int len, int type, int *n)
+{
+	while (p && len >= NLA_HDRLEN) {
+		const struct nlattr *a = (const void *)p;
+		if (a->nla_len < NLA_HDRLEN || a->nla_len > len)
+			break;
+		if ((a->nla_type & NLA_TYPE_MASK) == type) {
+			*n = a->nla_len - NLA_HDRLEN;
+			return p + NLA_HDRLEN;
+		}
+		len -= NLA_ALIGN(a->nla_len);
+		p += NLA_ALIGN(a->nla_len);
+	}
+	return NULL;
+}
+
+/* carte reliée à un réseau (et pas en train de partager la connexion) ? sa force, en dBm (0 : inconnue) */
+static bool wifi_relie(const char *carte, int *dbm)
+{
+	static char buf[8192] __attribute__((aligned(8)));
+	uint32_t idx = if_nametoindex(carte);
+	int n, len, fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_GENERIC);
+	struct timeval delai = { .tv_usec = 200000 };
+	bool relie = true;
+	*dbm = 0;
+	if (fd < 0)
+		return true;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &delai, sizeof delai);
+	const char *a = nl_demander(fd, GENL_ID_CTRL, 0, CTRL_CMD_GETFAMILY, CTRL_ATTR_FAMILY_NAME, "nl80211", 8, buf, sizeof buf, &len);
+	const char *v = nl_attribut(a, a ? len : 0, CTRL_ATTR_FAMILY_ID, &n);
+	if (v && n == 2) {
+		int famille = *(const uint16_t *)v;
+		a = nl_demander(fd, famille, 0, NL80211_CMD_GET_INTERFACE, NL80211_ATTR_IFINDEX, &idx, 4, buf, sizeof buf, &len);
+		v = nl_attribut(a, a ? len : 0, NL80211_ATTR_IFTYPE, &n);
+		relie = !v || *(const uint32_t *)v == NL80211_IFTYPE_STATION;
+		a = relie ? nl_demander(fd, famille, NLM_F_DUMP, NL80211_CMD_GET_STATION, NL80211_ATTR_IFINDEX, &idx, 4, buf, sizeof buf, &len) : NULL;
+		v = nl_attribut(a, a ? len : 0, NL80211_ATTR_STA_INFO, &n);
+		len = v ? n : 0;
+		a = nl_attribut(v, len, NL80211_STA_INFO_SIGNAL_AVG, &n); /* moyenne : l'affichage ne saute pas */
+		if (!a)
+			a = nl_attribut(v, len, NL80211_STA_INFO_SIGNAL, &n);
+		if (a)
+			*dbm = *(const int8_t *)a;
+	}
+	close(fd);
+	return relie;
+}
+
 static void read_net(void)
 {
+	bool cable = false;
 	S.online = S.wifi = false;
+	S.wifi_dbm = 0;
+	if (getenv("PLUME_SHELL_WIFI")) { /* aperçu/tests : wifi simulé, de cette force */
+		S.online = S.wifi = true;
+		S.wifi_dbm = atoi(getenv("PLUME_SHELL_WIFI"));
+		return;
+	}
 	DIR *d = opendir("/sys/class/net");
 	if (!d)
 		return;
@@ -107,12 +187,18 @@ static void read_net(void)
 		snprintf(p, sizeof p, "/sys/class/net/%s/operstate", e->d_name);
 		if (!read_line(p, b, sizeof b) || strcmp(b, "up"))
 			continue;
-		S.online = true;
+		snprintf(p, sizeof p, "/sys/class/net/%s/device", e->d_name);
+		if (access(p, F_OK) != 0)
+			continue; /* réseaux virtuels (Docker, machines virtuelles…) : pas une connexion */
 		snprintf(p, sizeof p, "/sys/class/net/%s/wireless", e->d_name);
-		if (access(p, F_OK) == 0)
+		if (access(p, F_OK) != 0)
+			cable = true;
+		else if (wifi_relie(e->d_name, &S.wifi_dbm))
 			S.wifi = true;
 	}
 	closedir(d);
+	S.online = cable || S.wifi;
+	S.wifi = S.wifi && !cable; /* les deux : c'est le câble qui sert */
 	/* Bluetooth : segment affiché seulement s'il y a un adaptateur */
 	S.bt = access("/sys/class/bluetooth/hci0", F_OK) == 0;
 }
