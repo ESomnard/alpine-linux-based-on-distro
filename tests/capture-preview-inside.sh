@@ -1,9 +1,12 @@
 #!/bin/sh
+# (voir capture-preview.sh) — une partie par conteneur : photo, delai, video, texte
 set -eu
-xbps-install -Syu xbps >/dev/null 2>&1
+PARTIE=$1
+command -v wf-recorder >/dev/null && command -v tesseract-ocr >/dev/null && command -v sway >/dev/null || { xbps-install -Syu xbps >/dev/null 2>&1
 xbps-install -Sy gcc make pkg-config wayland-devel wayland-protocols cairo-devel pango-devel \
 	libxkbcommon-devel sway grim wtype jq foot dbus dejavu-fonts-ttf procps-ng wf-recorder wl-clipboard \
-	mako libnotify xdg-user-dirs ffmpeg file curl >/dev/null 2>&1
+	mako libnotify xdg-user-dirs ffmpeg file curl imv tesseract-ocr tesseract-ocr-fra >/dev/null 2>&1; }
+setcap -r /usr/bin/sway 2>/dev/null || true
 cp -r /void/capture /b && make -s -C /b WLR_PROTOCOLS=/void/protocoles 2>&1 | grep -iE 'warning|error' || true
 make -s -C /b install PREFIX=/usr WLR_PROTOCOLS=/void/protocoles >/dev/null
 WLR=/tmp/wlr-virtual-pointer-unstable-v1.xml
@@ -45,6 +48,7 @@ run "foot -a gauche sh -c 'ls -la /usr/bin | head -40; sleep 999' > /dev/null 2>
 run "foot -a droite sh -c 'echo Plume Linux; uname -a; sleep 999' > /dev/null 2>&1 &"
 sleep 3
 
+photo() {
 echo "== 1. Impr écran : rectangle"
 run "wtype -k Print"; sleep 2
 ouvert && ok "Impr écran ouvre la barre de capture" || ko "pas de plume-capture"
@@ -64,10 +68,9 @@ if grep -q "Capture d'écran" /tmp/mako-liste.txt 2>/dev/null; then ok "notifica
 	grep -i "notif\|mako\|dbus" /tmp/sway.log | tail -5 || true; fi
 sleep 5
 
-[ -n "${RAPIDE:-}" ] && exit 0
 echo "== 2. Fenêtre (bouton de la barre)"
 run "wtype -k Print"; sleep 2
-vp "click $(bouton 3)"; sleep 1
+vp "click $(bouton 4)"; sleep 1
 vp "move 1000 400"; sleep 1
 shot 4-fenetre
 n0=$(nb "$CAP")
@@ -76,7 +79,7 @@ vp "click 1000 400"; sleep 2
 
 echo "== 3. Forme libre (touche L)"
 run "wtype -k Print"; sleep 2
-run "wtype l"; sleep 1
+run "wtype -s 300 l"; sleep 1
 n0=$(nb "$CAP")
 vp "trace 300 200 600 180 750 400 500 600 250 450 300 200"; sleep 2
 f=$(dernier "$CAP")
@@ -87,7 +90,7 @@ cp "$f" /out/forme-libre-resultat.png 2>/dev/null || true
 echo "== 4. Plein écran (bouton) puis Win+Impr, Alt+Impr"
 run "wtype -k Print"; sleep 2
 n0=$(nb "$CAP")
-vp "click $(bouton 4)"; sleep 2
+vp "click $(bouton 5)"; sleep 2
 [ "$(nb "$CAP")" -gt "$n0" ] && taille "$(dernier "$CAP")" | grep -q '1280 x 800' && ok "plein écran : 1280 × 800" || ko "plein écran"
 sleep 1.1
 n0=$(nb "$CAP")
@@ -98,18 +101,24 @@ n0=$(nb "$CAP")
 run "wtype -M alt -k Print -m alt"; sleep 2
 [ "$(nb "$CAP")" -gt "$n0" ] && ok "Alt+Impr : fenêtre active ($(taille "$(dernier "$CAP")"))" || ko "Alt+Impr"
 
+}
+
+delai() {
 echo "== 5. Délai 3 s"
 run "wtype -k Print"; sleep 2
-vp "click $(bouton 6)"; sleep 0.5
+vp "click $(bouton 7)"; sleep 0.5
 shot 5-delai-choisi
 sleep 2.5
 shot 6-compte-a-rebours
 sleep 3.5
 ouvert && ok "après le délai, la barre revient" || ko "délai : plume-capture fermé"
 shot 7-apres-delai
-run "wtype -k Escape"; sleep 1
+run "wtype -s 300 -k Escape"; sleep 1   # (la première touche se perdrait : ce clavier virtuel vient d'apparaître)
 ouvert && ko "Échap ne ferme pas" || ok "Échap annule"
 
+}
+
+video() {
 echo "== 6. Vidéo : Win+Maj+R, zone, bouton Arrêter"
 run "wtype -M logo -M shift r -m shift -m logo"; sleep 2
 shot 8-video-barre
@@ -129,7 +138,7 @@ sleep 5
 echo "== 7. Vidéo plein écran, arrêt par Impr écran"
 run "wtype -M logo -M shift r -m shift -m logo"; sleep 2
 n0=$(nb "$VID")
-vp "click $(bouton 4)"; sleep 1
+vp "click $(bouton 5)"; sleep 1
 vp "click 640 400"; sleep 3
 pgrep -x wf-recorder >/dev/null && ok "enregistrement plein écran" || ko "pas d'enregistrement plein écran"
 shot 11-enregistrement-ecran
@@ -137,5 +146,45 @@ run "wtype -k Print"; sleep 3
 pgrep -x wf-recorder >/dev/null && ko "Impr écran n'arrête pas" || ok "Impr écran arrête l'enregistrement"
 [ "$(nb "$VID")" -gt "$n0" ] && ok "vidéo plein écran : $(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$(dernier "$VID")")" || ko "pas de 2e vidéo"
 
-echo "--- fichiers"; ls -la "$CAP" "$VID"
-[ $FAIL = 0 ] && echo "SUCCES" || { echo "--- sway.log"; grep -v '^bouton\|^enreg' /tmp/sway.log | tail -30; exit 1; }
+}
+
+texte() {
+echo "== 8. Texte d'une zone (Win+Maj+T, Tesseract)"
+run "swaymsg -q '[app_id=.*] kill'"; sleep 1
+cat > /tmp/lettre.txt <<'T'
+Facture n° 2026-0457 du 12 décembre
+Montant à régler : 1 284,50 € avant le 15 janvier
+Merci d'écrire à l'adresse ci-dessous, même en été.
+T
+# trois fois le même texte : clair sur sombre (terminal), sombre sur clair, et en image comme un document numérisé
+essai() { # essai NOM COMMANDE… : ouvre, choisit toute la zone, compare
+	nom=$1; shift
+	run "$* > /dev/null 2>&1 &"; sleep 2.5
+	run "printf rien | wl-copy"
+	n0=$(nb "$CAP")
+	run "wtype -M logo -M shift t -m shift -m logo"; sleep 2
+	shot "12-texte-$nom"
+	vp "drag 20 120 1260 780"
+	n=0; while ouvert && [ $n -lt 50 ]; do sleep 0.2; n=$((n + 1)); done; sleep 0.5
+	run "wl-paste -n" > "/tmp/lu-$nom.txt"
+	L=$(tr '\n' ' ' < "/tmp/lu-$nom.txt")
+	case "$L" in
+	*"2026-0457 du 12 décembre"*"régler"*"284,50"*"janvier"*"écrire à"*"même en été"*) ok "$nom : texte lu et copié, accents compris" ;;
+	*) ko "$nom : mal lu"; cat "/tmp/lu-$nom.txt" ;;
+	esac
+	[ "$(nb "$CAP")" = "$n0" ] && [ ! -e $XDG_RUNTIME_DIR/plume-capture-texte.png ] && ok "$nom : aucun fichier laissé" || ko "$nom : un fichier est resté"
+	run "swaymsg -q '[app_id=.*] kill'"; sleep 1
+}
+essai sombre "foot -a lettre -o main.pad=30x150 sh -c 'cat /tmp/lettre.txt; sleep 99'"
+essai clair "foot -a lettre -o main.pad=30x150 -o colors.background=ffffff -o colors.foreground=202020 -o main.font=DejaVuSans:size=12 sh -c 'cat /tmp/lettre.txt; sleep 99'"
+ffmpeg -v error -y -f lavfi -i color=white:s=1280x800 -vf "drawtext=fontfile=/usr/share/fonts/TTF/DejaVuSerif.ttf:textfile=/tmp/lettre.txt:fontsize=26:fontcolor=0x303030:x=90:y=260:line_spacing=14,rotate=0.008:fillcolor=white,noise=alls=12" -frames:v 1 /tmp/lettre.png && chmod 644 /tmp/lettre.png
+essai image "imv -f /tmp/lettre.png"
+run "foot -a vide sh -c 'sleep 99' > /dev/null 2>&1 &"; sleep 2
+run "printf avant | wl-copy; wtype -M logo -M shift t -m shift -m logo"; sleep 2
+vp "drag 700 500 900 600"; sleep 4
+[ "$(run 'wl-paste -n')" = avant ] && ok "zone vide : le presse-papiers n'est pas touché" || ko "zone vide : [$(run 'wl-paste -n')]"
+shot 13-texte-vide
+}
+
+$PARTIE
+[ $FAIL = 0 ] && echo "SUCCES ($PARTIE)" || { echo "--- sway.log"; grep -v '^bouton\|^enreg' /tmp/sway.log | tail -30; exit 1; }

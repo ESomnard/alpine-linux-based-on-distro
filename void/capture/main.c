@@ -2,9 +2,10 @@
  * plume-capture — Outil Capture d'écran de Plume, à la façon de Windows 11.
  *
  *   Impr écran, Win+Maj+S   l'écran se fige et s'assombrit, une barre apparaît en haut :
- *                           Photo | Vidéo · Rectangle · Fenêtre · Plein écran · Forme libre
- *                           · Délai (photo) ou Son (vidéo) · ✕
+ *                           Photo | Vidéo | Texte · Rectangle · Fenêtre · Plein écran · Forme libre
+ *                           · Délai (photo, texte) ou Son (vidéo) · ✕
  *   Win+Maj+R               la même barre, en mode Vidéo
+ *   Win+Maj+T               la même barre, en mode Texte
  *   Win+Impr                tout l'écran, tout de suite (fichier + presse-papiers)
  *   Alt+Impr                la fenêtre active, tout de suite
  *
@@ -12,6 +13,8 @@
  * une notification permet de l'ouvrir. Vidéo : wf-recorder enregistre la zone dans
  * Vidéos/Enregistrements d'écran ; une petite barre (● 00:12 · ■ Arrêter · ✕) reste à
  * l'écran, et relancer plume-capture (Impr écran) arrête aussi l'enregistrement.
+ * Texte : celui de la zone (image, PDF scanné, message d'erreur…) est lu par Tesseract, sur ce PC,
+ * et copié dans le presse-papiers.
  *
  * L'écran est figé avec grim (une seule image pour tous les écrans) ; la barre et la
  * sélection sont des surfaces wlr-layer-shell « overlay », une par écran.
@@ -55,11 +58,11 @@
 #define MAX_WIN 128
 #define MAX_PTS 8192
 
-enum { M_PHOTO, M_VIDEO };
+enum { M_PHOTO, M_VIDEO, M_TEXTE };
 enum { S_RECT, S_FENETRE, S_ECRAN, S_LIBRE, NSHAPE };
 enum { ST_CHOIX, ST_DELAI, ST_ENREG };
 /* boutons de la barre */
-enum { B_PHOTO, B_VIDEO, B_RECT, B_FENETRE, B_ECRAN, B_LIBRE, B_OPTION, B_FERMER, NB };
+enum { B_PHOTO, B_VIDEO, B_TEXTE, B_RECT, B_FENETRE, B_ECRAN, B_LIBRE, B_OPTION, B_FERMER, NB };
 /* boutons de la barre d'enregistrement */
 enum { R_ARRETER, R_ANNULER, NR };
 
@@ -420,10 +423,11 @@ static bool figer(void)
 /* ------------------------------ résultat ----------------------------- */
 
 /* découpe la zone (globale) dans l'image figée ; forme libre : le reste est transparent */
-static bool enregistrer_photo(struct rectd r, bool libre)
+/* le morceau r de l'image figée (NULL : hors de l'écran) */
+static cairo_surface_t *decouper(struct rectd r, bool libre)
 {
 	if (!A.frozen)
-		return false;
+		return NULL;
 	int iw = cairo_image_surface_get_width(A.frozen), ih = cairo_image_surface_get_height(A.frozen);
 	double px = floor((r.x - A.fx0) * A.S), py = floor((r.y - A.fy0) * A.S);
 	double pw = ceil(r.w * A.S), ph = ceil(r.h * A.S);
@@ -432,7 +436,7 @@ static bool enregistrer_photo(struct rectd r, bool libre)
 	if (px + pw > iw) pw = iw - px;
 	if (py + ph > ih) ph = ih - py;
 	if (pw < 1 || ph < 1)
-		return false;
+		return NULL;
 	cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (int)pw, (int)ph);
 	cairo_t *cr = cairo_create(img);
 	if (libre && A.npts > 2) {
@@ -449,7 +453,15 @@ static bool enregistrer_photo(struct rectd r, bool libre)
 	cairo_set_source_surface(cr, A.frozen, -px, -py);
 	cairo_paint(cr);
 	cairo_destroy(cr);
+	return img;
+}
 
+static bool enregistrer_photo(struct rectd r, bool libre)
+{
+	cairo_surface_t *img = decouper(r, libre);
+	if (!img)
+		return false;
+	int pw = cairo_image_surface_get_width(img), ph = cairo_image_surface_get_height(img);
 	char dir[1024], ts[32], file[1200];
 	dossier("PICTURES", "Images", "Captures d'écran", dir, sizeof dir);
 	horodatage(ts, sizeof ts);
@@ -464,9 +476,92 @@ static bool enregistrer_photo(struct rectd r, bool libre)
 	spawn_wait(wl, file);
 	char corps[300];
 	snprintf(corps, sizeof corps, "Copiée dans le presse-papiers (Ctrl+V pour la coller) et enregistrée dans "
-				      "Images/Captures d'écran — %d × %d", (int)pw, (int)ph);
+				      "Images/Captures d'écran — %d × %d", pw, ph);
 	notifier("Capture d'écran", corps, file, "imv");
 	return true;
+}
+
+/* copie texte dans le presse-papiers */
+static void copier_texte(const char *t)
+{
+	FILE *p = popen("wl-copy --type 'text/plain;charset=utf-8'", "w");
+	if (p) {
+		fputs(t, p);
+		pclose(p);
+	}
+}
+
+/* lit le texte de la zone. Tesseract est fait pour du papier numérisé : on lui prépare une image comme il
+ * les aime, trois fois plus grande, en gris, et sombre sur clair (les fenêtres de Plume sont l'inverse) */
+static void lire_texte(struct rectd r, bool libre)
+{
+	cairo_surface_t *img = decouper(r, libre);
+	if (!img)
+		return;
+	int w = cairo_image_surface_get_width(img), h = cairo_image_surface_get_height(img);
+	double k = A.S >= 2 ? 2 : 3;
+	while (k > 1 && (w * k > 12000 || h * k > 12000))
+		k -= 0.5;
+	int W = (int)(w * k), H = (int)(h * k);
+	cairo_surface_t *g = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W + 40, H + 40);
+	cairo_t *cr = cairo_create(g);
+	cairo_translate(cr, 20, 20);
+	cairo_scale(cr, k, k);
+	cairo_set_source_surface(cr, img, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_destroy(img);
+	cairo_surface_flush(g);
+	unsigned char *d = cairo_image_surface_get_data(g);
+	int st = cairo_image_surface_get_stride(g);
+	uint64_t somme = 0;
+	for (int y = 20; y < H + 20; y++)
+		for (int x = 20; x < W + 20; x++) {
+			unsigned char *p = d + y * st + x * 4;
+			somme += p[0] = p[1] = p[2] = (unsigned char)((p[0] * 29 + p[1] * 150 + p[2] * 77) >> 8);
+		}
+	int moyen = (int)(somme / ((uint64_t)W * H));
+	for (int y = 0; y < H + 40; y++)
+		for (int x = 0; x < W + 40; x++) {
+			unsigned char *p = d + y * st + x * 4;
+			bool bord = x < 20 || y < 20 || x >= W + 20 || y >= H + 20; /* marge : la couleur du fond */
+			unsigned char v = bord ? (unsigned char)moyen : p[0];
+			p[0] = p[1] = p[2] = moyen < 128 ? 255 - v : v;
+		}
+	cairo_surface_mark_dirty(g);
+	char file[512], cmd[1200];
+	const char *rt = getenv("XDG_RUNTIME_DIR");
+	snprintf(file, sizeof file, "%s/plume-capture-texte.png", rt && *rt ? rt : "/tmp");
+	cairo_status_t ok = cairo_surface_write_to_png(g, file);
+	cairo_surface_destroy(g);
+	if (ok != CAIRO_STATUS_SUCCESS) {
+		notifier("Lecture impossible", "Plus de place pour l'image à lire.", NULL, NULL);
+		return;
+	}
+	/* toutes les langues installées (le français d'office ; d'autres : sudo apt install tesseract-ocr-…) ;
+	 * « equ » et « osd » n'en sont pas. Void appelle la commande tesseract-ocr, pour un jeu du même nom */
+	snprintf(cmd, sizeof cmd, "T=$(command -v tesseract-ocr || command -v tesseract) || { echo '!'; exit; }; "
+		 "l=$($T --list-langs 2>/dev/null | grep -xE '[a-z]{3}(_[a-z]+)?' | grep -vxE 'osd|equ' | paste -sd+ -); "
+		 "$T '%s' - --dpi 300 -l \"$l\" 2>/dev/null", file);
+	char *t = run_read(cmd);
+	unlink(file);
+	size_t n = t ? strlen(t) : 0;
+	while (n && strchr(" \n\f\t", t[n - 1]))
+		t[--n] = '\0';
+	if (!t || !strcmp(t, "!")) {
+		notifier("Lecture impossible", "Le lecteur de texte (tesseract-ocr) n'est pas installé.", NULL, NULL);
+	} else if (!n) {
+		notifier("Aucun texte trouvé", "Choisis une zone un peu plus grande autour du texte.", NULL, NULL);
+	} else {
+		copier_texte(t);
+		char *debut = g_utf8_strlen(t, -1) > 120 ? g_utf8_substring(t, 0, 120) : g_strdup(t);
+		char *corps = g_markup_printf_escaped("%s%s", debut, strlen(debut) < n ? "…" : "");
+		notifier("Texte copié (Ctrl+V pour le coller)", corps, NULL, NULL);
+		g_free(corps);
+		g_free(debut);
+	}
+	free(t);
 }
 
 /* ------------------------------ tampons ------------------------------ */
@@ -557,6 +652,7 @@ static const char *libelle(int b)
 	switch (b) {
 	case B_PHOTO: return "◉  Photo";
 	case B_VIDEO: return "●  Vidéo";
+	case B_TEXTE: return "T  Texte";
 	case B_RECT: return "⬚  Rectangle";
 	case B_FENETRE: return "▢  Fenêtre";
 	case B_ECRAN: return "▣  Plein écran";
@@ -604,7 +700,7 @@ static void barre(cairo_t *cr, struct output *o)
 			cx += sep;
 		}
 		A.btn[b] = (struct rectd){ cx, y + pad, w[b], h };
-		bool on = (b == B_PHOTO && A.mode == M_PHOTO) || (b == B_VIDEO && A.mode == M_VIDEO) ||
+		bool on = (b == B_PHOTO && A.mode == M_PHOTO) || (b == B_VIDEO && A.mode == M_VIDEO) || (b == B_TEXTE && A.mode == M_TEXTE) ||
 			  (b >= B_RECT && b <= B_LIBRE && A.shape == b - B_RECT);
 		bool dim = b == B_LIBRE && A.mode == M_VIDEO; /* pas de vidéo en forme libre */
 		bouton(cr, A.btn[b], libelle(b), on, A.hover_btn == b, dim);
@@ -620,7 +716,7 @@ static void barre(cairo_t *cr, struct output *o)
 					       : "Dessine le contour à la souris";
 	char l[160];
 	snprintf(l, sizeof l, "%s%s  ·  Échap pour annuler", aide,
-		 A.mode == M_VIDEO ? " à filmer" : "");
+		 A.mode == M_VIDEO ? " à filmer" : A.mode == M_TEXTE ? " : son texte sera copié" : "");
 	double lw = txt(NULL, 12, PANGO_WEIGHT_NORMAL, 0, 1, 0, 0, 0, l) + 28;
 	double ly = bar.y + bar.h + 10;
 	rrect(cr, o->r.x + (o->r.w - lw) / 2, ly, lw, 26, 13);
@@ -1036,7 +1132,12 @@ static void valider(struct rectd z, bool libre, bool ecran)
 		return;
 	}
 	surfaces_detruire();
-	enregistrer_photo(z, libre);
+	if (A.mode == M_TEXTE) {
+		wl_display_roundtrip(A.display); /* la lecture prend une seconde : l'écran est rendu tout de suite */
+		lire_texte(z, libre);
+	} else {
+		enregistrer_photo(z, libre);
+	}
 	A.running = false;
 }
 
@@ -1071,12 +1172,13 @@ static void clic_barre(int b)
 		if (A.shape == S_LIBRE)
 			A.shape = S_RECT;
 		break;
+	case B_TEXTE: A.mode = M_TEXTE; break;
 	case B_RECT: case B_FENETRE: case B_ECRAN: case B_LIBRE:
 		if (b == B_LIBRE && A.mode == M_VIDEO)
 			break;
 		A.shape = b - B_RECT;
-		/* Plein écran en photo : comme Windows, tous les écrans tout de suite */
-		if (A.shape == S_ECRAN && A.mode == M_PHOTO && A.nout > 0) {
+		/* Plein écran en photo ou en texte : comme Windows, tous les écrans tout de suite */
+		if (A.shape == S_ECRAN && A.mode != M_VIDEO && A.nout > 0) {
 			double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
 			for (int i = 0; i < A.nout; i++) {
 				x0 = fmin(x0, A.out[i].r.x);
@@ -1311,10 +1413,11 @@ static void kb_key(void *dd, struct wl_keyboard *k, uint32_t serial, uint32_t ti
 		valider(o->r, false, true);
 		break;
 	}
-	case XKB_KEY_Tab: clic_barre(A.mode == M_PHOTO ? B_VIDEO : B_PHOTO); break;
-	/* lettres : P photo, V vidéo, R rectangle, F fenêtre, E écran, L forme libre, D délai / son */
+	case XKB_KEY_Tab: clic_barre(A.mode == M_PHOTO ? B_VIDEO : A.mode == M_VIDEO ? B_TEXTE : B_PHOTO); break;
+	/* lettres : P photo, V vidéo, T texte, R rectangle, F fenêtre, E écran, L forme libre, D délai / son */
 	case XKB_KEY_p: case XKB_KEY_P: clic_barre(B_PHOTO); break;
 	case XKB_KEY_v: case XKB_KEY_V: clic_barre(B_VIDEO); break;
+	case XKB_KEY_t: case XKB_KEY_T: clic_barre(B_TEXTE); break;
 	case XKB_KEY_r: case XKB_KEY_R: clic_barre(B_RECT); break;
 	case XKB_KEY_f: case XKB_KEY_F: clic_barre(B_FENETRE); break;
 	case XKB_KEY_e: case XKB_KEY_E: clic_barre(B_ECRAN); break;
@@ -1461,8 +1564,9 @@ static void usage(const char *a0)
 {
 	printf("Usage : %s [option]\n"
 	       "  Outil Capture d'écran de Plume (comme sous Windows 11).\n\n"
-	       "  (rien)       barre de capture : Photo/Vidéo, Rectangle, Fenêtre, Plein écran, Forme libre\n"
+	       "  (rien)       barre de capture : Photo/Vidéo/Texte, Rectangle, Fenêtre, Plein écran, Forme libre\n"
 	       "  --video      la barre, en mode Vidéo (Win+Maj+R)\n"
+	       "  --texte      la barre, en mode Texte (Win+Maj+T) : copie le texte d'une zone de l'écran\n"
 	       "  --ecran      tout l'écran tout de suite (Win+Impr)\n"
 	       "  --fenetre    la fenêtre active tout de suite (Alt+Impr)\n"
 	       "  --arreter    arrête l'enregistrement en cours\n\n"
@@ -1524,7 +1628,7 @@ int main(int argc, char **argv)
 	}
 
 	A.pts = malloc(sizeof *A.pts * MAX_PTS);
-	A.mode = !strcmp(opt, "--video") ? M_VIDEO : M_PHOTO;
+	A.mode = !strcmp(opt, "--video") ? M_VIDEO : !strcmp(opt, "--texte") ? M_TEXTE : M_PHOTO;
 	A.shape = S_RECT;
 	lire_fenetres();
 	if (!figer()) {
@@ -1576,7 +1680,7 @@ int main(int argc, char **argv)
 		if (fds[1].revents & POLLIN) {
 			uint64_t e;
 			if (read(tick, &e, sizeof e) < 0) { /* rien */ }
-			if (A.state == ST_CHOIX && A.mode == M_PHOTO && A.delai && now_s() - A.delai_clic > 1.5) {
+			if (A.state == ST_CHOIX && A.mode != M_VIDEO && A.delai && now_s() - A.delai_clic > 1.5) {
 				lancer_delai();
 			} else if (A.state == ST_DELAI) {
 				if (now_s() >= A.delai_fin)
