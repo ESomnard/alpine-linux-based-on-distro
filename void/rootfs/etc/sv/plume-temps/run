@@ -1,0 +1,4 @@
+#!/bin/sh
+# Plume — contrôle parental : voir plume-temps
+exec 2>&1
+exec plume-temps --service

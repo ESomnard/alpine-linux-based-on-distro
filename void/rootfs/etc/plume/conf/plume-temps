@@ -1,0 +1,171 @@
+#!/bin/sh
+# Plume (Void) — contrôle parental : temps d'écran et sites pour adultes, pour les comptes standard.
+#   plume-temps [COMPTE]                      ce qu'il reste aujourd'hui
+#   sudo plume-temps ajouter COMPTE MINUTES   encore un peu, pour cette fois
+#   plume-temps --service                     (service runit « plume-temps ») compte, prévient, ferme la session, filtre
+# Réglé dans Paramètres > Comptes, écrit dans /etc/plume/temps/COMPTE :
+#   semaine=120 08:00 20:00     minutes par jour (0 : sans limite), pas avant, pas après ; samedi et dimanche : weekend=
+#   filtre=oui                  sites pour adultes bloqués, recherches filtrées (DNS4EU, service européen, cofinancé par l'UE)
+# Seul le temps passé session ouverte et déverrouillée compte. Temps fini : PAM refuse la connexion (liste « refuses »,
+# ligne pam_listfile de /etc/pam.d/system-login) et l'écran de connexion dit pourquoi (COMPTE.refus).
+set -u
+REGLES=${PLUME_TEMPS_REGLES:-/etc/plume/temps}
+ETAT=${PLUME_TEMPS_ETAT:-/var/lib/plume/temps}
+RUN=${PLUME_TEMPS_RUN:-/run/plume-temps}
+DNS4="86.54.11.12" DNS6="2a13:1001::86:54:11:12"
+
+le() { date -d "@$NOW" "$@"; }   # la date, à l'instant étudié
+minutes() { h=${1%:*} mn=${1#*:}; echo $((${h#0} * 60 + ${mn#0})); }   # 08:30 -> 510
+duree() { if [ "$1" -lt 60 ]; then echo "$1 min"; elif [ $(($1 % 60)) -eq 0 ]; then echo "$(($1 / 60)) h"; else printf '%d h %02d\n' $(($1 / 60)) $(($1 % 60)); fi; }
+heure() { echo "$1" | sed 's/^0\([0-9]\)/\1/; s/:00$/ h/; s/:/ h /'; }   # 08:00 -> 8 h
+
+# le compte $1, maintenant. RESTE : secondes (vide : sans limite) ; RAISON, si RESTE est à 0 ;
+# UTILISE et BONUS : secondes, aujourd'hui ; BORD : quand la plage horaire se ferme (0 : pas de plage)
+calculer() {
+	c=$1 NOW=${PLUME_TEMPS_MAINTENANT:-$(date +%s)} LIMITE=0 DEBUT=00:00 FIN=24:00 UTILISE=0 BONUS=0 JUSQUA=0 BORD=0 RESTE="" RAISON=""
+	JOUR=$(le +%F)
+	case $(le +%u) in 6 | 7) quand=weekend ;; *) quand=semaine ;; esac
+	set -- $(sed -n "s/^$quand=//p" "$REGLES/$c" 2>/dev/null)
+	[ $# -ne 3 ] || LIMITE=$1 DEBUT=$2 FIN=$3
+	if [ -f "$ETAT/$c.jour" ]; then
+		read -r jour UTILISE BONUS JUSQUA < "$ETAT/$c.jour"
+		[ "$jour" = "$JOUR" ] || UTILISE=0 BONUS=0
+	fi
+	if [ "$LIMITE" -gt 0 ]; then
+		RESTE=$((LIMITE * 60 + BONUS - UTILISE))
+		[ "$RESTE" -gt 0 ] || RESTE=0 RAISON="Temps d'écran fini pour aujourd'hui"
+	fi
+	[ "$DEBUT $FIN" != "00:00 24:00" ] || return 0
+	m=$(minutes "$(le +%H:%M)") d=$(minutes "$DEBUT") f=$(minutes "$FIN")
+	if [ "$m" -ge "$d" ] && [ "$m" -lt "$f" ]; then BORD=$((NOW - $(le +%-S) + (f - m) * 60)); fi
+	[ "$BORD" -ge "$JUSQUA" ] || BORD=$JUSQUA
+	if [ "$BORD" -le "$NOW" ]; then
+		RESTE=0
+		if [ "$m" -ge "$f" ]; then RAISON="Pas après $(heure "$FIN")"; else RAISON="Pas avant $(heure "$DEBUT")"; fi
+	elif [ -z "$RESTE" ] || [ $((BORD - NOW)) -lt "$RESTE" ]; then
+		RESTE=$((BORD - NOW))
+	fi
+}
+noter() { echo "$JOUR $UTILISE $BONUS $JUSQUA" > "$ETAT/$c.nouveau" && mv "$ETAT/$c.nouveau" "$ETAT/$c.jour"; }
+comptes() { # ceux qui ont des règles ; un administrateur pourrait les enlever : elles ne comptent pas pour lui
+	ls "$REGLES" 2>/dev/null | while read -r n; do id -u "$n" >/dev/null 2>&1 && ! id -nG "$n" | grep -qw wheel && echo "$n"; done
+}
+dire() { # COMPTE : une phrase
+	[ -f "$REGLES/$1" ] || { echo "Pas de limite."; return; }
+	calculer "$1"
+	fait="$(duree $((UTILISE / 60))) aujourd'hui"
+	if [ -z "$RESTE" ]; then echo "Sans limite ($fait)."
+	elif [ "$RESTE" -eq 0 ]; then echo "$RAISON ($fait)."
+	else echo "Encore $(duree $(((RESTE + 59) / 60))) ($fait)."; fi
+}
+
+# ---------------------------------------------------------------- service
+dans_sa_session() { # COMPTE commande… : avec le bus et l'écran de sa session
+	qui=$1 p=$(pgrep -u "$1" -x sway | head -1); shift
+	[ -n "$p" ] || return 1
+	env_s=$(tr '\0' '\n' < "/proc/$p/environ" | grep -E '^(DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=')
+	runuser -u "$qui" -- env $env_s SWAYSOCK="$(ls "$(echo "$env_s" | sed -n 's/^XDG_RUNTIME_DIR=//p')"/sway-ipc.*."$p".sock 2>/dev/null | head -1)" "$@" >/dev/null 2>&1
+}
+prevenir() {
+	dans_sa_session "$1" notify-send -u critical -a "Temps d'écran" -i plume-comptes -h string:x-canonical-private-synchronous:plume-temps "$2" "$3"
+}
+fermer() { # déconnexion normale, puis de force si elle traîne
+	dans_sa_session "$1" timeout 5 swaymsg -q exit
+	n=0; while [ $n -lt 10 ] && pgrep -u "$1" >/dev/null; do sleep 1; n=$((n + 1)); done
+	loginctl terminate-user "$1" >/dev/null 2>&1
+	pkill -KILL -u "$1"
+}
+filtrer() { # les demandes DNS de ces comptes vont à un DNS qui filtre, quel que soit celui du réseau
+	uids=$(for n in $(comptes); do ! grep -qx "filtre=oui" "$REGLES/$n" || id -u "$n"; done | paste -sd, -)
+	en_place=$(nft list table inet plume-famille 2>/dev/null | sed -n 's/.*comment "comptes \([0-9,]*\)".*/\1/p')
+	[ "$uids" != "$en_place" ] || return 0
+	nft delete table inet plume-famille 2>/dev/null
+	P=/etc/firefox/policies/policies.json
+	[ -n "$uids" ] || { ! grep -q plume-temps "$P" 2>/dev/null || rm -f "$P"; return 0; }
+	nft -f - <<-N
+		table inet plume-famille {
+			chain demandes {
+				type nat hook output priority -100;
+				meta skuid { $uids } meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 dnat ip to $DNS4 comment "comptes $uids"
+				meta skuid { $uids } meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 dnat ip6 to $DNS6
+			}
+			chain adresse {
+				type nat hook postrouting priority 100;
+				ip daddr $DNS4 masquerade
+				ip6 daddr $DNS6 masquerade
+			}
+			chain chiffrees {
+				type filter hook output priority 0;
+				meta skuid { $uids } meta l4proto { tcp, udp } th dport 853 reject
+			}
+		}
+	N
+	# Firefox a son propre DNS chiffré, qui passerait à côté
+	[ -e "$P" ] || { mkdir -p "${P%/*}"; echo '{ "_": "plume-temps", "policies": { "DNSOverHTTPS": { "Enabled": false, "Locked": true } } }' > "$P"; }
+}
+verrouille() { # le vrai écran verrouillé de Plume, pas un programme à qui on aurait donné son nom
+	for p in $(pgrep -u "$1" -x plume-hud); do
+		case "$(readlink "/proc/$p/exe")" in /usr/bin/plume-hud*) return 0 ;; esac
+	done
+	return 1
+}
+tour() { # un passage : compter, prévenir, refuser, fermer
+	mkdir -p "$ETAT"
+	up=$(cut -d. -f1 /proc/uptime) avant=$(cat "$RUN/tour" 2>/dev/null || echo "$up")
+	echo "$up" > "$RUN/tour"
+	pas=$((up - avant)); [ "$pas" -le 60 ] || pas=60   # (le PC dormait)
+	tous=$(comptes) refuses=""
+	for c in $tous; do
+		session=""; [ "$(loginctl show-user "$c" -p State --value 2>/dev/null)" != active ] || session=1
+		calculer "$c"
+		if [ -n "$session" ] && ! verrouille "$c"; then
+			UTILISE=$((UTILISE + pas)); noter; calculer "$c"
+		fi
+		if [ "$RESTE" = 0 ]; then
+			refuses="$refuses $c"; echo "$RAISON" > "$ETAT/$c.refus"; rm -f "$RUN/$c"
+			continue
+		fi
+		rm -f "$ETAT/$c.refus"
+		[ -n "$RESTE" ] && [ "$RESTE" -le 900 ] || { rm -f "$RUN/$c"; continue; }
+		for m in 1 5 15; do   # à 15, 5 et 1 minute, une fois chacun
+			[ "$RESTE" -le $((m * 60)) ] || continue
+			[ -n "$session" ] && [ "$(cat "$RUN/$c" 2>/dev/null || echo 99)" -gt "$m" ] || break
+			prevenir "$c" "Encore $(duree $(((RESTE + 59) / 60)))" "Enregistre ton travail : après, la session se ferme." && echo "$m" > "$RUN/$c"
+			break
+		done
+	done
+	printf '%s\n' $refuses > "$ETAT/nouveau"; mv "$ETAT/nouveau" "$ETAT/refuses"
+	for f in "$ETAT"/*.refus "$ETAT"/*.jour; do   # comptes supprimés, règles enlevées
+		n=${f##*/}; n=${n%.*}
+		echo " $(echo $tous) " | grep -q " $n " || rm -f "$f"
+	done
+	filtrer
+	for c in $refuses; do [ "$(loginctl show-user "$c" -p State --value 2>/dev/null)" != active ] || fermer "$c"; done
+}
+
+racine() { [ "$(id -u)" -eq 0 ] || { echo "À lancer avec sudo : sudo plume-temps $*" >&2; exit 1; }; umask 022; mkdir -p "$RUN"; }
+case "${1:-}" in
+--service)
+	racine "$@"
+	while :; do
+		# (sans aucune règle : un dernier passage défait tout, puis plus rien)
+		[ -z "$(ls "$REGLES" 2>/dev/null)" ] && [ ! -e "$ETAT/refuses" ] || "$0" --tour
+		[ -n "$(ls "$REGLES" 2>/dev/null)" ] || rm -f "$ETAT/refuses"
+		sleep 20
+	done ;;
+--tour) racine "$@"; exec 9> "$RUN/verrou"; flock 9; tour ;;
+ajouter)
+	racine "$@"
+	{ [ $# -eq 3 ] && [ -f "$REGLES/$2" ] && [ "$3" -ge 1 ] && [ "$3" -le 720 ]; } 2>/dev/null || { echo "Usage : sudo plume-temps ajouter COMPTE MINUTES" >&2; exit 2; }
+	exec 9> "$RUN/verrou"; flock 9
+	mkdir -p "$ETAT"; calculer "$2"
+	# de la durée en plus (celle déjà dépassée est oubliée), et une plage horaire qui se ferme plus tard
+	[ "$LIMITE" -eq 0 ] || [ "$((UTILISE - LIMITE * 60))" -le "$BONUS" ] || BONUS=$((UTILISE - LIMITE * 60))
+	BONUS=$((BONUS + $3 * 60))
+	[ "$BORD" -gt "$NOW" ] || BORD=$NOW
+	JUSQUA=$((BORD + $3 * 60)); noter; rm -f "$RUN/$2"
+	tour
+	dire "$2" ;;
+-*) echo "Usage : plume-temps [COMPTE] | sudo plume-temps ajouter COMPTE MINUTES" >&2; exit 2 ;;
+*) dire "${1:-$(id -un)}" ;;
+esac

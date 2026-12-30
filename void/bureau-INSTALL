@@ -8,7 +8,7 @@ post)
 	defaut=etc/runit/runsvdir/default
 	if [ -d "$defaut" ]; then
 		mkdir -p var/lib/plume && touch "$fait"
-		for s in elogind socklog-unix nanoklogd earlyoom plume-entretien; do
+		for s in elogind socklog-unix nanoklogd earlyoom plume-entretien plume-temps; do
 			[ -d "etc/sv/$s" ] && ! grep -qx "$s" "$fait" || continue
 			[ -e "$defaut/$s" ] || ln -s "/etc/sv/$s" "$defaut/$s"
 			echo "$s" >> "$fait"

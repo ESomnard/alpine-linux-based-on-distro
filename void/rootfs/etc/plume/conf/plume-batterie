@@ -5,6 +5,8 @@
 #   plume-batterie --etat          batterie (%, temps restant) et mode actuel
 #   plume-batterie --debranche     code 0 si le PC tourne sur sa batterie
 #   plume-batterie --portable      code 0 si le PC a une batterie
+#   plume-batterie --menager [oui|non]   charge arrêtée vers 80 %, pour que la batterie s'use moins vite ; sans
+#                                  argument, dit « oui » ou « non ». Code 1 : ce PC ne sait pas le faire
 #   plume-batterie --surveiller    prévient à 20 et 10 %, met en veille avant la panne (lancé par sway)
 # Mode « économie » : processeur bridé, écran et wifi plus sobres → plus d'autonomie.
 # Mode « performance » : jeux, compilation (sur secteur de préférence).
@@ -33,15 +35,38 @@ lire() {
 	[ "$secteur" = non ] || D=non
 }
 
+# UPower règle la limite (75-80 %, ou celle du constructeur), sans mot de passe, et la garde au redémarrage
+menager() {
+	sait=1 limite=non
+	for b in $(upower -e 2>/dev/null | grep /battery_ || true); do
+		up() { gdbus call --system --dest org.freedesktop.UPower --object-path "$b" --method "org.freedesktop.$@" 2>/dev/null || true; }
+		lu() { up DBus.Properties.Get org.freedesktop.UPower.Device "$1"; }
+		[ "$(lu ChargeThresholdSupported)" = "(<true>,)" ] || continue
+		sait=0
+		case "${1:-}" in
+		oui) up UPower.Device.EnableChargeThreshold true >/dev/null ;;
+		non) up UPower.Device.EnableChargeThreshold false >/dev/null ;;
+		esac
+		[ "$(lu ChargeThresholdEnabled)" != "(<true>,)" ] || limite=oui
+	done
+	[ "$sait" = 0 ] || { echo "Ce PC ne sait pas limiter la charge de sa batterie." >&2; return 1; }
+	echo $limite
+	[ "${1:-$limite}" = $limite ]
+}
+
 prevenir() { notify-send -a Plume -i battery-caution -u "$1" -h string:x-canonical-private-synchronous:batterie "$2" "$3" || true; }
 
 surveiller() {
 	exec 9> "${XDG_RUNTIME_DIR:-/tmp}/plume-batterie.verrou"
 	flock -n 9 || exit 0   # déjà lancé (sway relit sa configuration)
-	dit=100 avant=""       # dernier seuil annoncé ; mode d'énergie à remettre une fois branché
+	dit=100 avant="" etait=""   # dernier seuil annoncé ; mode d'énergie à remettre une fois branché ; sur batterie ?
 	while [ -z "${SWAYSOCK:-}" ] || [ -S "$SWAYSOCK" ]; do   # jusqu'à la fin de la session
 		lire
 		[ "$N" -gt 0 ] || exit 0   # PC fixe
+		if [ "$D" != "$etait" ]; then   # au début, et à chaque branchement : des PC oublient la limite de charge
+			etait=$D
+			[ "$(menager 2>/dev/null 9>&-)" != oui ] || menager oui >/dev/null 9>&- || true
+		fi
 		if [ -z "$P" ]; then
 			:   # illisible pour le moment
 		elif [ "$D" = non ]; then
@@ -79,11 +104,11 @@ etat() {
 	lire
 	if [ "$N" -gt 0 ]; then
 		# upower ajoute le temps restant, toutes batteries du PC réunies
-		upower -i /org/freedesktop/UPower/devices/DisplayDevice 2>/dev/null | awk -F: -v p="$P" -v d="$D" '
+		upower -i /org/freedesktop/UPower/devices/DisplayDevice 2>/dev/null | awk -F: -v p="$P" -v d="$D" -v l="$(menager 2>/dev/null)" '
 			/state/ {gsub(/^ +/,"",$2); s=$2}
 			/time to (empty|full)/ {gsub(/^ +/,"",$2); sub(/hours?/,"heures",$2); sub(/days?/,"jours",$2); t=$2}
 			END {
-				e = (d=="oui") ? "sur batterie" : (s=="charging") ? "en charge" : (s=="fully-charged") ? "chargée" : (s=="pending-charge") ? "branchée, ne se charge pas" : "branchée"
+				e = (d=="oui") ? "sur batterie" : (s=="charging") ? "en charge" : (s=="fully-charged") ? "chargée" : (s=="pending-charge") ? (l=="oui" ? "branchée, arrêtée à la limite choisie" : "branchée, ne se charge pas") : "branchée"
 				printf "Batterie : %s, %s%s\n", (p=="" ? "niveau illisible" : p " %"), e, (t!="" ? " (" t ")" : "")
 			}'
 	else
@@ -125,6 +150,7 @@ case "${1:-}" in
 --etat) etat ;;
 --debranche) lire; [ "$D" = oui ] ;;
 --portable) lire; [ "$N" -gt 0 ] ;;
+--menager) menager "${2:-}" ;;
 --surveiller) surveiller ;;
 economie|equilibre|performance) changer "$1" ;;
 *) echo "Usage : plume-batterie [economie | equilibre | performance | --etat]" >&2; exit 2 ;;

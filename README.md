@@ -199,12 +199,13 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Démarrage UEFI, installation à côté de Windows | ✅ Testé en VM (`tests/vm-windows-void.sh`), avec un faux Windows (mêmes partitions, faux chargeur) : intact au bit près, proposé au menu, heure juste des deux côtés, disque en lecture seule s'il est en « démarrage rapide ». Pas encore essayé avec un vrai Windows |
 | Veille, veille prolongée, batterie presque vide | ✅ Testé en VM (`tests/vm-energie-void.sh`) : session retrouvée et verrouillée, disque chiffré ou non ; image périmée ou disque Windows ouvert : refusé proprement. Pas essayé avec le pilote officiel NVIDIA |
 | Partage de connexion en wifi | ✅ Testé en VM avec deux cartes wifi simulées (`tests/vm-wifi-void.sh`) : WPA2, adresse, Internet, pare-feu, arrêt propre |
-| Réglages, centre de contrôle, calculatrice, horloge, notes, presse-papiers, émojis, recherche, vue d'ensemble, touches volume et lecture, 2e écran, installateur graphique | ✅ Testés dans un sway virtuel sous Void (`tests/systeme-preview.sh`, 17 parties) : chaque commande est cliquée et son effet vérifié, avec captures d'écran |
+| Réglages, centre de contrôle, calculatrice, horloge, notes, presse-papiers, émojis, recherche, vue d'ensemble, touches volume et lecture, 2e écran, installateur graphique | ✅ Testés dans un sway virtuel sous Void (`tests/systeme-preview.sh`, 18 parties) : chaque commande est cliquée et son effet vérifié, avec captures d'écran |
 | Empreinte digitale (déverrouiller l'écran) | ✅ Testé avec un lecteur virtuel, dans un sway virtuel et en VM : doigt enregistré, bon doigt accepté, autres refusés, mot de passe obligatoire après 5 refus. Pas encore essayé avec un vrai lecteur |
+| Contrôle parental (`plume-temps`) | ✅ Testé en VM : une vraie session comptée, prévenue, puis fermée à la fin du temps, connexion refusée ensuite avec la raison, « encore 15 min » ; sites pour adultes bloqués pour l'enfant seulement |
 | Santé des disques | ✅ Testé en VM avec un SSD simulé qui annonce sa panne |
 | Mot de passe du compte et trousseau des applis | ✅ Testé en VM : changer son mot de passe change aussi celui du trousseau (avant, les mots de passe enregistrés devenaient illisibles) |
 | Mise à jour d'un PC installé avec une ancienne version | ✅ Testé en VM (`tests/vm-maj-void.sh`) : nouveaux services lancés, réglages gardés |
-| Lumière du soir (`plume-nuit`) | 🟡 Codée, pas encore vue à l'écran |
+| Lumière du soir (`plume-nuit`) | ✅ Testée en VM : la courbe de couleurs reçue par l'écran est plus chaude (moitié moins de bleu), puis redevient normale |
 | UEFI, wifi, son, Bluetooth, veille, gestes du pavé tactile sur un vrai PC | ⚪ À tester |
 | `slim-firmware.sh` (alléger les firmwares) | ✅ Testé en VM : 667 Mo → 1 Mo ; seuls les fichiers utiles à ton matériel restent, et des règles `noextract` de xbps empêchent les mises à jour de remettre les autres (`--restaurer` remet tout). Bug trouvé et corrigé : noms de firmwares avec espaces |
 
@@ -847,7 +848,7 @@ Tout est dans la grille des applications (`Super + a`) ou en une commande :
 | **VS Code** | Logithèque → Visual Studio Code | Version Void (native) proposée en premier : son terminal voit tes compilateurs et Docker. Extensions via Open VSX |
 | **Imprimante** | **Paramètres** → Imprimantes | Imprimantes réseau et USB récentes reconnues sans pilote (IPP Everywhere : CUPS + Avahi) ; pilotes HP, Epson, Brother, Samsung, Gutenprint dans la Logithèque (catégorie Système) |
 | **Scanner** | **Numériser** (Simple Scan) | Scanners réseau sans pilote (sane-airscan) et USB (SANE) |
-| **Batterie** | **Paramètres** → Énergie, ou `plume-batterie` | Modes Économie / Équilibré / Performance sans mot de passe, état de la batterie ; le % est aussi dans la barre. Sur batterie : mode économie à 20 %, alerte à 10 %, veille à 5 % ou après 20 min sans y toucher (réglable) |
+| **Batterie** | **Paramètres** → Énergie, ou `plume-batterie` | Modes Économie / Équilibré / Performance sans mot de passe, état de la batterie ; le % est aussi dans la barre. Sur batterie : mode économie à 20 %, alerte à 10 %, veille à 5 % ou après 20 min sans y toucher (réglable). **Ménager la batterie** : la charge s'arrête vers 80 %, sur les portables qui savent le faire (`plume-batterie --menager oui`) |
 | **Veille prolongée** | Menu ⏻ → Veille prolongée | La session est écrite sur le disque et le PC s'éteint tout à fait ; au démarrage, tout revient. Choisie toute seule quand la batterie est presque vide, ou après 3 h de veille sur batterie. Activée d'office sur un portable si le disque est assez grand ; sinon **Paramètres** → Énergie |
 | **BIOS et firmwares** (SSD, dock, Thunderbolt…) | `plume-maj --bios` | fwupd et le catalogue des fabricants (LVFS) ; redémarrage pour appliquer |
 | **VPN** | **VPN** ou `plume-vpn` | `sudo plume-vpn ajouter fichier.conf` (WireGuard) ou `.ovpn` (OpenVPN) ; VPN d'entreprise : `sudo plume-vpn entreprise travail vpn.entreprise.fr anyconnect` (aussi `gp` GlobalProtect, `fortinet`, `pulse`). Puis connexion depuis le menu |
@@ -863,6 +864,7 @@ Tout est dans la grille des applications (`Super + a`) ou en une commande :
 | **Notes** | **Notes** ou double-clic sur un fichier texte | Enregistrées toutes seules dans `Documents/Notes` (fichiers texte simples) |
 | **Programme téléchargé** (AppImage, `.exe`, `.deb`, `.rpm`) | Double-clic | AppImage : lancée ou ajoutée aux applications ; les autres : la version Plume est proposée si elle existe, sinon Bottles pour les `.exe` (`plume-ouvrir`) |
 | **Déverrouiller d'un doigt** | **Paramètres** → Comptes → Empreinte digitale | Si le PC a un lecteur pris en charge par [libfprint](https://fprint.freedesktop.org/supported-devices.html). Le mot de passe marche toujours, et reste demandé à l'allumage : il ouvre aussi le trousseau des applis |
+| **Contrôle parental** | **Paramètres** → Comptes | Pour les comptes non administrateurs : temps d'écran par jour, heures permises (semaine et week-end), sites pour adultes bloqués et recherches filtrées ([DNS4EU](https://www.joindns4.eu), service européen, cofinancé par l'UE). Seul le temps écran déverrouillé compte. L'enfant est prévenu à 15, 5 et 1 minute, puis sa session se ferme ; `sudo plume-temps ajouter lea 15` (ou le bouton **+ 15 min**) en redonne. Ce n'est pas un coffre-fort : un VPN ou un autre navigateur peut contourner le filtre des sites |
 | **Santé des disques** | **Paramètres** → Stockage | Relevée chaque jour (SMART) ; un disque qui annonce sa panne : notification, avec un bouton pour sauvegarder |
 | **Texte d'une image** | `Super + Maj + t`, ou le bouton **Texte** de Capture | Reconnu sur le PC, sans Internet (Tesseract, français) ; autres langues : `sudo xbps-install tesseract-ocr-eng`… |
 | **Formater une clé, voir un disque** | **Disques** | GNOME Disques ; demande le mot de passe administrateur |
@@ -1048,6 +1050,7 @@ Comparaison avec Ubuntu : ce qui manque vraiment au quotidien.
 | ✅ fait| **Installer à côté de Windows** : l'installateur effaçait tout le disque | `install.sh`, installateur graphique, menu de démarrage |
 | ✅ fait| **Partager sa connexion** en wifi (point d'accès mobile, Partage Internet) | `plume-partage`, dans **Paramètres** ; pas encore essayé sur une vraie carte wifi |
 | ✅ fait| **Batterie presque vide** : le PC s'éteignait d'un coup, sans prévenir | Alertes, mode économie, puis veille (`plume-batterie --surveiller`) |
+| ✅ fait| **Ménager la batterie** : charge arrêtée vers 80 % (Mac, Windows, Ubuntu) | UPower, page **Énergie** ; essayé avec une batterie simulée |
 | ✅ fait| **Veille prolongée**, veille automatique sur batterie, capot fermé avec un écran externe, bouton marche | `plume-veille`, `plume-veille-prolongee`, page **Énergie** |
 | ✅ fait| **Wifi 5 et 6 GHz** : canaux bridés sans la base des fréquences ni le pays | `wireless-regdb`, pays du fuseau horaire (`plume-heure pays`) |
 | ✅ fait| **Documents Word et Excel** : mise en page décalée sans Arial, Times, Calibri, Cambria | Polices de mêmes largeurs : Liberation, Carlito, Caladea |
@@ -1055,7 +1058,7 @@ Comparaison avec Ubuntu : ce qui manque vraiment au quotidien.
 | ✅ fait| **Empreinte digitale** (Windows Hello, Touch ID) | fprintd, `plume-hud` ; pas encore essayée avec un vrai lecteur |
 | ✅ fait| **Santé des disques** : prévenir avant la panne (Disques d'Ubuntu, Windows 11) | `plume-entretien`, smartmontools |
 | ✅ fait| **Copier le texte d'une image** (Live Text du Mac, Outil Capture de Windows) | Bouton **Texte** de Capture, Tesseract |
-| 🟢 | **Contrôle parental** | — |
+| ✅ fait| **Contrôle parental** (Family Safety, Temps d'écran du Mac) | `plume-temps`, dans **Paramètres** → Comptes |
 | 🟢 | **Secure Boot sans réglage** : il faut le couper pour installer (Ubuntu et Debian ont un démarrage signé par Microsoft) | Faire signer « shim » par Microsoft : dossier long, à déposer par l'auteur de la distro |
 
 #### Pour le jeu vidéo et le développement pro

@@ -30,6 +30,10 @@ post)
 	if [ -f etc/pam.d/passwd ] && ! grep -q pam_gnome_keyring etc/pam.d/passwd; then
 		echo '-password	optional	pam_gnome_keyring.so' >> etc/pam.d/passwd
 	fi
+	# contrôle parental (plume-temps) : un compte dont le temps est fini ne peut pas se connecter
+	if [ -f etc/pam.d/system-login ] && ! grep -q plume/temps etc/pam.d/system-login; then
+		echo 'account    required   pam_listfile.so item=user sense=deny file=/var/lib/plume/temps/refuses onerr=succeed quiet' >> etc/pam.d/system-login
+	fi
 	# profils AppArmor de Plume : pris en compte tout de suite
 	if command -v apparmor_parser >/dev/null 2>&1 && [ -d sys/kernel/security/apparmor ]; then
 		for p in etc/apparmor.d/plume-*; do apparmor_parser -r -W "/$p" 2>/dev/null; done

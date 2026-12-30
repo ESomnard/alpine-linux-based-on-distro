@@ -11,8 +11,9 @@ ETAT="$DIR/nuit"
 COUCHER=20:00 LEVER=07:30 CHAUD=3500
 [ -r "$DIR/nuit.conf" ] && . "$DIR/nuit.conf"
 
-demarrer() { pkill -x wlsunset 2>/dev/null || true; setsid wlsunset -s "$COUCHER" -S "$LEVER" -t "$CHAUD" -T 6500 >/dev/null 2>&1 & }
-arreter() { pkill -x wlsunset 2>/dev/null || true; }
+# un écran n'accepte qu'un filtre à la fois : attendre que l'ancien soit bien parti
+arreter() { n=0; while [ $n -lt 30 ] && pkill -u "$(id -u)" -x wlsunset; do n=$((n + 1)); sleep 0.1; done; }
+demarrer() { arreter; setsid wlsunset -s "$COUCHER" -S "$LEVER" -t "$CHAUD" -T 6500 >/dev/null 2>&1 & }
 note() { command -v notify-send >/dev/null && notify-send -a Plume "Lumière du soir" "$1" || true; }
 
 mkdir -p "$DIR"

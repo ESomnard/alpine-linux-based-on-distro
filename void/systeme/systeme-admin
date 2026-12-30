@@ -16,6 +16,7 @@ import tempfile
 GROUPES = ["audio", "video", "input", "_seatd", "network", "bluetooth", "storage", "lpadmin", "scanner"]
 GREETD = "/etc/greetd/config.toml"
 CLAVIER = "/etc/plume/clavier"
+TEMPS = "/etc/plume/temps"
 
 
 def stop(m):
@@ -95,7 +96,8 @@ def compte_supprimer(nom, fichiers):
     if f'user = "{nom}"' in connexion:
         connexion_auto("non")
     lancer("userdel", *(["-r"] if fichiers == "effacer" else []), nom)
-    shutil.rmtree(f"/var/lib/fprint/{nom}", ignore_errors=True)   # ses doigts n'ouvriraient pas un futur compte du même nom
+    shutil.rmtree(f"/var/lib/fprint/{nom}", ignore_errors=True)   # ni ses doigts ni ses limites pour un futur compte du même nom
+    temps_enlever(nom)
     print(f"Compte {nom} supprimé" + (f" (ses fichiers restent dans {p.pw_dir})." if fichiers != "effacer" else "."))
 
 
@@ -103,11 +105,38 @@ def compte_admin(nom, etat):
     compte(nom)
     if etat == "on":
         lancer("usermod", "-aG", "wheel", nom)
+        temps_enlever(nom)
     elif admins() <= {nom}:
         stop("Il faut garder au moins un administrateur.")
     else:
         lancer("gpasswd", "-d", nom, "wheel")
     print("Pris en compte à sa prochaine connexion.")
+
+
+def temps_enlever(nom):
+    if os.path.exists(f"{TEMPS}/{nom}"):
+        os.remove(f"{TEMPS}/{nom}")
+        lancer("plume-temps", "--tour")
+
+
+def temps(nom, *regles):
+    """contrôle parental (plume-temps) : minutes par jour, de, à, pour la semaine puis le week-end ; filtre : oui ou non"""
+    compte(nom)
+    if nom in admins():
+        stop("Un administrateur peut enlever ses limites : rends d'abord ce compte standard.")
+    semaine, weekend, filtre = regles[:3], regles[3:6], regles[6]
+    for minutes, debut, fin in (semaine, weekend):
+        if not re.fullmatch(r"\d{1,4}", minutes) or not all(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d|24:00", h) for h in (debut, fin)):
+            stop("Limites invalides")
+        if debut >= fin:
+            stop("L'heure de fin doit être après l'heure de début.")
+    if semaine == weekend == ("0", "00:00", "24:00") and filtre != "oui":
+        temps_enlever(nom)
+        print(f"{nom} : aucune limite.")
+        return
+    ecrire(f"{TEMPS}/{nom}", f"semaine={' '.join(semaine)}\nweekend={' '.join(weekend)}\n" + ("filtre=oui\n" if filtre == "oui" else ""))
+    lancer("plume-temps", "--tour")
+    print(f"{nom} : limites enregistrées.")
 
 
 def compte_mdp(nom):
@@ -191,7 +220,7 @@ def noyaux_nettoyer():
 ACTIONS = {"compte-ajouter": (compte_ajouter, 3), "compte-supprimer": (compte_supprimer, 2), "compte-admin": (compte_admin, 2),
            "compte-mdp": (compte_mdp, 1), "connexion-auto": (connexion_auto, 1), "nom-machine": (nom_machine, 1),
            "langue": (langue, 1), "clavier-connexion": (clavier_connexion, 2), "cache-nettoyer": (cache_nettoyer, 0),
-           "noyaux-nettoyer": (noyaux_nettoyer, 0)}
+           "noyaux-nettoyer": (noyaux_nettoyer, 0), "temps": (temps, 8)}
 
 if __name__ == "__main__":
     action, n = ACTIONS.get(sys.argv[1] if len(sys.argv) > 1 else "", (None, 0))

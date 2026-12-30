@@ -107,7 +107,7 @@ paquet plume-pastilles-gtk void/pastilles-gtk "Pastilles de fenêtre Plume dans 
 
 # scripts Plume : communs, remplacés par leur version Void quand elle existe
 rm -rf "$D" && mkdir -p "$D/usr/bin"
-for f in plume-maj plume-parefeu plume-theme plume-emulation plume-jeux plume-manette plume-ecrans plume-pilotes plume-vpn plume-batterie plume-nuit plume-veille plume-portail plume-retour plume-sauvegarde plume-accessibilite plume-raccourcis plume-notifications plume-presse-papiers plume-emojis plume-ouvrir plume-touches plume-partage plume-veille-prolongee plume-entretien plume-corbeille plume-aimant plume-heure plume-bienvenue plume-rapport plume-dev plume-linux plume-menu plume-bar plume-terminal plume-greeter plume-secureboot; do
+for f in plume-maj plume-parefeu plume-theme plume-emulation plume-jeux plume-manette plume-ecrans plume-pilotes plume-vpn plume-batterie plume-nuit plume-veille plume-portail plume-retour plume-sauvegarde plume-accessibilite plume-raccourcis plume-notifications plume-presse-papiers plume-emojis plume-ouvrir plume-touches plume-partage plume-veille-prolongee plume-entretien plume-temps plume-corbeille plume-aimant plume-heure plume-bienvenue plume-rapport plume-dev plume-linux plume-menu plume-bar plume-terminal plume-greeter plume-secureboot; do
 	src=$W/rootfs/etc/plume/conf/$f
 	[ -f "$W/void/rootfs/etc/plume/conf/$f" ] && src=$W/void/rootfs/etc/plume/conf/$f
 	install -m755 "$src" "$D/usr/bin/$f"
@@ -145,14 +145,14 @@ cd "$R"
 for f in etc/plume/dock.conf etc/sway/config.d/*.conf etc/modprobe.d/plume-*.conf etc/dracut.conf.d/plume-*.conf \
 	etc/profile.d/plume-void.sh etc/xbps.d/*.conf etc/apparmor.d/plume-* etc/apparmor.d/abstractions/plume-* \
 	etc/xdg/xdg-desktop-portal-wlr/config etc/xdg/xdg-desktop-portal/sway-portals.conf usr/lib/plume/* usr/share/plume/udiskie.yml etc/plume/bin/apt etc/plume/projets.conf \
-	etc/xdg/mimeapps.list etc/udisks2/mount_options.conf etc/elogind/logind.conf.d/plume.conf etc/polkit-1/rules.d/50-plume-*.rules etc/udev/rules.d/90-plume-*.rules etc/sudoers.d/plume-seance etc/sv/plume-entretien/run etc/runit/core-services/90-plume-*.sh; do
+	etc/xdg/mimeapps.list etc/udisks2/mount_options.conf etc/elogind/logind.conf.d/plume.conf etc/polkit-1/rules.d/50-plume-*.rules etc/udev/rules.d/90-plume-*.rules etc/sudoers.d/plume-seance etc/sv/plume-*/run etc/runit/core-services/90-plume-*.sh; do
 	[ -f "$R/$f" ] || continue
 	install -Dm644 "$R/$f" "$D/$f"
 done
 cd /
-chmod 755 "$D"/usr/lib/plume/* "$D"/etc/plume/bin/apt "$D"/etc/sv/plume-entretien/run
+chmod 755 "$D"/usr/lib/plume/* "$D"/etc/plume/bin/apt "$D"/etc/sv/plume-*/run
 chmod 440 "$D/etc/sudoers.d/plume-seance"
-ln -s /run/runit/supervise.plume-entretien "$D/etc/sv/plume-entretien/supervise"
+for s in plume-entretien plume-temps; do ln -s "/run/runit/supervise.$s" "$D/etc/sv/$s/supervise"; done
 python3 "$W/void/reglages/udiskie-fr.py" "$D/usr/share/plume/locale" || { echo "ÉCHEC : messages des clés USB" >&2; exit 1; }
 install -m755 "$W/void/reglages/INSTALL" "$D/INSTALL"
 finir plume-reglages "Réglages de Plume (dock, sway, portables NVIDIA, AppArmor), mis à jour avec le système" "" noarch

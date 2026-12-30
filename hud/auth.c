@@ -162,6 +162,23 @@ static bool json_get(const char *json, const char *key, char *out, size_t cap)
 	return true;
 }
 
+/* contrôle parental (plume-temps, Plume Void) : pourquoi ce compte est refusé en ce moment */
+static bool temps_fini(const char *user, char *err, size_t cap)
+{
+	char chemin[300];
+	if (strchr(user, '/'))
+		return false;
+	snprintf(chemin, sizeof chemin, "/var/lib/plume/temps/%s.refus", user);
+	FILE *f = fopen(chemin, "re");
+	if (!f)
+		return false;
+	bool lu = fgets(err, cap, f);
+	fclose(f);
+	if (lu)
+		err[strcspn(err, "\n")] = '\0';
+	return lu;
+}
+
 static int greetd_login(const char *user, const char *pw, char *err, size_t cap)
 {
 	const char *sock = getenv("GREETD_SOCK");
@@ -236,7 +253,7 @@ static int greetd_login(const char *user, const char *pw, char *err, size_t cap)
 		if (!json_get(resp, "description", err, cap))
 			snprintf(err, cap, "erreur greetd");
 		free(resp);
-		result = !strcmp(etype, "auth_error") ? 1 : 2;
+		result = temps_fini(user, err, cap) || strcmp(etype, "auth_error") ? 2 : 1;
 		g_send(fd, "{\"type\":\"cancel_session\"}");
 		char *r2 = g_recv(fd);
 		free(r2);

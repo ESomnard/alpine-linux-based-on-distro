@@ -92,6 +92,29 @@ def refus(e):
     return next((t for n, t in REFUS.items() if n in str(e)), "Le lecteur d'empreintes ne répond pas comme prévu : réessaie.")
 
 
+# ------------------------------------------------------------ contrôle parental (plume-temps)
+
+TEMPS = "/etc/plume/temps"
+LIBRE = "0 00:00 24:00"
+
+
+def duree(minutes):
+    h, m = divmod(int(minutes), 60)
+    return f"{m} min" if not h else f"{h} h {m:02}" if m else f"{h} h"
+
+
+def heure(t):
+    h, m = t.split(":")
+    return "minuit" if t in ("00:00", "24:00") else f"{int(h)} h" + (f" {m}" if m != "00" else "")
+
+
+def resume(regle):
+    """« 120 08:00 20:00 » -> « 2 h par jour, de 8 h à 20 h »"""
+    minutes, de, a = regle.split()
+    morceaux = ([duree(minutes) + " par jour"] if minutes != "0" else []) + ([f"de {heure(de)} à {heure(a)}"] if (de, a) != ("00:00", "24:00") else [])
+    return ", ".join(morceaux) or "sans limite"
+
+
 # ------------------------------------------------------------ clavier et souris (sway)
 
 ENTREES = {"claviers": ["fr", "us"], "delai": 400, "vitesse": 30, "souris_vitesse": 0.0, "souris_adaptee": True,
@@ -291,11 +314,14 @@ class Systeme(Fenetre):
         adm = set(grp.getgrnam("wheel").gr_mem)
         auto = re.search(r'^\[initial_session\][^\[]*^user = "(.+)"', lire("/etc/greetd/config.toml"), re.M | re.S)
         auto = auto[1] if auto else None
+        enfants = []
         for p in sorted(pwd.getpwall(), key=lambda p: p.pw_uid):
             if not 1000 <= p.pw_uid < 60000:
                 continue
             nom = p.pw_gecos.split(",")[0] or p.pw_name
             admn, moi = p.pw_name in adm, p.pw_name == MOI
+            if not admn and not moi:
+                enfants.append((p.pw_name, nom))
             boutons = [bouton("Mot de passe…", lambda n=p.pw_name: self.mdp(n))]
             if not moi:
                 boutons += [bouton("Rendre standard" if admn else "Rendre administrateur",
@@ -309,9 +335,53 @@ class Systeme(Fenetre):
         place = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)   # rien de plus sur un PC sans lecteur d'empreintes
         v.add(place)
         en_fond(doigts, lambda r: r and place.get_parent() and self.carte_doigts(place, *r))
+        if MOI in adm:
+            v.add(style(texte("Contrôle parental"), "section"))
+            for compte, nom in enfants:
+                self.carte_temps(v, compte, nom)
+            if not enfants:
+                v.add(style(texte("Temps d'écran et sites pour adultes : ajoute d'abord un compte à ton enfant (pas administrateur)."), "doux"))
+        elif os.path.exists(f"{TEMPS}/{MOI}"):
+            self.carte(v, "Temps d'écran", commande("plume-temps")[1])
+        v.add(style(texte("Ma session"), "section"))
         self.carte(v, "Me connecter automatiquement", "Au démarrage, ta session s'ouvre sans mot de passe. À éviter sur un portable. "
                    "Les mots de passe enregistrés seront demandés à la première utilisation.",
                    self.inter(auto == MOI, lambda a: self.systeme("connexion-auto", MOI if a else "non")))
+
+    def carte_temps(self, v, compte, nom):
+        regles = dict(ligne.split("=", 1) for ligne in lire(f"{TEMPS}/{compte}").splitlines() if "=" in ligne)
+        semaine, weekend = regles.get("semaine", LIBRE), regles.get("weekend", LIBRE)
+        boutons, detail = [bouton("Limites…", lambda: self.limites(compte, nom, semaine, weekend, "filtre" in regles))], "Aucune limite."
+        if regles:
+            detail = (resume(semaine).capitalize() + ", tous les jours" if semaine == weekend else f"Semaine : {resume(semaine)} · week-end : {resume(weekend)}")
+            detail = ("" if semaine == weekend == LIBRE else detail + "\n" + commande("plume-temps", compte)[1].strip() + "\n") + (
+                "Sites pour adultes bloqués." if "filtre" in regles else "")
+        if (semaine, weekend) != (LIBRE, LIBRE):
+            boutons = [bouton(t, lambda m=m: admin("plume-temps", "ajouter", compte, m, fini=self.fait("comptes")))
+                       for m, t in (("15", "+ 15 min"), ("60", "+ 1 h"))] + boutons
+        self.carte(v, nom, detail.strip(), *boutons)
+
+    def limites(self, compte, nom, semaine, weekend, filtre):
+        def liste(valeurs, actuelle, nommer):
+            c = Gtk.ComboBoxText()
+            for x in sorted({*valeurs, actuelle}, key=lambda x: (len(x), x)):
+                c.append(x, nommer(x))
+            c.set_active_id(actuelle)
+            return c
+        heures = [f"{h:02}:{m}" for h in range(24) for m in ("00", "30")]
+        champs = []
+        for quand, regle in (("Du lundi au vendredi", semaine), ("Samedi et dimanche", weekend)):
+            minutes, de, a = regle.split()
+            champs += [(f"{quand} : par jour", liste(["0", "30", "60", "90", "120", "180", "240", "360"], minutes, lambda x: duree(x) if x != "0" else "Sans limite")),
+                       ("pas avant", liste(heures, de, heure)), ("pas après", liste(heures[1:] + ["24:00"], a, heure))]
+        champs.append(("Sites pour adultes", Gtk.CheckButton(label="Bloqués, et recherches filtrées", active=filtre)))
+
+        def valider():
+            return next(("L'heure de fin doit être après l'heure de début." for i in (0, 3)
+                         if champs[i + 1][1].get_active_id() >= champs[i + 2][1].get_active_id()), None)
+        r = self.formulaire(f"Limites de {nom}", champs, valider)
+        if r:
+            self.systeme("temps", compte, *r[:6], "oui" if r[6] else "non")
 
     def formulaire(self, titre, champs, valider):
         """petite boîte : champs = [(nom, widget)] ; valider() renvoie un message d'erreur ou None.
@@ -800,6 +870,12 @@ class Systeme(Fenetre):
         batterie = commande("plume-batterie", "--portable")[0] == 0
         if batterie:
             self.carte(v, commande("plume-batterie", "--etat")[1].splitlines()[0], "Mode économie automatique à 20 %, alerte à 10 %, veille à 5 %.")
+            code, limite = commande("plume-batterie", "--menager")
+            if code == 0:
+                self.carte(v, "Ménager la batterie", "La charge s'arrête vers 80 % : la batterie s'use moins vite, surtout si le PC reste souvent "
+                           "branché. À couper la veille d'un long trajet.",
+                           self.inter(limite.strip() == "oui", lambda a: en_fond(lambda: commande("plume-batterie", "--menager", "oui" if a else "non"),
+                                                                                 lambda r: self.dire("" if r[0] == 0 else r[1], r[0] != 0))))
         code, mode = commande("powerprofilesctl", "get")
         if code == 0:
             liste = commande("powerprofilesctl", "list")[1]

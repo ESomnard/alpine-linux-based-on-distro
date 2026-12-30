@@ -19,7 +19,7 @@ done
 # scripts : exécutables, sudoers lisible par sudo seulement
 chmod 0755 "$P"/*.sh "$P"/bin/apt "$P"/conf/plume-* 2>/dev/null || true
 chmod 0440 "$R/etc/sudoers.d/plume" "$R/etc/sudoers.d/plume-seance"
-chmod 0755 "$R/etc/sv/plume-entretien/run"
+chmod 0755 "$R"/etc/sv/plume-*/run
 chmod 0600 "$R/etc/doas.d/plume.conf" 2>/dev/null || true
 chmod 0755 "$R"/etc/skel/.config/sway/*.sh
 # apt, apt-get, apt-cache partout
