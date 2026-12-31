@@ -57,8 +57,8 @@ if not ok:
 ok &= vm.check("la session ouverte pendant la mise à jour continue", "sleep 5; [ -n \"$AVANT\" ] && [ \"$AVANT\" = \"$(pgrep -u $(id -u) -x sway | head -1)\" ] && swaymsg -t get_version && "
                "pgrep -u $(id -u) -x plume-shell && echo continue", r"continue")
 vm.run("sudo find /var/cache/xbps -type l -delete; sudo umount /mnt")
-ok &= vm.check("plus rien à mettre à jour", "sudo xbps-install -Sun; echo fini", r"fini")
-ok &= vm.check("paquets en ordre", "sudo xbps-pkgdb -a 2>&1 | grep -viE 'plume-void|sha256 mismatch|^$' | tail; echo verifie", r"verifie", 300)
+ok &= vm.check("plus rien à mettre à jour", "R=$(sudo xbps-install -Sun 2>&1 | grep -vF '[*]'); echo \"reste:[$R]\"", r"reste:\[\]")
+ok &= vm.check("paquets en ordre", "R=$(sudo xbps-pkgdb -a 2>&1 | grep -viE 'plume-void|sha256 mismatch|^$' | tail); echo \"soucis:[$R]\"", r"soucis:\[\]", 300)
 vm.fin("reboot")
 
 step("Phase 3 : après la mise à jour")
@@ -72,7 +72,7 @@ ok &= vm.check("aucun service ne redémarre en boucle", BOUCLES, r"services-stab
 ok &= vm.check("écran de connexion", "for i in $(seq 30); do pgrep -f 'plume-hud --greeter' >/dev/null && break; sleep 1; done; pgrep -af 'plume-hud --greeter'", r"plume-hud", 60)
 ok &= vm.check("accueil des consoles : celui de Plume, plus celui de la clé de Void", "cat /etc/issue", r"^(?![\s\S]*voidlinux)[\s\S]*Plume Linux")
 ok &= vm.check("pays du wifi réglé", "grep Country /etc/iwd/main.conf", r"Country=")
-ok &= vm.check("pare-feu toujours actif", "plume-parefeu", r"ACTIF")
+ok &= vm.check("pare-feu toujours actif", "plume-parefeu", r"\bACTIF")
 ok &= vm.session()
 ok &= vm.check("réglages de l'utilisateur gardés", "cmp ~/avant.conf ~/.config/sway/config && . ~/.config/plume/veille.conf && echo verrou=$VERROU", r"verrou=15")
 ok &= vm.check("configuration sway acceptée, sans avertissement", "swaymsg reload; sleep 3; pgrep -x swaynag || echo sans-avertissement", r"sans-avertissement")

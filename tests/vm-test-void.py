@@ -84,7 +84,7 @@ ok &= vm.check("sysctl Plume", "sysctl -n kernel.kptr_restrict", r"[12]")
 ok &= vm.check("plume-maj --verifier (sudo sans mot de passe)",
                "sudo -n /usr/bin/plume-maj --verifier && cat /var/lib/plume/maj-dispo", r"\d")
 ok &= vm.check("apt traduit vers xbps", "apt search micro | head -3", r"micro")
-ok &= vm.check("plume-parefeu", f"echo {PW} | sudo -S plume-parefeu", r"ACTIF")
+ok &= vm.check("plume-parefeu", f"echo {PW} | sudo -S plume-parefeu", r"Pare-feu : ACTIF")
 ok &= vm.check("Logithèque installée", "command -v plume-logitheque", r"plume-logitheque")
 ok &= vm.check("police JetBrains Mono", "fc-list | grep -c JetBrains", r"[1-9]")
 # (« xbps-install -S » répond 0 même quand il n'a rien pu lire ; xbps-patient, non)
