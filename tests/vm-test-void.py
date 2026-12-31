@@ -28,7 +28,7 @@ if not PHASE2:
     vm.check("utilisateur live plume (groupes du bureau)", "id plume", r"_seatd")
     ok = vm.check("clé d'essai : la session s'ouvre toute seule",
                   "for i in $(seq 60); do pgrep -u plume -x plume-shell >/dev/null && break; sleep 1; done; pgrep -u plume -x sway && pgrep -u plume -x plume-shell && echo session-ouverte", r"session-ouverte", 90)
-    ok &= vm.check("clé d'essai : ni verrou ni veille pendant l'installation", "for i in $(seq 20); do pgrep -u plume -x swayidle >/dev/null && break; sleep 1; done; pgrep -u plume -a swayidle",
+    ok &= vm.check("clé d'essai : ni verrou ni veille pendant l'installation", "for i in $(seq 20); do pgrep -u plume -f '^swayidle -w' >/dev/null && break; sleep 1; done; pgrep -u plume -a swayidle",
                    r"swayidle -w before-sleep")
     ok &= vm.check("clé d'essai : les consoles texte disent le mot de passe", "cat /etc/issue", r"Plume Linux[\s\S]*plume[\s\S]*voidlinux")
     vm.run("sleep 12; S=$(ls -d /run/user/$(id -u plume)/wayland-1 /tmp/$(id -u plume)-runtime-dir/wayland-1 2>/dev/null | head -1); "
