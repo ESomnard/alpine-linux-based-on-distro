@@ -18,7 +18,12 @@ LOCK='plume-hud -f || swaylock -f -c 1e1e2e'
 VERROU=5 ECRAN=10 DODO=20
 # clé USB d'essai : jamais, l'installation dure plus de 5 minutes et le mot de passe n'est pas le sien
 [ ! -f /etc/default/live.conf ] || VERROU=0 ECRAN=0 DODO=0
-[ -r "$CONF" ] && . "$CONF"
+if [ -r "$CONF" ]; then
+	DODO=
+	. "$CONF"
+	# choix fait avant que la veille sur batterie existe : « Jamais » veut toujours dire jamais
+	[ -n "$DODO" ] || { [ "$VERROU" -eq 0 ] && DODO=0 || DODO=20; }
+fi
 
 note() { command -v notify-send >/dev/null && notify-send -a Plume "Veille" "$1" || true; }
 
@@ -93,7 +98,14 @@ menu() {
 }
 
 case "${1:-}" in
---demarrage) pgrep -x swayidle >/dev/null || demarrer ;;   # une seule fois par session
+--demarrage) # une seule fois par session, même demandé deux fois d'un coup (réglages sway d'une ancienne version)
+	la() { pgrep -u "$(id -u)" -x swayidle >/dev/null; }
+	exec 9> "${XDG_RUNTIME_DIR:-/tmp}/plume-veille.verrou"
+	flock 9
+	la || demarrer 9>&-
+	# la demande suivante attend que celle-ci ait vraiment abouti
+	i=0
+	while [ $i -lt 30 ] && ! la; do sleep 0.1; i=$((i + 1)); done ;;
 "") menu ;;
 --batterie)
 	case "${2:-}" in *[!0-9]*|"") echo "Usage : plume-veille --batterie [0 | minutes]" >&2; exit 2 ;; esac

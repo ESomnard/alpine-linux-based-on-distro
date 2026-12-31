@@ -889,7 +889,7 @@ class Systeme(Fenetre):
               [(n, minutes(n)) for n in ("0", "5", "10", "15", "30", "60")], d.get("VERROU", "5"), lambda n: lancer("plume-veille", n))
         if batterie:
             choix("Mettre en veille, sur batterie", "Pas pendant une vidéo ou de la musique. Capot fermé : tout de suite, sauf avec un écran externe.",
-                  [(n, minutes(n)) for n in ("0", "5", "10", "20", "30", "60")], d.get("DODO", "20"), lambda n: lancer("plume-veille", "--batterie", n))
+                  [(n, minutes(n)) for n in ("0", "5", "10", "20", "30", "60")], d.get("DODO", "0" if d.get("VERROU") == "0" else "20"), lambda n: lancer("plume-veille", "--batterie", n))
 
         _, s = commande("plume-veille-prolongee")
         actif = "ACTIVE" in s and "INACTIVE" not in s

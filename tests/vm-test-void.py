@@ -357,6 +357,12 @@ vm.run("sudo modprobe vkms; sleep 4; C=/dev/dri/$(for c in /sys/class/drm/card?;
 ok &= vm.check("lumière du soir : l'écran devient vraiment plus chaud, puis redevient normal",
                "courbe avant; plume-nuit on; sleep 3; plume-nuit on; sleep 3; courbe le-soir; plume-nuit off; sleep 2; courbe apres; rm ~/.config/plume/nuit.conf",
                r"avant : aucune courbe[\s\S]*le-soir : 65535 50\d{3} 32\d{3}\s[\s\S]*apres : aucune courbe", 60)
+# réglages sway d'une ancienne version : la veille y est demandée en même temps que par Plume ; choix fait avant la veille sur batterie
+ok &= vm.check("veille automatique : une seule, même demandée deux fois d'un coup",
+               "mkdir -p ~/.config/plume; echo 'VERROU=0 ECRAN=0' > ~/.config/plume/veille.conf; sh -c 'for i in 1 2 3 4 5; do pkill -x swayidle; sleep 0.5; "
+               "plume-veille --demarrage & plume-veille --demarrage; wait; sleep 0.5; pgrep -u $(id -u) -xc swayidle; done' | tr '\\n' ' '", r"1 1 1 1 1", 60)
+ok &= vm.check("veille : « Jamais », choisi avant la veille sur batterie, reste jamais",
+               "pgrep -u $(id -u) -a swayidle; rm ~/.config/plume/veille.conf", r"swayidle -w before-sleep")
 vm.run("swaymsg exit; sleep 6")
 ok &= vm.check("déconnexion : retour à l'écran de connexion", "pgrep -af 'plume-hud --greeter'", r"plume-hud", 60)
 
