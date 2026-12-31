@@ -168,7 +168,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 
 | Partie | État |
 |---|---|
-| Dépôt `.xbps` Plume signé (`make depot-void`) | ✅ 28 paquets compilés sous glibc : ceux d'Alpine, les applis propres à Plume Void et la police JetBrains Mono, absente de Void |
+| Dépôt `.xbps` Plume signé (`make depot-void`) | ✅ 29 paquets compilés sous glibc : ceux d'Alpine, les applis propres à Plume Void, le portail de partage d'écran et la police JetBrains Mono, absente de Void |
 | ISO live (`make iso-void`) | ✅ 1,9 Go, bureau inclus |
 | Démarrage du live (BIOS), utilisateur `plume` avec les groupes du bureau | ✅ Testé en VM |
 | Installation automatique (`install.sh --auto`) : partitions BIOS + UEFI, copie du live, dracut, GRUB | ✅ Testé en VM (bugs trouvés et corrigés : fuseau horaire, partition BIOS non reconnue par GRUB → `sgdisk`) |
