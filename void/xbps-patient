@@ -3,8 +3,8 @@
 # changement de réseau). Seul, xbps attend sans fin la suite d'un téléchargement perdu, et il répond « tout va
 # bien » même quand il n'a pu lire aucun dépôt.
 #   xbps-patient [options de xbps-install] [paquets]
-# 1. télécharge ce qu'il faut, cinq paquets à la fois (un seul n'occupe pas toute une connexion faible ou lointaine) :
-#    rien reçu pendant 45 s, il recommence et reprend où il en était ;
+# 1. télécharge ce qu'il faut, cinq paquets à la fois (un seul n'occupe pas toute une connexion faible ou lointaine),
+#    chacun repris au milieu quand la connexion coupe ; rien reçu pendant 3 minutes, il abandonne et le dit ;
 # 2. met d'abord xbps à jour s'il le réclame (trop vieux, il refuse tout le reste) ;
 # 3. installe, sans plus avoir besoin du réseau. La sortie passe par un journal : fermer la fenêtre qui l'affiche
 #    n'arrête plus l'installation (xbps était coupé net, des paquets restaient à moitié installés).
@@ -14,9 +14,11 @@
 X=/usr/bin/xbps-install
 SILENCE=${PLUME_SILENCE:-45}   # secondes sans rien recevoir avant de recommencer
 ESSAIS=${PLUME_ESSAIS:-4}      # échecs de suite, sans rien recevoir entre les deux, avant d'abandonner
-ENSEMBLE=${PLUME_ENSEMBLE:-5}  # paquets téléchargés en même temps
+ENSEMBLE=${PLUME_ENSEMBLE:-5}  # paquets téléchargés en même temps ; chacun, muet 20 s, est redemandé là où il en était
+MUET=$((SILENCE < 20 ? SILENCE : 20))
 JOURNAL=/var/log/plume-paquets.log
 ABSENT=': (Not Found|Forbidden|Gone)$'
+PLEIN='No space left|quota exceeded|Read-only file system|Input/output error'
 
 oui=""
 for a; do
@@ -70,39 +72,32 @@ D=$(mktemp -d) || exit 1
 ERR=$D/erreurs
 : > "$D/absents"
 p="" ligne=""
-trap 'rm -rf "$D"' EXIT
+trap '[ -z "$p" ] || kill $p 2>/dev/null; rm -rf "$D"' EXIT
 trap '[ -z "$p" ] || kill $p 2>/dev/null; exit 130' INT TERM HUP
 
-# ce que les téléchargements en cours ($p) ont lu et écrit depuis leur départ (rien si le noyau ne le compte pas)
+# ce qu'un processus a lu et écrit depuis son départ (rien si le noyau ne le compte pas)
 octets() {
 	lu="" ecrit=0
-	for i in $p; do
-		while read -r nom val; do
-			case "$nom" in rchar:) lu=$((${lu:-0} + val)) ;; wchar:) ecrit=$((ecrit + val)) ;; esac
-		done 2>/dev/null < "/proc/$i/io"
-	done
+	while read -r nom val; do
+		case "$nom" in rchar:) lu=$val ;; wchar:) ecrit=$val ;; esac
+	done 2>/dev/null < "/proc/$1/io"
 }
-en_cours() { for i in $p; do ! kill -0 "$i" 2>/dev/null || return 0; done; return 1; }
 
-# surveiller les téléchargements en cours ($p) jusqu'à leur fin : arrêtés s'ils ne reçoivent plus rien, code 124
+# surveiller PROCESSUS SECONDES : jusqu'à la fin de ce téléchargement ; muet pendant ce temps, il est arrêté (code 124)
 surveiller() {
 	t=0 avant=""
-	while en_cours; do
+	while kill -0 "$1" 2>/dev/null; do
 		sleep 1
-		octets
-		avancement
+		octets "$1"
 		if [ -z "$lu" ] || [ "$lu $ecrit" != "$avant" ]; then
 			t=0 avant="$lu $ecrit"
 			[ "$ecrit" -lt 100000 ] || essai=0   # il avance : on ne compte que les échecs de suite
 		else
 			t=$((t + 1))
-			[ "$t" -lt "$SILENCE" ] || { kill $p 2>/dev/null; wait $p 2>/dev/null; p=""; return 124; }
+			[ "$t" -lt "$2" ] || { kill "$1" 2>/dev/null; wait "$1" 2>/dev/null; return 124; }
 		fi
 	done
-	c=0
-	for i in $p; do wait "$i" || c=$?; done
-	p=""
-	return $c
+	wait "$1"
 }
 
 essai=0
@@ -140,12 +135,17 @@ relire() {
 	done
 	"$X" -S "$@" <&3 3<&- 2>"$ERR" &
 	p=$!
-	surveiller
+	surveiller "$p" "$SILENCE"
+	c=$?
+	p=""
+	return $c
 }
 total=0 dit=""
-avancement() { # une seule ligne sur un écran ; ailleurs (Logithèque, journal), une par pour cent
+recu() { # octets reçus, sur ceux du plan
+	while read -r _ f; do echo "$cache/$f"; echo "$cache/$f.part"; done < "$D/plan" | xargs stat -c %s 2>/dev/null | awk '{ n += $1 } END { printf "%d", n }'
+}
+avancement() { # ($n : octets reçus) une seule ligne sur un écran ; ailleurs (Logithèque, journal), une par pour cent
 	[ "$total" -ge 1048576 ] || return 0
-	n=$(while read -r _ f; do echo "$cache/$f"; echo "$cache/$f.part"; done < "$D/plan" | xargs stat -c %s 2>/dev/null | awk '{ n += $1 } END { printf "%d", n }')
 	a="Téléchargement : $((n / 1048576)) Mo sur $((total / 1048576)) ($((n / (total / 100))) %)"
 	[ "$a" != "$dit" ] || return 0
 	dit=$a
@@ -183,32 +183,52 @@ manquants() {
 		[ -z "$m" ] || echo "${taille:-0}$m"
 	done
 }
+ouvrier() { # une part de ce qui manque (la $1) ; il insiste : c'est « telecharger » qui abandonne
+	w="" pause=0 derniere=""
+	trap '[ -z "$w" ] || kill "$w" 2>/dev/null; exit 130' INT TERM HUP
+	awk -v i="$1" -v n="$ENSEMBLE" 'NR % n == i { for (k = 2; k <= NF; k++) print $k }' "$D/manque" > "$D/part$1"
+	while liste=$(while read -r u; do [ -s "$cache/${u##*/}" ] || grep -qxF "$u" "$D/absents" || echo "$u"; done < "$D/part$1") && [ -n "$liste" ]; do
+		# shellcheck disable=SC2086
+		(cd "$cache" && exec xbps-fetch $liste) 2> "$D/dit$1" &
+		w=$!
+		! surveiller "$w" "$MUET" || return 0
+		! grep -qE "$PLEIN" "$D/dit$1" || return 1
+		grep -E "$ABSENT" "$D/dit$1" | sed -nE 's|^ERROR: xbps-fetch: failed to fetch: ([^ ]*): .*|\1|p' >> "$D/absents"
+		if [ "$liste" != "$derniere" ]; then pause=0; else pause=$((pause < 15 ? pause + 3 : 15)); fi
+		derniere=$liste
+		sleep $pause &   # (en arrière-plan : on peut l'arrêter tout de suite)
+		w=$!
+		wait "$w"
+		w=""
+	done
+}
+en_cours() { for i in $p; do ! kill -0 "$i" 2>/dev/null || return 0; done; return 1; }
 telecharger() {
 	mkdir -p "$cache" || return
 	printf '%s\n' "$plan" | awk '$4 ~ /^http/ { print $6 + 0, $1 "." $3 ".xbps" }' > "$D/plan"
 	total=$(awk '{ n += $1 } END { printf "%d", n }' "$D/plan") dit=""
-	while manquants | sort -rn > "$D/manque" && [ -s "$D/manque" ]; do
-		: > "$ERR"
-		p="" i=0
-		while [ "$i" -lt "$ENSEMBLE" ]; do
-			part=$(awk -v i="$i" -v n="$ENSEMBLE" 'NR % n == i { $1 = ""; print }' "$D/manque") i=$((i + 1))
-			[ -n "$part" ] || continue
-			# shellcheck disable=SC2086
-			(cd "$cache" && exec xbps-fetch $part) </dev/null 3<&- >/dev/null 2>>"$ERR" &
-			p="$p $!"
-		done
-		surveiller
-		code=$?
-		[ -z "$ligne" ] || { echo; ligne=""; }
-		sed -nE 's|^ERROR: xbps-fetch: failed to fetch: ([^ ]*/)?([^ ]*): (.*)|Téléchargement impossible : \2 (\3)|p' "$ERR" >&2
-		if grep -q 'No space left' "$ERR"; then echo "Plus de place sur le disque." >&2; exit 1; fi
-		# absents du serveur : ce n'est pas le réseau ; xbps-install dira ce qu'il en est
-		grep -E "$ABSENT" "$ERR" | sed -nE 's|^ERROR: xbps-fetch: failed to fetch: ([^ ]*): .*|\1|p' >> "$D/absents"
-		[ "$code" -ne 0 ] || continue
-		if [ "$code" -ne 124 ] && ! grep '^ERROR' "$ERR" | grep -qvE "$ABSENT"; then continue; fi
-		encore "$code"
+	manquants | sort -rn > "$D/manque"
+	[ -s "$D/manque" ] || return 0
+	i=0 t=0 avant=$(recu)
+	while [ "$i" -lt "$ENSEMBLE" ]; do
+		ouvrier "$i" </dev/null 3<&- >/dev/null 2>&1 &
+		p="$p $!" i=$((i + 1))
 	done
-	total=0
+	while en_cours; do
+		sleep 1
+		n=$(recu)
+		avancement
+		if [ "$n" != "$avant" ]; then avant=$n t=0 essai=0
+		else
+			t=$((t + 1))
+			[ $((t % SILENCE)) -ne 0 ] || encore 124
+		fi
+	done
+	p=""
+	[ -z "$ligne" ] || { echo; ligne=""; }
+	if grep -qsE "$PLEIN" "$D"/dit*; then echo "Plus de place sur le disque, ou disque en lecture seule." >&2; exit 1; fi
+	# ce n'est pas le réseau : xbps-install dira ce qu'il en est
+	sed 's|.*/|Téléchargement impossible, absent du serveur : |' "$D/absents" >&2
 }
 
 prevoir "$@"

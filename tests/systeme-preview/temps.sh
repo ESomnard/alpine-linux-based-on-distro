@@ -62,7 +62,10 @@ plume-temps --tour; refuse && ! pgrep -u lea > /dev/null && ok "temps fini : ses
 rm /tmp/etat-lea
 
 # --- sites pour adultes (en vrai : DNS du réseau, puis DNS qui filtre)
-dns() { su "$1" -s /bin/sh -c "timeout 6 getent ahostsv4 $2" | awk 'NR == 1 { print $1 }'; }
+dns() { # adresse d'un site, vue par ce compte (la connexion du PC qui teste peut couper : trois minutes au plus)
+	for i in $(seq 30); do a=$(su "$1" -s /bin/sh -c "timeout 6 getent ahostsv4 $2" | awk 'NR == 1 { print $1 }'); [ -z "$a" ] || break; sleep 1; done
+	echo "$a"
+}
 echo "nameserver 1.1.1.1" > /etc/resolv.conf; T=nft; F="list table inet plume-famille"
 avant=$(dns lea pornhub.com); $A temps lea 120 08:00 20:00 0 09:30 24:00 oui > /dev/null
 apres=$(dns lea pornhub.com) autre=$(dns esomnard pornhub.com) normal=$(dns lea example.com)

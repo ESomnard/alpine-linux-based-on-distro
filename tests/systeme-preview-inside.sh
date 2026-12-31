@@ -3,7 +3,7 @@
 set -eu
 PARTIE=$1
 install -Dm755 /src/void/xbps-patient /usr/lib/plume/xbps-patient
-[ "$PARTIE" = maj ] || install -m755 /src/void/xbps-patient /usr/local/bin/xbps-install   # réessaie quand le réseau coupe
+[ "$PARTIE" = maj ] || { install -m755 /src/void/xbps-patient /usr/local/bin/xbps-install; export PLUME_ESSAIS=20; }   # insiste quand le réseau coupe
 if ! command -v sway >/dev/null || ! command -v cliphist >/dev/null; then
 	xbps-install -Syu xbps >/dev/null 2>&1
 	xbps-install -Sy gcc make pkg-config wayland-devel wayland-protocols cairo-devel pango-devel libxkbcommon-devel librsvg-devel \

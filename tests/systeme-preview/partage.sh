@@ -1,5 +1,5 @@
 # page « Partage de connexion » : interrupteur, QR code, appareils (faux plume-partage ; le vrai : vm-wifi-void.sh)
-command -v zbarimg >/dev/null && command -v qrencode >/dev/null || xbps-install -Sy qrencode zbar > /dev/null 2>&1
+command -v zbarimg >/dev/null && command -v qrencode >/dev/null || xbps-install -Sy qrencode zbar > /dev/null 2>&1 || ko "paquets"
 cat > /usr/bin/plume-partage <<'P'
 #!/bin/sh
 case "${1:-}" in
