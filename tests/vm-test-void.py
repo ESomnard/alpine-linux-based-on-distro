@@ -11,6 +11,8 @@ import os
 import re
 import sys
 
+import pexpect
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vm_void import CHIFFRE, CONNEXION, PHRASE, PW, RESULTATS, UEFI, VM, die, live, step, uefi_neuf  # noqa: E402
 
@@ -68,7 +70,8 @@ ok &= vm.check("apt traduit vers xbps", "apt search micro | head -3", r"micro")
 ok &= vm.check("plume-parefeu", f"echo {PW} | sudo -S plume-parefeu", r"ACTIF")
 ok &= vm.check("Logithèque installée", "command -v plume-logitheque", r"plume-logitheque")
 ok &= vm.check("police JetBrains Mono", "fc-list | grep -c JetBrains", r"[1-9]")
-ok &= vm.check("Internet", f"echo {PW} | sudo -S xbps-install -S >/dev/null && echo net-ok", r"net-ok", 120)
+# (« xbps-install -S » répond 0 même quand il n'a rien pu lire ; xbps-patient, non)
+ok &= vm.check("Internet : dépôts lus", f"echo {PW} | sudo -S /usr/lib/plume/xbps-patient -S && echo net-ok", r"net-ok", 300, internet=True)
 if CHIFFRE:
     ok &= vm.check("racine chiffrée", "lsblk -o TYPE,MOUNTPOINT | grep crypt", r"crypt")
 # AppArmor : profils Plume chargés et vraiment appliqués
@@ -83,7 +86,7 @@ ok &= vm.check("AppArmor : pas de démarrage automatique (.bashrc)",
                "! aa-exec -p plume-mpv -- sh -c 'echo x >> ~/.bashrc' && echo persist-bloque", r"persist-bloque")
 ok &= vm.check("AppArmor : Zathura (PDF) sans Internet",
                "wget -q -O /dev/null http://repo-default.voidlinux.org/ && ! aa-exec -p plume-zathura -- wget -q -O /dev/null http://repo-default.voidlinux.org/ && echo net-bloque",
-               r"net-bloque", 120)
+               r"net-bloque", 120, internet=True)
 ok &= vm.check("Firefox démarre confiné (plume-firefox)",
                "(firefox --headless --no-remote about:blank >/dev/null 2>&1 &) ; sleep 60 ; "
                "cat /proc/$(pgrep -o -f /usr/lib/firefox/firefox)/attr/apparmor/current ; pkill -f /usr/lib/firefox/firefox",
@@ -169,7 +172,7 @@ ok &= vm.check("VPN WireGuard : ajout, connexion, déconnexion (plume-vpn)",
                f"echo {PW} | sudo -S plume-vpn ajouter /tmp/essai.conf && sudo plume-vpn connecter essai && "
                "ip -br link show essai && plume-vpn etat && sudo plume-vpn deconnecter && ! ip link show essai 2>/dev/null && echo vpn-ok",
                r"vpn-ok", 120)
-ok &= vm.check("wifi public : détection du portail (réseau normal = ok)", "plume-portail", r"Réseau : ok", 60)
+ok &= vm.check("wifi public : détection du portail (réseau normal = ok)", "plume-portail", r"Réseau : ok", 60, internet=True)
 ok &= vm.check("pare-feu : découverte des imprimantes (mDNS) ouverte",
                f"echo {PW} | sudo -S nft list chain inet filter input | grep -c 5353", r"\b2\b")
 ok &= vm.check("VS Code natif dans la Logithèque",
@@ -206,16 +209,18 @@ ok &= vm.check("compte standard : créé, peut éteindre, pas administrateur",
 vm.fichier("/tmp/connexion.py", CONNEXION)
 OUVRIR = f"echo {PW} | sudo -S python3 -I /tmp/connexion.py lea azerty12 2>&1 | tail -4"
 ok &= vm.check("contrôle parental : limites posées", f"sudo {A} temps lea 1 00:00 24:00 1 00:00 24:00 oui && plume-temps lea", r"Encore 1 min \(0 min")
-ok &= vm.check("contrôle parental : Léa peut encore se connecter", OUVRIR + "; for i in $(seq 30); do pgrep -u lea -x sway && break; sleep 1; done", r"^(?![\s\S]*Traceback)[\s\S]*success", 60)
-ok &= vm.check("contrôle parental : sites pour adultes bloqués pour Léa seulement",
-               "sleep 22; a=$(getent ahostsv4 pornhub.com | head -1) b=$(sudo -u lea getent ahostsv4 pornhub.com | head -1) c=$(sudo -u lea getent ahostsv4 example.com | head -1); "
-               "echo \"$a / $b / $c\"; [ -n \"$a\" ] && [ \"$a\" != \"$b\" ] && [ -n \"$c\" ] && echo filtre-ok", r"filtre-ok", 90)
-ok &= vm.check("contrôle parental : prévenue, puis session fermée à la fin du temps",
-               "sudo ls /run/plume-temps/lea; for i in $(seq 110); do pgrep -u lea -x sway >/dev/null || break; sleep 1; done; ! pgrep -u lea -x sway && plume-temps lea; "
+ok &= vm.check("contrôle parental : Léa peut encore se connecter, elle est prévenue",
+               OUVRIR + "; for i in $(seq 55); do sudo test -s /run/plume-temps/lea && break; sleep 1; done; pgrep -u lea -x sway && echo \"prevenue : $(sudo cat /run/plume-temps/lea) min\"",
+               r"success[\s\S]*prevenue : 1 min", 90)
+ok &= vm.check("contrôle parental : session fermée à la fin du temps",
+               "for i in $(seq 110); do pgrep -u lea -x sway >/dev/null || break; sleep 1; done; ! pgrep -u lea -x sway && plume-temps lea; "
                "for i in $(seq 20); do pgrep -f 'plume-hud --greeter' >/dev/null && break; sleep 1; done; pgrep -af 'plume-hud --greeter'",
-               r"plume-temps/lea[\s\S]*Temps d'écran fini pour aujourd'hui[\s\S]*plume-hud", 150)
+               r"Temps d'écran fini pour aujourd'hui[\s\S]*plume-hud", 150)
 ok &= vm.check("contrôle parental : connexion refusée, avec la raison", OUVRIR + "; cat /var/lib/plume/temps/lea.refus", r"error[\s\S]*Temps d'écran fini", 60)
 ok &= vm.check("contrôle parental : encore 15 minutes", "sudo plume-temps ajouter lea 15 && ! grep -q lea /var/lib/plume/temps/refuses && echo accordees", r"Encore 15 min[\s\S]*accordees")
+ok &= vm.check("contrôle parental : sites pour adultes bloqués pour Léa seulement",
+               "a=$(getent ahostsv4 pornhub.com | head -1) b=$(sudo -u lea getent ahostsv4 pornhub.com | head -1) c=$(sudo -u lea getent ahostsv4 example.com | head -1); "
+               "echo \"$a / $b / $c\"; [ -n \"$a\" ] && [ \"$a\" != \"$b\" ] && [ -n \"$c\" ] && echo filtre-ok", r"filtre-ok", 90, internet=True)
 ok &= vm.check("compte supprimé", f"sudo {A} compte-supprimer lea effacer && ! id lea 2>/dev/null && [ ! -e /home/lea ] && echo parti", r"parti")
 # capture de l'écran de connexion (cage accepte grim)
 vm.run(f"echo {PW} | sudo -S sh -c '"
@@ -235,7 +240,7 @@ ROUVRIR = ("printf {} | setsid gnome-keyring-daemon --replace --unlock --daemoni
            "-d org.freedesktop.secrets -o /org/freedesktop/secrets/collection/login -m org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Collection Locked)\"; ")
 ok &= vm.check("mot de passe changé : le trousseau ne s'ouvre plus avec l'ancien, mais avec le nouveau",
                CHANGER.format(PW, AUTRE) + "; " + ROUVRIR.format(PW) + ROUVRIR.format(AUTRE) + "timeout 10 secret-tool lookup service plume-essai; echo; "
-               + CHANGER.format(AUTRE, PW) + " && echo remis; " + ROUVRIR.format(PW),
+               + CHANGER.format(AUTRE, PW) + " && echo remis; " + ROUVRIR.format(PW) + "true",
                r"ferme : \(<true>,\)\s+ferme : \(<false>,\)\s+secret-essai[\s\S]*remis\s+ferme : \(<false>,\)", 90)
 vm.run("grim -g '0,0 64x64' /tmp/petite.png; wl-copy -t image/png < /tmp/petite.png; sleep 1; printf copie-de-texte | wl-copy; sleep 1")
 ok &= vm.check("historique du presse-papiers : textes et images", "cliphist -db-path $XDG_RUNTIME_DIR/plume-presse-papiers.db list", r"copie-de-texte[\s\S]*binary data[^\n]*png")
@@ -254,15 +259,18 @@ ok &= vm.check("clé USB éjectée, le message est en français", "udiskie-umoun
 ok &= vm.check("mpv répond aux touches de lecture, 2e écran possible",
                "[ -e /etc/mpv/scripts/mpris.so ] && command -v playerctl wl-mirror && pgrep -u $(id -u) -f 'plume-ecrans --garde' && plume-ecrans --projeter && sleep 1 && makoctl list", r"Aucun autre écran")
 # faux wifi d'hôtel : tout ce qui part vers le port 80 est renvoyé vers une page de connexion
+vm.reseau()
 vm.fichier("/tmp/hotel.py", "import http.server\nclass Page(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(302)\n"
            "        self.send_header('Location', 'http://hotel.essai/connexion')\n        self.end_headers()\nhttp.server.HTTPServer(('127.0.0.1', 8099), Page).serve_forever()\n")
 vm.run("sudo nft 'add table ip hotel; add chain ip hotel sortie { type nat hook output priority -100; }; add rule ip hotel sortie tcp dport 80 redirect to :8099'; "
        "setsid python3 -I /tmp/hotel.py >/dev/null 2>&1 & sleep 1")
 FENETRE = "swaymsg -t get_tree | jq -e '[.. | objects | select(.app_id? | strings | test(\"firefox\"; \"i\"))] | length > 0' >/dev/null"
 ok &= vm.check("wifi d'hôtel : détecté, la page de connexion s'ouvre dans Firefox ; ensuite, réseau normal",
-               f"plume-portail; for i in $(seq 60); do {FENETRE} && echo page-ouverte && break; sleep 0.5; done; pgrep -af canonical.html | head -1; "
-               "sudo nft delete table ip hotel; pkill -f /tmp/hotel.py; pkill -f /usr/lib/firefox/firefox; plume-portail",
-               r"Réseau : portail[\s\S]*page-ouverte[\s\S]*canonical\.html[\s\S]*Réseau : ok", 90)
+               # (plusieurs essais : la connexion du PC qui teste peut couper à cet instant)
+               "etat() { for i in $(seq 8); do e=$(plume-portail); [ \"$e\" = \"Réseau : $1\" ] && break; sleep 4; done; echo \"$e\"; }; "
+               f"etat portail; for i in $(seq 60); do {FENETRE} && echo page-ouverte && break; sleep 0.5; done; pgrep -af canonical.html | head -1; "
+               "sudo nft delete table ip hotel; pkill -f /tmp/hotel.py; pkill -f /usr/lib/firefox/firefox; etat ok",
+               r"Réseau : portail[\s\S]*page-ouverte[\s\S]*canonical\.html[\s\S]*Réseau : ok", 200)
 # gestes, avec un pavé tactile simulé (uinput) lu par le vrai sway
 vm.fichier("/tmp/pave.py", open("/tests/pave-tactile.py").read())
 vm.run("sudo modprobe uinput; swaymsg -q 'workspace 1; exec plume-calc'; sleep 5; swaymsg -q 'workspace 2; exec plume-notes'; sleep 5; swaymsg -q workspace 1")
@@ -321,7 +329,7 @@ ok &= vm.check("slim-firmware : firmwares allégés, mises à jour xbps toujours
                f"echo {PW} | sudo -S sh /etc/plume/slim-firmware.sh --oui >/tmp/slim.log 2>&1; "
                "b=$(du -sm /usr/lib/firmware | cut -f1); echo \"firmwares : $a Mo -> $b Mo\"; "
                f"{{ [ $b -lt $a ] || [ $b -le 2 ]; }} && [ -f /etc/xbps.d/90-plume-firmware.conf ] && echo {PW} | sudo -S xbps-install -Sun >/dev/null && echo slim-ok",
-               r"slim-ok", 900)
+               r"slim-ok", 900, internet=True)
 vm.run("tail -4 /tmp/slim.log")
 ok &= vm.check("accessibilité : Orca, voix française, clavier à l'écran",
                "command -v orca wvkbd-mobintl && grep -q '^DefaultLanguage \"fr\"' /etc/speech-dispatcher/speechd.conf && echo a11y-ok", r"a11y-ok")
@@ -345,6 +353,13 @@ if m:
     ok &= vm.check("après retour : fichiers personnels intacts (/home)", "cat ~/doc.txt ~/apres.txt", r"doc[\s\S]*apres")
     ok &= vm.check("après retour : ancien système nettoyé au prochain instantané",
                    f"echo {PW} | sudo -S plume-retour creer suivant >/dev/null && [ \"$(sudo plume-retour | grep -c ancien)\" = 0 ] && echo ancien-nettoye", r"ancien-nettoye")
+# un paquet dont l'installation dure 25 s : on éteint au milieu
+INSTALLER = ("rm -rf /tmp/lent; mkdir -p /tmp/lent/f/usr/share/lent && cd /tmp/lent && echo {0} > f/usr/share/lent/{0} && "
+             "printf '#!/bin/sh -e\\n[ \"$1\" = post ] || exit 0\\necho debut >> /var/log/{0}\\nsleep 25\\necho fin >> /var/log/{0}\\n' > f/INSTALL && chmod 755 f/INSTALL && "
+             "xbps-create -q -A noarch -n {0}-1.0_1 -s essai f && xbps-rindex -a {0}-1.0_1.noarch.xbps >/dev/null; cd; "
+             f"echo {PW} | sudo -S true; sudo setsid -f /usr/lib/plume/xbps-patient -i -R /tmp/lent -y {{0}} >/tmp/lent.log 2>&1; "
+             "for i in $(seq 40); do [ \"$(xbps-query -p state {0})\" = unpacked ] && break; sleep 0.3; done; xbps-query -p state {0}")
+ok &= vm.check("installation lente commencée, puis arrêt", INSTALLER.format("arret"), r"unpacked", 60)
 vm.fin()
 
 # ============================== démarrage UEFI ===============================
@@ -355,6 +370,16 @@ vm.phrase()
 vm.login("Test.Plume", PW)
 ok &= vm.check("démarrage UEFI", "[ -d /sys/firmware/efi/efivars ] && echo uefi-ok", r"uefi-ok")
 ok &= vm.check("UEFI : écran de connexion", "for i in $(seq 30); do pgrep -f 'plume-hud --greeter' >/dev/null && break; sleep 1; done; pgrep -af 'plume-hud --greeter'", r"plume-hud", 60)
+ok &= vm.check("arrêt pendant une installation : il a attendu qu'elle finisse", "xbps-query -p state arret; tr '\\n' ' ' < /var/log/arret", r"installed\s+debut fin\s")
+ok &= vm.check("installation lente commencée, puis courant coupé", INSTALLER.format("coupure"), r"unpacked", 60)
+vm.moniteur("quit")
+vm.p.expect(pexpect.EOF, timeout=30)
+vm = VM(f"-no-reboot {UEFI} -drive file={DISK},if=virtio,cache=unsafe -nic user,model=virtio-net-pci")
+vm.phrase()
+vm.login("Test.Plume", PW)
+ok &= vm.check("courant coupé pendant une installation : Plume la finit au démarrage",
+               "for i in $(seq 150); do [ \"$(xbps-query -p state coupure)\" = installed ] && break; sleep 1; done; xbps-query -p state coupure; tr '\\n' ' ' < /var/log/coupure",
+               r"installed\s+debut debut fin\s", 200)
 step("SUCCES : tous les tests sont passés" if ok else "ECHEC : au moins un test a échoué")
 vm.fin()
 sys.exit(0 if ok else 1)

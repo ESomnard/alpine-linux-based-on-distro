@@ -63,6 +63,14 @@ bool pm_xbps(void)
 }
 
 const char *pm_distro(void) { return pm_xbps() ? "Void" : "Alpine"; }
+const char *pm_DISTRO(void) { return pm_xbps() ? "VOID" : "ALPINE"; }
+
+/* xbps-install ; avec Plume, une version qui ne se fige pas quand la connexion coupe (paquet plume-outils) */
+static char *xbps_install(void)
+{
+	static char *const p = "/usr/lib/plume/xbps-patient";
+	return access(p, X_OK) == 0 ? p : "xbps-install";
+}
 
 /* « nom-1.2.3-r0 » (apk) ou « nom-1.2.3_1 » (xbps) -> nom + version */
 static void split_nv(const char *nv, char *name, size_t ncap, char *ver, size_t vcap)
@@ -657,6 +665,10 @@ static void job_done(struct proc *p, int status)
 		case J_APK_UPGRADE: set_toast(false, "Système à jour"); A.updates_checked = false; break;
 		case J_FP_UPDATE: set_toast(false, "Applis Flathub à jour"); break;
 		}
+	} else if (j.kind == J_APK_UPDATE && status == 3) { /* xbps-patient : une partie des dépôts seulement */
+		set_toast(true, "Un dépôt ne répond pas : liste incomplète");
+		load_index();
+		list_updates();
 	} else {
 		/* dernière ligne non vide de la sortie, pour comprendre l'erreur */
 		char last[160] = "";
@@ -680,18 +692,20 @@ static void start_job(struct job *j)
 	bool x = pm_xbps();
 	switch (j->kind) {
 	case J_APK_ADD:
-		if (x) { cmd[n++] = "xbps-install"; cmd[n++] = "-y"; cmd[n++] = j->arg; break; }
+		if (x) { cmd[n++] = xbps_install(); cmd[n++] = "-Sy"; cmd[n++] = j->arg; break; }
 		cmd[n++] = "apk"; cmd[n++] = "add"; cmd[n++] = j->arg; break;
 	case J_APK_DEL:
 		if (x) { cmd[n++] = "xbps-remove"; cmd[n++] = "-Ry"; cmd[n++] = j->arg; break; }
 		cmd[n++] = "apk"; cmd[n++] = "del"; cmd[n++] = j->arg; break;
 	case J_ENABLE_FLATPAK:
-		cmd[n++] = x ? "xbps-install" : "apk"; cmd[n++] = x ? "-y" : "add"; cmd[n++] = "flatpak"; break;
+		cmd[n++] = x ? xbps_install() : "apk"; cmd[n++] = x ? "-Sy" : "add"; cmd[n++] = "flatpak"; break;
 	case J_APK_UPDATE:
-		if (x) { cmd[n++] = "xbps-install"; cmd[n++] = "-S"; break; }
+		if (x) { cmd[n++] = xbps_install(); cmd[n++] = "-S"; break; }
 		cmd[n++] = "apk"; cmd[n++] = "update"; break;
 	case J_APK_UPGRADE:
-		if (x) { cmd[n++] = "xbps-install"; cmd[n++] = "-Syu"; break; }
+		/* Plume Void : comme la fenêtre « Mises à jour » (instantané du système avant, pour pouvoir revenir) */
+		if (x && access("/usr/bin/plume-maj", X_OK) == 0) { cmd[n++] = "plume-maj"; cmd[n++] = "-y"; break; }
+		if (x) { cmd[n++] = xbps_install(); cmd[n++] = "-Syu"; break; }
 		cmd[n++] = "apk"; cmd[n++] = "upgrade"; cmd[n++] = "-U"; break;
 	case J_FP_INSTALL:
 		cmd[n++] = "flatpak"; cmd[n++] = "install"; cmd[n++] = "--user"; cmd[n++] = "-y";

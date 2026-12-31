@@ -50,7 +50,7 @@ collecter() {
 		cat /etc/plume/version 2>/dev/null || true
 		xbps-query -p pkgver plume-bureau 2>/dev/null || echo "plume-bureau : ?"
 		xbps-query -l 2>/dev/null | awk '$2 ~ /^plume-/ {print "  " $2}'
-		echo "Paquets installés : $(xbps-query -l 2>/dev/null | wc -l)"
+		echo "Paquets installés : $(xbps-query -l 2>/dev/null | wc -l), installation inachevée : $(xbps-query -l 2>/dev/null | awk '$1 != "ii" { print $2 }' | tr '\n' ' ')"
 		[ -f /etc/default/live.conf ] && echo "Session : LIVE (clé USB)" || echo "Session : installée"
 		bloc "Système" uname -a
 		bloc "Démarrage (UEFI ou BIOS)" sh -c '[ -d /sys/firmware/efi ] && echo UEFI || echo BIOS; cat /proc/cmdline | sed -E "s/(cryptdevice|rd.luks.uuid)=[^ ]*/\1=(masqué)/g"'
@@ -72,6 +72,7 @@ collecter() {
 		bloc "Bluetooth" sh -c 'rfkill list; bluetoothctl show 2>/dev/null | grep -E "Powered|Discoverable|Pairable"'
 		bloc "Heure" sh -c 'plume-heure; chronyc tracking 2>/dev/null | head -4'
 		bloc "Services actifs" sh -c 'ls /var/service/'
+		bloc "Dernières installations" tail -n 60 /var/log/plume-paquets.log
 		bloc "Batterie" sh -c 'for b in /sys/class/power_supply/BAT*; do [ -d "$b" ] && echo "$(basename $b) : $(cat $b/capacity 2>/dev/null) % — $(cat $b/status 2>/dev/null)"; done; true'
 		bloc "Flatpak" sh -c 'flatpak remotes 2>&1; flatpak list --app --columns=application,version 2>&1 | head -60'
 		bloc "Erreurs de la session (sway)" sh -c 'f=$(ls -t /tmp/sway*.log "$HOME"/.local/state/sway*.log 2>/dev/null | head -1); [ -n "$f" ] && grep -iE "error|fail|warn" "$f" | tail -60 || echo "(pas de journal sway)"'

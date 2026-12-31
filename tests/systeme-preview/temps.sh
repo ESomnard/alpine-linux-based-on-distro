@@ -41,6 +41,15 @@ t "2027-01-02 09:29"; est "samedi 9 h 29" "Pas avant 9 h 30 (0 min aujourd'hui).
 t "2027-01-02 23:50"; plume-temps ajouter lea 30 > /dev/null; t "2027-01-03 00:10"; est "dimanche 0 h 10, prolongé" "Encore 20 min (0 min aujourd'hui)."
 t "2027-01-04 09:00"; use 9000; [ "$(plume-temps ajouter lea 15)" = "Encore 15 min (2 h 30 aujourd'hui)." ] && ok "+ 15 min après un dépassement : 15 min" || ko "+ 15 min après un dépassement"
 
+# --- prévenue, dans sa session à elle, par un service qui n'a ni langue ni écran (comme sous runit)
+mkdir -pm700 /tmp/rt-lea && chown lea /tmp/rt-lea; printf 'exec mako\n' > /tmp/sway-lea.conf
+su lea -s /bin/sh -c 'export XDG_RUNTIME_DIR=/tmp/rt-lea WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1; dbus-run-session sway -c /tmp/sway-lea.conf > /dev/null 2>&1 &'
+att 10 pgrep -u lea -x mako; sleep 1; use 6960; echo active > /tmp/etat-lea
+env -i PATH="$PATH" PLUME_TEMPS_MAINTENANT="$PLUME_TEMPS_MAINTENANT" plume-temps --tour
+su lea -s /bin/sh -c "env $(tr '\0' '\n' < "/proc/$(pgrep -u lea -x sway)/environ" | grep ^DBUS_SESSION) makoctl list" > /tmp/r 2>&1
+grep -q "Encore [1-5] min" /tmp/r && [ "$(cat /run/plume-temps/lea)" = 5 ] && ok "prévenue : $(grep -o 'Encore.*' /tmp/r)" || { ko "pas prévenue"; cat /tmp/r; }
+pkill -KILL -u lea; rm -f /tmp/etat-lea
+
 # --- ce qui compte : session ouverte et déverrouillée ; à la fin elle se ferme
 use 0; echo active > /tmp/etat-lea; plume-temps --tour; sleep 3; plume-temps --tour; u=$(cut -d' ' -f2 $E/lea.jour)
 [ "$u" -ge 2 ] && [ "$u" -le 8 ] && ok "session ouverte : $u s comptées" || ko "session ouverte : $u s comptées"

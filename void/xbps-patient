@@ -1,0 +1,202 @@
+#!/bin/sh
+# Plume (Void) — xbps-install qui supporte une connexion qui coupe sans prévenir (wifi faible, retour de veille,
+# changement de réseau). Seul, xbps attend sans fin la suite d'un téléchargement perdu, et il répond « tout va
+# bien » même quand il n'a pu lire aucun dépôt.
+#   xbps-patient [options de xbps-install] [paquets]
+# 1. télécharge ce qu'il faut, sous surveillance : rien reçu pendant 45 s, il recommence et reprend où il en était ;
+# 2. met d'abord xbps à jour s'il le réclame (trop vieux, il refuse tout le reste) ;
+# 3. installe, sans plus avoir besoin du réseau. La sortie passe par un journal : fermer la fenêtre qui l'affiche
+#    n'arrête plus l'installation (xbps était coupé net, des paquets restaient à moitié installés).
+# Sans -y, dans un terminal : c'est xbps-install tel quel (il attend une réponse, pas le réseau).
+# Code 3 avec -S seul : une partie des dépôts ne répond pas (les autres sont lus).
+# Livré dans /usr/lib/plume (paquet plume-outils) ; sert aussi à construire Plume, à la place de xbps-install.
+X=/usr/bin/xbps-install
+SILENCE=${PLUME_SILENCE:-45}   # secondes sans rien recevoir avant de recommencer
+ESSAIS=${PLUME_ESSAIS:-4}      # échecs de suite, sans rien recevoir entre les deux, avant d'abandonner
+JOURNAL=/var/log/plume-paquets.log
+ABSENT=': (Not Found|Forbidden|Gone)$'
+
+oui=""
+for a; do
+	case "$a" in
+	--dry-run | --download-only | --memory-sync | --help | --version) exec "$X" "$@" ;;
+	--yes) oui=1 ;;
+	--*) ;;
+	-*[nDMhV]*) exec "$X" "$@" ;;
+	-*y*) oui=1 ;;
+	esac
+done
+
+# lire : relire la liste des paquets (-S) ; faire : il y a ensuite quelque chose à installer.
+# -S est retiré de « $@ » : c'est une étape à part.
+lire="" faire="" attend="" ailleurs="" racine="" cache="" n=$#
+while [ "$n" -gt 0 ]; do
+	a=$1 n=$((n - 1))
+	shift
+	case "$attend" in
+	racine) racine=$a attend="" ;;
+	cache) cache=$a attend="" ;;
+	valeur) attend="" ;;
+	*)
+		case "$a" in
+		--sync) lire=1; continue ;;
+		--update) faire=1 ;;
+		--rootdir) attend=racine ailleurs=1 ;;
+		--rootdir=*) racine=${a#*=} ailleurs=1 ;;
+		--cachedir) attend=cache ;;
+		--cachedir=*) cache=${a#*=} ;;
+		--repository | --config) attend=valeur ailleurs=1 ;;
+		--repository=* | --config=*) ailleurs=1 ;;
+		--*) ;;
+		-*)
+			case "$a" in *u*) faire=1 ;; esac
+			case "$a" in *r) attend=racine ailleurs=1 ;; *c) attend=cache ;; *[RC]) attend=valeur ailleurs=1 ;; esac
+			case "$a" in *S*)
+				lire=1 a=$(printf '%s' "$a" | tr -d S)
+				[ "$a" != - ] || continue ;;
+			esac ;;
+		*) faire=1 ;;
+		esac ;;
+	esac
+	set -- "$@" "$a"
+done
+[ -z "$faire" ] || [ -n "$oui" ] || [ ! -t 0 ] || exec "$X" ${lire:+-S} "$@"
+case "$cache" in /*) ;; *) cache=${racine%/}/${cache:-var/cache/xbps} ;; esac
+
+exec 3<&0   # « yes | xbps-patient » : une commande en arrière-plan perdrait son entrée
+ERR=$(mktemp) || exit 1
+p=""
+trap 'rm -f "$ERR"' EXIT
+trap '[ -z "$p" ] || kill "$p" 2>/dev/null; exit 130' INT TERM HUP
+
+# ce que le processus a lu et écrit depuis son départ (rien si le noyau ne le compte pas)
+octets() {
+	lu="" ecrit=0
+	while read -r nom val; do
+		case "$nom" in rchar:) lu=$val ;; wchar:) ecrit=$val ;; esac
+	done 2>/dev/null < "/proc/$1/io"
+}
+
+# surveiller COMMANDE… (téléchargement seulement) : arrêtée si elle ne reçoit plus rien, code 124
+surveiller() {
+	"$@" <&3 3<&- 2>"$ERR" &
+	p=$! t=0 avant=""
+	while kill -0 "$p" 2>/dev/null; do
+		sleep 1
+		octets "$p"
+		if [ -z "$lu" ] || [ "$lu $ecrit" != "$avant" ]; then
+			t=0 avant="$lu $ecrit"
+			[ "$ecrit" -lt 100000 ] || essai=0   # il avance : on ne compte que les échecs de suite
+		else
+			t=$((t + 1))
+			[ "$t" -lt "$SILENCE" ] || { kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; p=""; return 124; }
+		fi
+	done
+	wait "$p"
+	c=$?
+	p=""
+	return $c
+}
+
+essai=0
+encore() { # après un échec du réseau ($1 : code de surveiller) : on recommence, ou on abandonne
+	essai=$((essai + 1))
+	if [ "$essai" -ge "$ESSAIS" ]; then
+		echo "Connexion internet absente ou trop faible : réessaie plus tard (ce qui est déjà téléchargé est gardé)." >&2
+		exit 1
+	fi
+	echo "Connexion coupée : nouvel essai ($essai)…" >&2
+	[ "$1" = 124 ] || sleep $((essai < 6 ? essai * 5 : 30))
+}
+
+# étape 1a : la liste des paquets de chaque dépôt (mêmes options, sans les paquets)
+relire() {
+	n=$# attend=""
+	while [ "$n" -gt 0 ]; do
+		a=$1 n=$((n - 1))
+		shift
+		if [ -n "$attend" ]; then
+			attend=""
+		else
+			case "$a" in
+			--ignore-conf-repos | --rootdir=* | --cachedir=* | --repository=* | --config=*) ;;
+			--rootdir | --cachedir | --repository | --config) attend=1 ;;
+			--*) continue ;;
+			-*)
+				a=-$(printf '%s' "$a" | tr -cd 'iRrCc')
+				case "$a" in -) continue ;; *[RrCc]) attend=1 ;; esac ;;
+			*) continue ;;
+			esac
+		fi
+		set -- "$@" "$a"
+	done
+	surveiller "$X" -S "$@"
+}
+partie=""
+while [ -n "$lire" ]; do
+	relire "$@"
+	code=$?
+	rates=$(grep -c '\[reposync\]' "$ERR")
+	sed -E "s|^ERROR: \[reposync\] failed to fetch file .([^']*)/[^/']*': (.*)|Dépôt injoignable : \1 (\2)|" "$ERR" >&2
+	if [ "$code" -ne 124 ]; then
+		if [ "$rates" -eq 0 ]; then [ "$code" -eq 0 ] || exit "$code"; break; fi
+		# un serveur dit « absent », ou d'autres dépôts sont lus : le réseau marche, on continue avec ceux-là
+		if grep '\[reposync\]' "$ERR" | grep -qE "$ABSENT"; then partie=1; break; fi
+		if [ -z "$ailleurs" ] && [ "$rates" -lt "$(xbps-query -L 2>/dev/null | grep -c .)" ]; then partie=1; break; fi
+	fi
+	encore "$code"
+done
+if [ -z "$faire" ]; then
+	[ -z "$partie" ] || exit 3
+	exit 0
+fi
+
+# étape 1b : les fichiers à télécharger, un par ligne (paquet et signature), sans ceux qui sont déjà là
+plan=""
+prevoir() { plan=$("$X" -n "$@" 2>/dev/null </dev/null); }
+manquants() {
+	printf '%s\n' "$plan" | while read -r nv quoi arch depot reste; do
+		case "$quoi $depot" in "install http"* | "update http"* | "reinstall http"*) ;; *) continue ;; esac
+		for f in "$nv.$arch.xbps" "$nv.$arch.xbps.sig2"; do
+			[ -s "$cache/$f" ] || echo "$depot/$f"
+		done
+	done
+}
+telecharger() {
+	mkdir -p "$cache" || return
+	while liste=$(manquants) && [ -n "$liste" ]; do
+		# shellcheck disable=SC2016,SC2086
+		surveiller sh -c 'cd "$0" && exec xbps-fetch "$@"' "$cache" $liste
+		code=$?
+		sed -E 's|^ERROR: xbps-fetch: failed to fetch: ([^ ]*/)?([^ ]*): (.*)|Téléchargement impossible : \2 (\3)|' "$ERR" >&2
+		[ "$code" -ne 0 ] || break
+		# absent du serveur : ce n'est pas le réseau ; xbps-install dira ce qu'il en est
+		if [ "$code" -ne 124 ] && grep -qE "$ABSENT" "$ERR"; then break; fi
+		encore "$code"
+	done
+}
+
+prevoir "$@"
+code=$?
+if [ "$code" -eq 16 ] && [ -z "$ailleurs" ]; then   # EBUSY : xbps trop vieux
+	"$0" -uy xbps || exit
+	prevoir "$@"
+	code=$?
+fi
+installer() {
+	[ "$(stat -c %s "$JOURNAL" 2>/dev/null || echo 0)" -lt 500000 ] || mv -f "$JOURNAL" "$JOURNAL.1"
+	{
+		echo "=== $(date '+%F %T')  xbps-install $*" >> "$JOURNAL"
+		"$X" "$@" <&3 3<&- 2>&1
+		echo $? > "$ERR"
+	} | tee -pa "$JOURNAL"
+	return "$(cat "$ERR")"
+}
+for tour in 1 2; do
+	[ "$code" -ne 0 ] || telecharger
+	trap '' HUP
+	installer "$@" && exit 0
+	c=$?
+	# un paquet repris au milieu peut être abîmé : xbps l'a enlevé, on le redemande une fois
+	[ "$code" -eq 0 ] && [ "$tour" = 1 ] && [ -n "$(manquants)" ] || exit "$c"
+done

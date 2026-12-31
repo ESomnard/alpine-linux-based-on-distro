@@ -199,6 +199,8 @@ struct app {
 	struct job jobs[MAX_JOBS];
 	int njobs;
 	bool job_running;
+	bool fermee;             /* fenêtre fermée pendant une tâche : cachée, elle quitte à la fin */
+	double fermee_t;
 	struct job current;
 	char job_line[200];
 	double job_progress;     /* 0..1, ou -1 si inconnu */
@@ -215,6 +217,7 @@ double now_s(void);
 void request_redraw(void);
 void set_toast(bool err, const char *fmt, ...);
 void spawn_detached(const char *cmdline);
+void fermer(void);
 
 /* proc.c */
 struct proc *proc_run(char *const argv[], const char *stdin_data, proc_done_fn done, int tag, bool is_job);
@@ -244,7 +247,8 @@ void install_item(const struct item *it, int source);
 void remove_item(const struct item *it, int source);
 bool item_has_apk(const struct item *it, const char **name);
 bool pm_xbps(void);          /* Plume Void (xbps) plutôt qu'Alpine (apk) */
-const char *pm_distro(void); /* « Void » ou « Alpine » */
+const char *pm_distro(void);
+const char *pm_DISTRO(void); /* « Void » ou « Alpine » */
 bool item_has_flatpak(const struct item *it, const char **id);
 bool item_installed(const struct item *it, int source);
 void item_title(const struct item *it, char *name, size_t ncap, char *summary, size_t scap);

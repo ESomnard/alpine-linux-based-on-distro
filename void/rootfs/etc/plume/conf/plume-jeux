@@ -49,10 +49,10 @@ pc() {
 	[ -n "$U" ] || { echo "Lance avec sudo depuis ton compte (pas en root directement)." >&2; exit 1; }
 	echo "==> Pilotes graphiques et outils de jeu"
 	# Steam et les bibliothèques 32 bits sont dans les dépôts nonfree et multilib
-	xbps-install -Sy void-repo-nonfree void-repo-multilib void-repo-multilib-nonfree
-	xbps-install -Sy
+	/usr/lib/plume/xbps-patient -Sy void-repo-nonfree void-repo-multilib void-repo-multilib-nonfree
+	/usr/lib/plume/xbps-patient -Sy
 	# shellcheck disable=SC2086
-	xbps-install -y $PC
+	/usr/lib/plume/xbps-patient -y $PC
 	# GameMode : réglages du processeur pour les membres du groupe gamemode
 	grep -q '^gamemode:' /etc/group && usermod -aG gamemode "$U" || true
 

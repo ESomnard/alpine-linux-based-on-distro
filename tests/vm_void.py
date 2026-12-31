@@ -33,7 +33,8 @@ def dire(m):
 r = dire({"type": "create_session", "username": sys.argv[1]})
 while r["type"] == "auth_message":
     r = dire({"type": "post_auth_message_response", "response": sys.argv[2] if r["auth_message_type"] == "secret" else None})
-assert r["type"] == "success", r
+if r["type"] != "success":
+    dire({"type": "cancel_session"}); sys.exit(1)   # comme l'écran de connexion : greetd garderait la demande
 dire({"type": "start_session", "cmd": ["env", "PLUME_SESSION=1", "XDG_SESSION_TYPE=wayland", "WLR_RENDERER=pixman", "dbus-run-session", "sway"], "env": []})
 subprocess.run(["pkill", "-x", "cage"])   # greetd ouvre la session quand l'écran de connexion se ferme
 """
@@ -56,6 +57,7 @@ def live(args):
     vm.login("root", "voidlinux")
     if DEPOT:
         vm.run("mkdir -p /tmp/depot && mount -o ro LABEL=DEPOT /tmp/depot && cp /tmp/depot/plume/*.sh /etc/plume/ && cp -r /tmp/depot/udisks2 /etc/; "
+               "install -Dm755 /tmp/depot/xbps-patient /usr/lib/plume/xbps-patient; mkdir -p /etc/runit/shutdown.d; install -m644 /tmp/depot/shutdown.d/* /etc/runit/shutdown.d/; "
                "for f in /tmp/depot/plume/conf/plume-*; do [ -e /usr/bin/${f##*/} ] && install -m755 $f /usr/bin/; done; umount /tmp/depot")
         step("Scripts du dépôt à la place de ceux de l'ISO")
     return vm
@@ -94,9 +96,19 @@ class VM:
         out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", self.p.before)  # sans les couleurs
         return code, out
 
-    def check(self, what, cmd, pattern=None, timeout=300):
-        code, out = self.run(cmd, timeout)
-        ok = code == 0 and (pattern is None or re.search(pattern, out) is not None)
+    def reseau(self):
+        """attend qu'Internet réponde : la connexion du PC qui teste peut couper (8 minutes au plus)"""
+        self.run("for i in $(seq 50); do wget -q -T 5 -t 1 -O /dev/null http://repo-default.voidlinux.org/ && break; sleep 5; done", 700)
+
+    def check(self, what, cmd, pattern=None, timeout=300, internet=False):
+        """internet : la commande en a besoin ; trois essais au plus, chacun quand la connexion répond"""
+        for _ in range(3 if internet else 1):
+            if internet:
+                self.reseau()
+            code, out = self.run(cmd, timeout)
+            ok = code == 0 and (pattern is None or re.search(pattern, out) is not None)
+            if ok:
+                break
         step(f"{'OK' if ok else 'ECHEC'} : {what}")
         return ok
 

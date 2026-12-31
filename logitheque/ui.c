@@ -367,7 +367,7 @@ static void card(cairo_t *cr, struct rect r, int ci)
 	para(cr, 12, C_MUTED, tx, r.y + 38, tw, 2, e->summary);
 	double ty = r.y + r.h - 18, x = tx;
 	if (item_has_apk(&it, NULL))
-		x += tag(cr, x, ty, "ALPINE", C_LINE) + 6;
+		x += tag(cr, x, ty, pm_DISTRO(), C_LINE) + 6;
 	if (item_has_flatpak(&it, NULL))
 		x += tag(cr, x, ty, "FLATHUB", C_PURP) + 6;
 	if (job_pending_for(e->apk) || job_pending_for(e->flatpak))
@@ -542,9 +542,10 @@ static double view_search(cairo_t *cr, double x, double y, double w)
 		y += section(cr, x, y, w, "APPLICATIONS", NULL);
 		y += grid(cr, x, y, w, idx, n) + 26;
 	}
-	char right[64];
+	char right[64], titre[32];
 	snprintf(right, sizeof right, "%d résultat%s", A.napk_results, A.napk_results > 1 ? "s" : "");
-	y += section(cr, x, y, w, "PAQUETS ALPINE", A.index_ready ? right : "chargement…");
+	snprintf(titre, sizeof titre, "PAQUETS %s", pm_DISTRO());
+	y += section(cr, x, y, w, titre, A.index_ready ? right : "chargement…");
 	if (A.index_ready && !A.napk_results) {
 		txt(cr, 12, PANGO_WEIGHT_NORMAL, 0, C_MUTED, 1, x, y + 8, 0, 0, "Aucun autre paquet");
 		y += 30;
@@ -771,7 +772,9 @@ static double view_installed(cairo_t *cr, double x, double y, double w)
 	/* paquets Alpine demandés explicitement (world), hors catalogue */
 	y += 16;
 	snprintf(right, sizeof right, "%d paquets installés au total", A.ninstalled);
-	y += section(cr, x, y, w, "AUTRES PAQUETS ALPINE", right);
+	char titre[40];
+	snprintf(titre, sizeof titre, "AUTRES PAQUETS %s", pm_DISTRO());
+	y += section(cr, x, y, w, titre, right);
 	for (int i = 0; i < A.nworld; i++) {
 		const char *pn = A.world[i];
 		bool dup = false;
@@ -828,7 +831,7 @@ static double view_updates(cairo_t *cr, double x, double y, double w)
 			char v[120];
 			snprintf(v, sizeof v, "%s%s%s", u->from, u->from[0] ? "  →  " : "", u->to);
 			txt(cr, 12, PANGO_WEIGHT_NORMAL, 0, C_MUTED, 1, x + w * 0.48, y + 13, 0, w * 0.4, v);
-			tag(cr, x + w - 80, y + 13, u->kind == K_FLATPAK ? "FLATHUB" : "ALPINE", u->kind == K_FLATPAK ? C_PURP : C_LINE);
+			tag(cr, x + w - 80, y + 13, u->kind == K_FLATPAK ? "FLATHUB" : pm_DISTRO(), u->kind == K_FLATPAK ? C_PURP : C_LINE);
 		}
 		y += 28;
 	}
@@ -1083,7 +1086,7 @@ void ui_click(double x, double y)
 {
 	switch (pf_clic(x, y)) {
 	case 0: break;
-	case 1: A.running = false; return;
+	case 1: fermer(); return;
 	default: return;
 	}
 	for (int i = A.nhits - 1; i >= 0; i--) {

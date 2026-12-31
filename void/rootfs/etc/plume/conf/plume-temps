@@ -63,8 +63,9 @@ dire() { # COMPTE : une phrase
 dans_sa_session() { # COMPTE commande… : avec le bus et l'écran de sa session
 	qui=$1 p=$(pgrep -u "$1" -x sway | head -1); shift
 	[ -n "$p" ] || return 1
-	env_s=$(tr '\0' '\n' < "/proc/$p/environ" | grep -E '^(DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=')
-	runuser -u "$qui" -- env $env_s SWAYSOCK="$(ls "$(echo "$env_s" | sed -n 's/^XDG_RUNTIME_DIR=//p')"/sway-ipc.*."$p".sock 2>/dev/null | head -1)" "$@" >/dev/null 2>&1
+	# (un service n'a pas de langue : notify-send refuserait les accents)
+	env_s=$(tr '\0' '\n' < "/proc/$p/environ" | grep -E '^(DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|LANG)=')
+	runuser -u "$qui" -- env LANG=C.UTF-8 $env_s SWAYSOCK="$(ls "$(echo "$env_s" | sed -n 's/^XDG_RUNTIME_DIR=//p')"/sway-ipc.*."$p".sock 2>/dev/null | head -1)" "$@" >/dev/null 2>&1
 }
 prevenir() {
 	dans_sa_session "$1" notify-send -u critical -a "Temps d'écran" -i plume-comptes -h string:x-canonical-private-synchronous:plume-temps "$2" "$3"

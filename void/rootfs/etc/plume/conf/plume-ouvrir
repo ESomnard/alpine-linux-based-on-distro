@@ -47,7 +47,7 @@ windows() {
 		--button "Annuler:1" --button "Installer Bottles:2" --button "Ouvrir la Logithèque:0"
 	case $? in
 	0) exec plume-logitheque ;;
-	2) terminal "Installer Bottles" 'command -v flatpak >/dev/null || sudo xbps-install -Sy flatpak
+	2) terminal "Installer Bottles" 'command -v flatpak >/dev/null || sudo /usr/lib/plume/xbps-patient -Sy flatpak
 		flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo &&
 		flatpak install --user flathub com.usebottles.bottles && echo "Bottles est prêt : double-clique à nouveau ton programme."' "$F" ;;
 	esac
@@ -72,6 +72,6 @@ case "$(printf '%s' "$N" | tr 'A-Z' 'a-z')" in
 *.exe | *.msi | *.bat) windows ;;
 *.deb) paquet "Debian et Ubuntu" "${N%%_*}" ;;
 *.rpm) paquet "Fedora" "$(printf '%s' "$N" | sed -E 's/-[0-9].*//')" ;;
-*.flatpakref) terminal "Installer une application" 'command -v flatpak >/dev/null || sudo xbps-install -Sy flatpak; flatpak install --user "$1"' "$F" ;;
+*.flatpakref) terminal "Installer une application" 'command -v flatpak >/dev/null || sudo /usr/lib/plume/xbps-patient -Sy flatpak; flatpak install --user "$1"' "$F" ;;
 *) exec xdg-open "$F" ;;
 esac

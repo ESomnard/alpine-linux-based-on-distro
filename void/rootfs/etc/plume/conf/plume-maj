@@ -12,6 +12,8 @@
 set -u
 
 ETAT=/var/lib/plume/maj-dispo
+# xbps-install, mais qui supporte une connexion qui coupe et une fenêtre fermée en pleine installation
+X=/usr/lib/plume/xbps-patient
 
 # « nom-2.0_1 update x86_64 dépôt … » (après xbps-install -S)
 lister() { xbps-install -un 2>/dev/null | awk '$2 == "update" {print $1}'; }
@@ -23,7 +25,7 @@ if [ "${1:-}" = --verifier ]; then
 	# un dépôt injoignable n'empêche pas de compter avec les autres.
 	# </dev/null : si la clé d'un dépôt est inconnue (clé changée, ISO construite ailleurs), xbps
 	# demanderait « importer cette clé ? » et attendrait une réponse pour toujours ; là il échoue.
-	xbps-install -S </dev/null >/dev/null 2>&1 || true
+	"$X" -S </dev/null >/dev/null 2>&1 || true
 	n=$(compter)
 	printf '%s\n' "${n:-0}" > "$ETAT.tmp" && chmod 644 "$ETAT.tmp" && mv "$ETAT.tmp" "$ETAT"
 	rm -f /var/lib/plume/version-dispo
@@ -89,9 +91,8 @@ fi
 titre "Mises à jour de Plume"
 echo "Lecture des dépôts Void…"
 # </dev/null : une question cachée par >/dev/null figerait l'écran (clé de dépôt inconnue)
-if ! $SUDO xbps-install -S </dev/null >/dev/null 2>&1; then
-	printf '%sUn ou plusieurs dépôts sont injoignables ou ont une clé inconnue (connexion internet ?) : on continue avec les autres.%s\n' "$J" "$N"
-fi
+RATE=""
+$SUDO "$X" -S </dev/null >/dev/null || RATE=1
 
 LISTE=$(lister)
 NB=$(printf '%s' "$LISTE" | grep -c .)
@@ -102,6 +103,10 @@ fi
 NBF=$(printf '%s' "$FLAT" | grep -c .)
 
 if [ "$NB" -eq 0 ] && [ "$NBF" -eq 0 ]; then
+	if [ -n "$RATE" ]; then
+		printf '%sRien de nouveau dans la dernière liste reçue, mais elle n'"'"'a pas pu être relue en entier : réessaie plus tard.%s\n' "$J" "$N"
+		fin 1
+	fi
 	printf '%s✔ Tout est à jour.%s\n' "$V" "$N"
 	$SUDO -n /usr/bin/plume-maj --verifier 2>/dev/null || true
 	fin 0
@@ -134,11 +139,7 @@ if [ "$NB" -gt 0 ]; then
 	if [ "$(findmnt -no FSTYPE / 2>/dev/null)" = btrfs ] && command -v plume-retour >/dev/null; then
 		$SUDO plume-retour --auto "avant la mise à jour de $NB paquet(s)" || true
 	fi
-	# xbps se met d'abord à jour lui-même s'il le faut (sinon il refuse le reste)
-	if printf '%s\n' "$LISTE" | grep -q '^xbps-[0-9]'; then
-		$SUDO xbps-install -uy xbps || OK=0
-	fi
-	$SUDO xbps-install -uy || OK=0
+	$SUDO "$X" -uy || OK=0   # (xbps lui-même d'abord, s'il le faut)
 fi
 if [ "$NBF" -gt 0 ]; then
 	titre "Mise à jour des applis Flathub"
@@ -149,8 +150,6 @@ $SUDO -n /usr/bin/plume-maj --verifier 2>/dev/null || $SUDO /usr/bin/plume-maj -
 if [ "$OK" = 1 ]; then
 	printf '\n%s✔ Mises à jour terminées.%s\n' "$V" "$N"
 	[ "$(findmnt -no FSTYPE / 2>/dev/null)" = btrfs ] && printf 'En cas de souci : sudo plume-retour (revenir à l'"'"'état d'"'"'avant).\n'
-else
-	printf '\n%s✖ Une partie des mises à jour a échoué (voir ci-dessus).%s\n' "$R" "$N"
 fi
 # nouveau noyau installé (le plus récent de /lib/modules n'est pas celui en cours)
 DERNIER=$(ls /lib/modules 2>/dev/null | sort -V | tail -1)
@@ -158,5 +157,9 @@ if [ -n "$DERNIER" ] && [ "$DERNIER" != "$(uname -r)" ]; then
 	printf '%s⟳ Nouveau noyau installé : redémarre pour l'"'"'utiliser.%s\n' "$J" "$N"
 	command -v notify-send >/dev/null && notify-send -a Plume "Mises à jour" "Nouveau noyau : redémarre pour l'utiliser." 2>/dev/null
 fi
+if [ "$OK" != 1 ]; then
+	printf '\n%s✖ Une partie des mises à jour a échoué (voir ci-dessus).%s\n' "$R" "$N"
+	fin 1
+fi
 command -v fwupdmgr >/dev/null && printf 'Firmwares du PC (BIOS, SSD…) : plume-maj --bios\n'
-[ "$OK" = 1 ] && fin 0 || fin 1
+fin 0

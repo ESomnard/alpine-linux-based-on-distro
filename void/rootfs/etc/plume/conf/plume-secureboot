@@ -65,7 +65,7 @@ preparer() {
 	if [ -n "$MANQUE" ]; then
 		echo "==> Outils :$MANQUE"
 		# shellcheck disable=SC2086
-		xbps-install -Sy $MANQUE >/dev/null
+		/usr/lib/plume/xbps-patient -Sy $MANQUE >/dev/null
 	fi
 	# le noyau est déjà dans l'image signée : le crochet de systemd-boot n'a rien à faire
 	grep -qs '^SYSTEMD_BOOT_DISABLE=' /etc/default/systemd-boot || echo 'SYSTEMD_BOOT_DISABLE=1' >> /etc/default/systemd-boot

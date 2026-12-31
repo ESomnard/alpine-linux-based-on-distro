@@ -5,6 +5,9 @@
 # paquets Debian les plus courants (build-essential, python3-pip, libssl-dev…).
 
 prog=$(basename "$0")
+# xbps-install qui supporte une connexion qui coupe et met xbps à jour d'abord s'il le faut (paquet plume-outils)
+X=/usr/lib/plume/xbps-patient
+[ -x "$X" ] || X=xbps-install
 
 err() { printf 'E: %s\n' "$*" >&2; }
 note() { printf '%s\n' "$*" >&2; }
@@ -106,15 +109,15 @@ fi
 case "$cmd" in
 update)
 	need_root
-	exec xbps-install -S
+	exec "$X" -S
 	;;
 upgrade|full-upgrade|dist-upgrade)
 	need_root
 	# </dev/null : sortie masquée, donc pas de question (clé de dépôt inconnue) qui bloquerait sans rien afficher
-	xbps-install -S </dev/null >/dev/null 2>&1 || true
+	"$X" -S </dev/null >/dev/null || true
 	# xbps se met à jour lui-même d'abord s'il le faut
-	xbps-install -un 2>/dev/null | grep -q '^xbps-[0-9]' && xbps-install -u $YES xbps
-	exec xbps-install -u $YES
+	xbps-install -un 2>/dev/null | grep -q '^xbps-[0-9]' && "$X" -u $YES xbps
+	exec "$X" -u $YES
 	;;
 install)
 	need_root
@@ -122,8 +125,8 @@ install)
 	# liste des paquets à jour d'abord (sinon : version disparue des serveurs, téléchargement en échec),
 	# et xbps lui-même s'il le faut (il refuse d'installer quoi que ce soit tant qu'il est trop vieux)
 	note "• liste des paquets mise à jour…"
-	xbps-install -S </dev/null >/dev/null 2>&1 || true
-	xbps-install -un 2>/dev/null | grep -q '^xbps-[0-9]' && xbps-install -uy xbps >/dev/null 2>&1
+	"$X" -S </dev/null >/dev/null || true
+	xbps-install -un 2>/dev/null | grep -q '^xbps-[0-9]' && "$X" -uy xbps >/dev/null 2>&1
 	pkgs=""
 	for p in "$@"; do
 		case "$p" in
@@ -146,11 +149,11 @@ install)
 		fi
 	done
 	[ -n "$pkgs" ] || exit 0
-	exec xbps-install $YES $pkgs
+	exec "$X" $YES $pkgs
 	;;
 reinstall)
 	need_root
-	exec xbps-install -f $YES "$@"
+	exec "$X" -f $YES "$@"
 	;;
 remove|purge|autopurge)
 	need_root

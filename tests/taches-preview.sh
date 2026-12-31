@@ -6,6 +6,6 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p out/taches
 docker run --rm --cap-add SYS_NICE --platform linux/amd64 \
-	-v "$PWD/void":/void:ro -v "$PWD/tests":/tests:ro -v "$PWD/out/taches":/out \
+	-v "$PWD/void/xbps-patient":/usr/local/bin/xbps-install:ro -v "$PWD/void":/void:ro -v "$PWD/tests":/tests:ro -v "$PWD/out/taches":/out \
 	ghcr.io/void-linux/void-glibc-full:latest sh /tests/taches-preview-inside.sh
 ls -l out/taches

@@ -198,6 +198,10 @@ static int greetd_login(const char *user, const char *pw, char *err, size_t cap)
 	if (!session || !*session)
 		session = DEFAULT_SESSION;
 
+	/* un écran de connexion arrêté en pleine demande l'a laissée ouverte : greetd refuserait la nôtre */
+	if (g_send(fd, "{\"type\":\"cancel_session\"}"))
+		free(g_recv(fd));
+
 	char req[2048], type[64], tmp[512];
 	snprintf(req, sizeof req, "{\"type\":\"create_session\",\"username\":");
 	json_append_str(req, sizeof req, user);

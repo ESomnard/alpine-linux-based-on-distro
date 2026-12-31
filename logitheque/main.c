@@ -38,6 +38,43 @@ void request_redraw(void)
 	A.dirty = true;
 }
 
+/* notification du bureau */
+static void notifier(const char *texte)
+{
+	pid_t p = fork();
+	if (p == 0) {
+		setsid();
+		if (fork() == 0) {
+			int nul = open("/dev/null", O_WRONLY);
+			dup2(nul, 1);
+			dup2(nul, 2);
+			execlp("notify-send", "notify-send", "-a", "Logithèque", "-i", "plume-logitheque", "Logithèque", texte, (char *)NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	if (p > 0)
+		while (waitpid(p, NULL, 0) < 0 && errno == EINTR)
+			;
+}
+
+/* fermer la fenêtre. Pendant une installation, elle se cache seulement et quitte à la fin : couper apk ou
+ * xbps au milieu laisserait des paquets à moitié installés. La rouvrir montre où ça en est. */
+void fermer(void)
+{
+	if (!A.job_running) {
+		A.running = false;
+		return;
+	}
+	char c[80], n[260];
+	snprintf(c, sizeof c, "swaymsg -q '[pid=%d] move scratchpad'", (int)getpid());
+	spawn_detached(c);
+	snprintf(n, sizeof n, "« %s » continue. Un message dira quand c'est fini.", A.current.title);
+	notifier(n);
+	A.fermee = true;
+	A.fermee_t = now_s();
+}
+
 void set_toast(bool err, const char *fmt, ...)
 {
 	va_list ap;
@@ -46,6 +83,8 @@ void set_toast(bool err, const char *fmt, ...)
 	va_end(ap);
 	A.toast_err = err;
 	A.toast_t = now_s();
+	if (A.fermee)
+		notifier(A.toast);
 	request_redraw();
 }
 
@@ -123,6 +162,8 @@ static void frame_done(void *d, struct wl_callback *cb, uint32_t t)
 	(void)d; (void)t;
 	wl_callback_destroy(cb);
 	A.frame_cb = NULL;
+	if (A.fermee && now_s() - A.fermee_t > 1)
+		A.fermee = false; /* dessinée à nouveau : elle a été rouverte */
 }
 static const struct wl_callback_listener frame_listener = { .done = frame_done };
 
@@ -173,7 +214,7 @@ static void tl_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, 
 	}
 	A.dirty = true;
 }
-static void tl_close(void *d, struct xdg_toplevel *t) { (void)d; (void)t; A.running = false; }
+static void tl_close(void *d, struct xdg_toplevel *t) { (void)d; (void)t; fermer(); }
 static const struct xdg_toplevel_listener tl_listener = { .configure = tl_configure, .close = tl_close };
 
 /* ----------------------------- clavier ------------------------------- */
@@ -214,7 +255,7 @@ static void key_press(uint32_t key)
 		xkb_state_key_get_utf8(A.xkb_state, key + 8, text, sizeof text);
 	bool ctrl = mod_on(XKB_MOD_NAME_CTRL);
 	if (ctrl && (sym == XKB_KEY_q || sym == XKB_KEY_Q)) {
-		A.running = false;
+		fermer();
 		return;
 	}
 	ui_key(sym, text, ctrl);
@@ -419,7 +460,7 @@ int main(int argc, char **argv)
 		if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
 			printf("Usage : %s [recherche]\n"
 			       "  Logithèque Plume : installer et désinstaller des applications\n"
-			       "  (paquets Alpine et Flathub).\n", argv[0]);
+			       "  (paquets %s et Flathub).\n", argv[0], pm_distro());
 			return 0;
 		}
 		if (argv[i][0] != '-')
@@ -514,6 +555,15 @@ int main(int argc, char **argv)
 			key_press(A.repeat_key);
 		proc_handle(fds + base, nf - base);
 		proc_reap();
+		if (A.fermee && !A.job_running) {
+			if (!A.njobs)
+				break;
+			/* la suite demande le mot de passe : la fenêtre revient */
+			A.fermee = false;
+			char c[80];
+			snprintf(c, sizeof c, "swaymsg -q '[pid=%d] focus'", (int)getpid());
+			spawn_detached(c);
+		}
 		/* spinner et disparition du message : 10 images/s suffisent */
 		static double last_anim;
 		if ((A.job_running || toast) && now_s() - last_anim > 0.1) {

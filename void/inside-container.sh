@@ -7,12 +7,18 @@ DEPOT=$W/out/depot-void/x86_64
 [ -f "$DEPOT/x86_64-repodata" ] || { echo "Dépôt Plume absent : lance d'abord void/depot.sh" >&2; exit 1; }
 
 echo "==> Outils (void-mklive)"
+install -m755 "$W/void/xbps-patient" /usr/local/bin/xbps-install   # passe avant /usr/bin : réessaie quand le réseau coupe
+export PLUME_ESSAIS=60
 xbps-install -Syu xbps >/dev/null 2>&1 || true
 xbps-install -Sy git bash kmod xz squashfs-tools xorriso dosfstools mtools grub-x86_64-efi grub-i386-efi \
 	grub liblz4 e2fsprogs >/dev/null
 M=/tmp/mklive
 rm -rf "$M"
-git clone -q --depth 1 https://github.com/void-linux/void-mklive "$M"
+for i in 1 2 3 4 5; do   # 30 s sans rien recevoir : on recommence
+	git -c http.lowSpeedLimit=100 -c http.lowSpeedTime=30 clone -q --depth 1 https://github.com/void-linux/void-mklive "$M" && break
+	rm -rf "$M"
+done
+[ -d "$M" ] || { echo "void-mklive : téléchargement impossible" >&2; exit 1; }
 
 # la clé publique du dépôt Plume, pour que xbps l'accepte sans question
 AVANT=$(ls /var/db/xbps/keys/)

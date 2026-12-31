@@ -88,7 +88,7 @@ traits cyan lumineux `#4fb8e0`, équerres dans les coins, police **JetBrains Mon
 | Barre du haut + dock | **plume-shell** (maison, ~80 Ko) : bureaux, fenêtre active, CPU en graphe, RAM, réseau (force du wifi en quatre barres, rouges si elle ne suffit plus), son, batterie, heure ; dock avec applis ouvertes et info-bulles |
 | Fond d'écran | **plume-wall** (maison) : grille, anneaux HUD, logo PLUME ; **plume-fonds** (maison, ~80 Ko) pour en changer : 6 autres fonds Plume, couleurs unies ou tes photos |
 | Poste de pilotage | **plume-term --hud** : le terminal en grand (la barre du haut et le dock restent visibles), entouré des performances (CPU, cœurs, RAM, swap, réseau, disques, processus), d'un **orbe CLAUDE façon JARVIS** qui s'anime quand tu parles à Claude Code, d'un explorateur de fichiers avec recherche et d'un clavier à l'écran — `Super + x` ou `◈` dans le dock |
-| Mises à jour | **plume-maj** : la barre vérifie toute seule (2 min après l'ouverture de session, puis toutes les 6 h) et affiche **⬆ N MAJ** + une notification ; un clic ouvre la liste (ancienne → nouvelle version), puis met à jour les paquets Alpine **et** les applis Flathub ; prévient s'il faut redémarrer (nouveau noyau). En terminal : `plume-maj`, `plume-maj --liste`, `plume-maj -y` |
+| Mises à jour | **plume-maj** : la barre vérifie toute seule (2 min après l'ouverture de session, puis toutes les 6 h) et affiche **⬆ N MAJ** + une notification ; un clic ouvre la liste (ancienne → nouvelle version), puis met à jour les paquets Alpine **et** les applis Flathub ; prévient s'il faut redémarrer (nouveau noyau). Sur Plume Void, une mise à jour commencée va au bout, même si on ferme sa fenêtre ou si on demande d'éteindre l'ordinateur (il attend la fin) ; un téléchargement coupé par le wifi reprend tout seul, là où il en était. En terminal : `plume-maj`, `plume-maj --liste`, `plume-maj -y` |
 | Son | **plume-son** (maison) : clic sur SON dans la barre → sortie et micro par défaut, volume de chaque appareil et de chaque application, muet ; clic du milieu = muet, molette = volume |
 | Bluetooth | **plume-bluetooth** (maison) : clic sur BT dans la barre (si la machine a le Bluetooth) → appareils associés (connecter, déconnecter, oublier, batterie) et à proximité (associer en un clic : association, confiance, connexion) |
 | Wifi | **plume-wifi** (maison, aucune dépendance en plus) : clic sur le réseau dans la barre → réseaux visibles avec leur signal, mot de passe, réseaux connus, déconnexion, wifi activé/désactivé ; parle à **iwd** par `iwctl` |
@@ -187,6 +187,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Pack jeux (`plume-jeux`) : Steam natif + 32 bits, Heroic (Epic, GOG), Vulkan ; manettes (`plume-manette`) ; émulateurs Switch et PS4 | 🟡 Testé dans un Void vierge : tous les paquets existent (plus de 200 à installer avec le 32 bits), applis Flathub vérifiées (Heroic, ProtonUp-Qt, Ryujinx, shadPS4), règles manettes et groupe `input` posés ; vrais jeux et vraies manettes non testés |
 | Clés USB et disques externes (udisks2, polkit, udiskie) | ✅ Testé en VM : une clé USB est montée et lue sans mot de passe ; disque interne et formatage refusés sans mot de passe |
 | Portails Wayland (partage d'écran, fichiers) | ✅ Testé en VM (session sway sans écran) : portails ScreenCast (wlr) et FileChooser (gtk) répondent ; vrai partage en réunion non testé |
+| Installation ou mise à jour interrompue | ✅ Testé avec un dépôt local que l'on fige ou que l'on coupe (`tests/systeme-preview.sh maj`) : connexion morte en plein téléchargement, serveur absent, paquet abîmé, xbps trop vieux, fenêtre fermée au milieu, « Éteindre » pendant une installation. Bugs trouvés et corrigés : sans réseau, xbps attendait sans fin ou disait « tout est à jour » ; fenêtre fermée au milieu, il laissait des paquets à moitié installés |
 | Écrans (`plume-ecrans`), VS Code natif | ✅ Testé en VM : réglages enregistrés puis relus par sway ; VS Code (paquet `vscode`) proposé dans la Logithèque |
 | Imprimantes, scanners | ✅ Testé en VM : CUPS et Avahi actifs, compte dans `lpadmin`, SANE + airscan, pare-feu ouvert pour la découverte (mDNS) ; vraie imprimante non testée |
 | Énergie (`plume-batterie`), firmwares (`plume-maj --bios`) | ✅ Testé en VM : mode économie sans mot de passe ; fwupd répond (en VM, son 1er démarrage est lent) |
@@ -199,7 +200,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Démarrage UEFI, installation à côté de Windows | ✅ Testé en VM (`tests/vm-windows-void.sh`), avec un faux Windows (mêmes partitions, faux chargeur) : intact au bit près, proposé au menu, heure juste des deux côtés, disque en lecture seule s'il est en « démarrage rapide ». Pas encore essayé avec un vrai Windows |
 | Veille, veille prolongée, batterie presque vide | ✅ Testé en VM (`tests/vm-energie-void.sh`) : session retrouvée et verrouillée, disque chiffré ou non ; image périmée ou disque Windows ouvert : refusé proprement. Pas essayé avec le pilote officiel NVIDIA |
 | Partage de connexion en wifi | ✅ Testé en VM avec deux cartes wifi simulées (`tests/vm-wifi-void.sh`) : WPA2, adresse, Internet, pare-feu, arrêt propre |
-| Réglages, centre de contrôle, calculatrice, horloge, notes, presse-papiers, émojis, recherche, vue d'ensemble, touches volume et lecture, 2e écran, installateur graphique | ✅ Testés dans un sway virtuel sous Void (`tests/systeme-preview.sh`, 18 parties) : chaque commande est cliquée et son effet vérifié, avec captures d'écran |
+| Réglages, centre de contrôle, calculatrice, horloge, notes, presse-papiers, émojis, recherche, vue d'ensemble, touches volume et lecture, 2e écran, installateur graphique | ✅ Testés dans un sway virtuel sous Void (`tests/systeme-preview.sh`, 20 parties) : chaque commande est cliquée et son effet vérifié, avec captures d'écran |
 | Empreinte digitale (déverrouiller l'écran) | ✅ Testé avec un lecteur virtuel, dans un sway virtuel et en VM : doigt enregistré, bon doigt accepté, autres refusés, mot de passe obligatoire après 5 refus. Pas encore essayé avec un vrai lecteur |
 | Contrôle parental (`plume-temps`) | ✅ Testé en VM : une vraie session comptée, prévenue, puis fermée à la fin du temps, connexion refusée ensuite avec la raison, « encore 15 min » ; sites pour adultes bloqués pour l'enfant seulement |
 | Santé des disques | ✅ Testé en VM avec un SSD simulé qui annonce sa panne |
@@ -360,6 +361,7 @@ Puis sur un vrai PC : copie l'ISO sur une clé USB → démarre dessus → `sh /
 ├── bluetooth/                    # plume-bluetooth : panneau Bluetooth HUD (bluez par bluetoothctl)
 ├── build/publier-depot.sh        # prépare la publication du dépôt .apk sur GitHub Pages
 ├── paquets/VERSION               # version des paquets .apk Plume (make depot)
+├── void/                         # ce qui est propre à Plume Void (ISO, installateur, applis, réglages)
 ├── wifi/                         # plume-wifi : panneau wifi HUD (iwd par iwctl)
 │   └── main.c ui.c iwd.c wifi.h Makefile
 ├── lanceur/                      # plume-lanceur : toutes les applications en grille (à la GNOME)
@@ -894,6 +896,7 @@ applications installées (Alpine, Flathub, les tiennes) en **grille plein écran
 | **Installées** | applications installées (Alpine et Flathub), avec **Ouvrir** et **Supprimer** ; les paquets dont Plume a besoin (socle Alpine, bureau) sont protégés |
 | **Mises à jour** | télécharge la liste à jour, montre ce qui peut être mis à jour (système et Flathub), **Tout mettre à jour** |
 
+- **Fermer la fenêtre pendant une installation** ne l'arrête pas : elle continue, et un message dit quand c'est fini. Rouvrir la Logithèque montre où ça en est.
 - **Deux sources** : les paquets **Alpine** (légers, mot de passe administrateur demandé dans la fenêtre, gardé 5 min en mémoire, jamais enregistré) et **Flathub** (Steam, Discord, Spotify…, installés pour toi seul, sans mot de passe). Quand une appli existe des deux côtés, la fiche propose de choisir.
 - **Flathub** s'active d'un clic (`Activer Flathub`) : installe Flatpak (~70 Mo) et ajoute le dépôt. Les applis Flathub apparaissent ensuite dans le lanceur.
 - Le catalogue est un simple fichier texte : `logitheque/catalogue.txt` (installé dans `/usr/local/share/plume/logitheque.txt`).

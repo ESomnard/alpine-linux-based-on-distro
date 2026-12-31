@@ -8,7 +8,7 @@ V=1.94.9
 [ ! -s out/empreinte/libfprint-2.so.2 ] || exit 0
 mkdir -p out/empreinte out/cache-void
 echo "Compilation du lecteur d'empreintes virtuel (une fois)…"
-docker run --rm -v "$PWD/out/cache-void":/var/cache/xbps -v "$PWD/out/empreinte":/o "${PLUME_IMAGE:-ghcr.io/void-linux/void-glibc-full:latest}" sh -euc "
+docker run --rm -v "$PWD/void/xbps-patient":/usr/local/bin/xbps-install:ro -v "$PWD/out/cache-void":/var/cache/xbps -v "$PWD/out/empreinte":/o "${PLUME_IMAGE:-ghcr.io/void-linux/void-glibc-full:latest}" sh -euc "
 	xbps-install -Syu xbps >/dev/null 2>&1
 	xbps-install -Sy gcc meson ninja pkg-config glib-devel libgusb-devel openssl-devel pixman-devel cairo-devel libgudev-devel curl >/dev/null 2>&1
 	mkdir /l && cd /l && curl -fsSL https://gitlab.freedesktop.org/libfprint/libfprint/-/archive/v$V/libfprint-v$V.tar.gz | tar xz --strip 1

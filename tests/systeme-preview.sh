@@ -3,8 +3,8 @@
 # Horloge, Notes, centre de contrôle, presse-papiers, émojis, lanceur (fichiers, réglages, calcul),
 # ouverture des .exe / .deb / AppImage, applications au démarrage, installateur graphique, touches du clavier
 # (volume, lecture…), 2e écran.
-#   ./tests/systeme-preview.sh [systeme | boites | controles | accessoires | horloge | partage | energie | centre | touches | ecrans | reglages | lanceur | ouvrir | vue | installeur | empreinte | parametres | temps | alertes]…   -> out/systeme/*.png
-# Les dix-neuf parties sont indépendantes : trois à la fois, une par conteneur (plus, et les clics arrivent avant les fenêtres).
+#   ./tests/systeme-preview.sh [systeme | boites | controles | accessoires | horloge | partage | energie | centre | touches | ecrans | reglages | lanceur | ouvrir | vue | installeur | empreinte | parametres | temps | alertes | maj]…   -> out/systeme/*.png
+# Les vingt parties sont indépendantes : trois à la fois, une par conteneur (plus, et les clics arrivent avant les fenêtres).
 # PLUME_IMAGE=… : image Void où les paquets sont déjà installés (plus rapide).
 set -eu
 cd "$(dirname "$0")/.."
@@ -12,7 +12,7 @@ mkdir -p out/systeme
 IMG=${PLUME_IMAGE:-ghcr.io/void-linux/void-glibc-full:latest}
 VP=out/systeme/wlr-virtual-pointer-unstable-v1.xml   # souris virtuelle, pour cliquer
 [ -s $VP ] || curl -fsSL -o $VP https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/raw/master/unstable/wlr-virtual-pointer-unstable-v1.xml
-[ $# -gt 0 ] || set -- systeme boites controles accessoires horloge partage energie centre touches ecrans reglages lanceur ouvrir vue installeur empreinte parametres temps alertes
+[ $# -gt 0 ] || set -- systeme boites controles accessoires horloge partage energie centre touches ecrans reglages lanceur ouvrir vue installeur empreinte parametres temps alertes maj
 case " $* " in *" empreinte "*) ./tests/lecteur-virtuel.sh ;; esac
 N=0
 for x in "$@"; do

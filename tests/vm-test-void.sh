@@ -25,14 +25,14 @@ KVM=""
 [ -w /dev/kvm ] && KVM="--device /dev/kvm"
 CODE=0
 docker run --rm $KVM --platform linux/amd64 --name plume-void-test -e PLUME_TEST_CHIFFRE -e PLUME_TEST_RAM -e PLUME_TEST_PHASE2 -e PLUME_TEST_DEPOT \
-	-v "$PWD/out":/o -v "$PWD/tests":/tests:ro -v "$PWD/void/rootfs/etc":/depot:ro \
+	-v "$PWD/out":/o -v "$PWD/tests":/tests:ro -v "$PWD/void/rootfs/etc":/depot:ro -v "$PWD/void/xbps-patient":/xbps-patient:ro \
 	"$IMAGE" sh -c "
 		set -e
 		# fausse clé USB (FAT) pour le test de montage sans mot de passe
 		truncate -s 512M /tmp/usb.img && mkfs.vfat -n PLUMEUSB /tmp/usb.img >/dev/null
 		echo cle-usb-lue > /tmp/bonjour.txt && mcopy -i /tmp/usb.img /tmp/bonjour.txt ::/bonjour.txt
 		truncate -s 64M /tmp/depot.img && mkfs.vfat -n DEPOT /tmp/depot.img >/dev/null
-		mcopy -s -i /tmp/depot.img /depot/plume /depot/udisks2 ::/
+		mcopy -s -i /tmp/depot.img /depot/plume /depot/udisks2 /depot/runit/shutdown.d /xbps-patient ::/
 		truncate -s 8M /tmp/essai.img && mkfs.vfat -n ESSAI /tmp/essai.img >/dev/null && mcopy -i /tmp/essai.img /o/empreinte/libfprint-2.so.2 ::/
 		cd /tmp
 		xorriso -osirrox on -indev /o/$(basename "$ISO") -extract /boot /tmp/isoboot >/dev/null 2>&1

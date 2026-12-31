@@ -68,9 +68,9 @@ systeme() {
 	[ "$(id -u)" -eq 0 ] || { echo "plume-dev --systeme : à lancer avec sudo" >&2; exit 1; }
 	U=${1:-${SUDO_USER:-}}
 	titre "Paquets du système"
-	xbps-install -Sy xbps >/dev/null 2>&1 || true
+	/usr/lib/plume/xbps-patient -Sy xbps >/dev/null 2>&1 || true
 	# shellcheck disable=SC2086
-	xbps-install -Sy $PAQUETS || { echo "Échec de l'installation des paquets." >&2; return 1; }
+	/usr/lib/plume/xbps-patient -Sy $PAQUETS || { echo "Échec de l'installation des paquets." >&2; return 1; }
 
 	titre "Services (Docker, Tailscale)"
 	for s in docker tailscaled; do

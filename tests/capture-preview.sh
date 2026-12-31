@@ -11,7 +11,7 @@ mkdir -p out/capture
 [ $# -gt 0 ] || set -- photo delai video texte
 for x in "$@"; do
 	(docker run --rm --cap-add SYS_NICE --cap-add SETFCAP --platform linux/amd64 \
-		-v "$PWD/void":/void:ro -v "$PWD/tests":/tests:ro -v "$PWD/out/capture":/out \
+		-v "$PWD/void/xbps-patient":/usr/local/bin/xbps-install:ro -v "$PWD/void":/void:ro -v "$PWD/tests":/tests:ro -v "$PWD/out/capture":/out \
 		"${PLUME_IMAGE:-ghcr.io/void-linux/void-glibc-full:latest}" sh /tests/capture-preview-inside.sh "$x" > "out/capture/$x.log" 2>&1 || echo "ÉCHEC : $x" >> "out/capture/$x.log") &
 done
 wait

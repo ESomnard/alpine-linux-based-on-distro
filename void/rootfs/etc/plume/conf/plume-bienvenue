@@ -28,14 +28,14 @@ appliquer() {
 	case "$A" in *" maj "*)
 		titre "Mises à jour du système"
 		# certificats et xbps d'abord : une ISO un peu ancienne peut refuser les serveurs récents
-		if ! sudo xbps-install -Sy ca-certificates xbps >/dev/null 2>&1; then
-			sudo env SSL_NO_VERIFY_PEER=1 xbps-install -Syu ca-certificates xbps || OK=0
+		if ! sudo /usr/lib/plume/xbps-patient -Sy ca-certificates xbps >/dev/null 2>&1; then
+			sudo env SSL_NO_VERIFY_PEER=1 /usr/lib/plume/xbps-patient -Syu ca-certificates xbps || OK=0
 		fi
 		plume-maj -y || OK=0 ;;
 	esac
 	case "$A" in *" flathub "*)
 		titre "Flathub (Brave, Spotify, Discord, OBS…)"
-		command -v flatpak >/dev/null || sudo xbps-install -Sy flatpak || OK=0
+		command -v flatpak >/dev/null || sudo /usr/lib/plume/xbps-patient -Sy flatpak || OK=0
 		if command -v flatpak >/dev/null; then
 			flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo &&
 				flatpak update --user --appstream -y --noninteractive >/dev/null 2>&1 &&

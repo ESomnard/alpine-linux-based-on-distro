@@ -145,7 +145,7 @@ R
 	modprobe uinput 2>/dev/null || true
 
 	echo "Outils : test, configuration des boutons"
-	xbps-install -Sy evtest linuxconsoletools antimicrox steam-udev-rules
+	/usr/lib/plume/xbps-patient -Sy evtest linuxconsoletools antimicrox steam-udev-rules
 	U=${SUDO_USER:-}
 	if [ -n "$U" ]; then
 		usermod -aG input "$U"

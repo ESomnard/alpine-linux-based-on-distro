@@ -44,9 +44,9 @@ echo "Pilote officiel adapté : $P (+ bibliothèques 32 bits pour Steam)"
 [ "${1:-}" = --installer ] || { echo "Pour l'installer : sudo plume-pilotes --installer"; exit 0; }
 [ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
 
-xbps-install -Sy void-repo-nonfree void-repo-multilib void-repo-multilib-nonfree
-xbps-install -Sy
-xbps-install -y "$P" "$P-libs-32bit" 2>/dev/null || xbps-install -y "$P"
+/usr/lib/plume/xbps-patient -Sy void-repo-nonfree void-repo-multilib void-repo-multilib-nonfree
+/usr/lib/plume/xbps-patient -Sy
+/usr/lib/plume/xbps-patient -y "$P" "$P-libs-32bit" 2>/dev/null || /usr/lib/plume/xbps-patient -y "$P"
 
 # mode noyau (KMS) : nécessaire aux bureaux Wayland ; repris par l'initramfs (dracut)
 mkdir -p /etc/modprobe.d

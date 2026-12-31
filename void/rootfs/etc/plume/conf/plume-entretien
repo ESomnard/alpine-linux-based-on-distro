@@ -1,7 +1,7 @@
 #!/bin/sh
 # Plume (Void) — entretien du système, une fois par semaine, sans rien demander :
 #   SSD (fstrim : garde sa vitesse), paquets téléchargés dépassés (xbps-remove -O) ou depuis plus d'un mois.
-# Et une fois par jour : la santé des disques.
+# Et une fois par jour : la santé des disques. Au démarrage : finit une installation coupée net (courant, batterie).
 #   sudo plume-entretien            le faire maintenant
 #   plume-entretien --service       (service runit « plume-entretien ») vérifie toutes les heures
 set -u
@@ -34,11 +34,21 @@ faire() {
 	mkdir -p "$(dirname "$FAIT")" && touch "$FAIT"
 	echo "Entretien fait le $(date '+%d/%m/%Y à %H:%M')."
 }
+# une installation coupée net laisse des paquets copiés mais pas réglés (« uu ») : on finit
+reprendre() {
+	xbps-query -l | grep -q '^uu ' || return 0
+	flock -n /var/db/xbps/lock true || return 0   # une installation est en cours
+	echo "Installation interrompue : reprise."
+	xbps-reconfigure -a
+}
 [ "$(id -u)" -eq 0 ] || { echo "À lancer avec sudo : sudo plume-entretien" >&2; exit 1; }
 case "${1:-}" in
-"") faire ;;
+"") reprendre; faire ;;
+--reprendre) reprendre ;;
 --service)
-	sleep "${PLUME_ENTRETIEN_ATTENTE:-900}"   # pas pendant le démarrage
+	sleep 60   # pas pendant le démarrage
+	reprendre
+	sleep "${PLUME_ENTRETIEN_ATTENTE:-840}"
 	while :; do
 		[ -n "$(find "$FAIT" -mtime -7 2>/dev/null)" ] || faire
 		[ -n "$(find "$SANTE" -mmin -1400 2>/dev/null)" ] || disques

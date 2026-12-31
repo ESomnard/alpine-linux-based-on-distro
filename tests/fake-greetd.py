@@ -24,6 +24,7 @@ def send(c, obj):
     d = json.dumps(obj).encode()
     c.sendall(struct.pack("=I", len(d)) + d)
 
+en_cours = True   # comme si un écran de connexion s'était arrêté en pleine demande
 while True:
     c, _ = srv.accept()
     while True:
@@ -35,7 +36,10 @@ while True:
             shown["response"] = "***"
         log.write(json.dumps(shown) + "\n")
         t = m["type"]
-        if t == "create_session":
+        if t == "create_session" and en_cours:
+            send(c, {"type": "error", "error_type": "error", "description": "a session is already being configured"})
+        elif t == "create_session":
+            en_cours = True
             send(c, {"type": "auth_message", "auth_message_type": "secret", "auth_message": "Password: "})
         elif t == "post_auth_message_response":
             if m.get("response") == "plume123":
@@ -49,9 +53,11 @@ while True:
             import subprocess
             check = subprocess.run(["/bin/sh", "-n", "-c", line])
             log.write("syntaxe shell: %s\n" % ("OK" if check.returncode == 0 else "ERREUR"))
+            en_cours = False
             first = " ".join(m["cmd"]).split()[0]
             log.write("commande '%s' %s\n" % (first, "trouvée" if subprocess.run(["sh","-c","command -v " + first], capture_output=True).returncode == 0 else "INTROUVABLE"))
             send(c, {"type": "success"})
         elif t == "cancel_session":
+            en_cours = False
             send(c, {"type": "success"})
     c.close()

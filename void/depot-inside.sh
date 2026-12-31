@@ -10,6 +10,8 @@ ARCH=x86_64
 : "${REL:=1}"
 
 echo "==> Outils de compilation"
+install -m755 "$W/void/xbps-patient" /usr/local/bin/xbps-install   # passe avant /usr/bin : réessaie quand le réseau coupe
+export PLUME_ESSAIS=60
 xbps-install -Syu xbps >/dev/null 2>&1 || true
 xbps-install -Sy gcc make pkg-config wayland-devel wayland-protocols cairo-devel pango-devel \
 	libxkbcommon-devel gtk+3-devel pam-devel libvterm-devel librsvg-devel gdk-pixbuf-devel dejavu-fonts-ttf \
@@ -117,6 +119,8 @@ for d in plume-ecrans plume-vpn plume-batterie plume-nuit plume-veille plume-sau
 done
 # verrouille l'écran avant toute mise en veille
 install -Dm755 "$W/rootfs/etc/plume/conf/plume-verrou-veille" "$D/etc/zzz.d/suspend/10-plume-verrou"
+# xbps-install qui supporte une connexion qui coupe : plume-maj, la Logithèque, apt et les autres passent par lui
+install -Dm755 "$W/void/xbps-patient" "$D/usr/lib/plume/xbps-patient"
 mkdir -p "$D/usr/share/plume" && python3 "$W/void/accessoires/emojis.py" "$D/usr/share/plume/emojis.txt" || { echo "ÉCHEC : liste des émojis" >&2; exit 1; }
 # mpv répond aux touches lecture / pause (greffon MPRIS, à charger soi-même sous Void)
 mkdir -p "$D/etc/mpv/scripts" && ln -s /usr/lib/mpv-mpris/mpris.so "$D/etc/mpv/scripts/mpris.so"
@@ -150,7 +154,7 @@ cd "$R"
 for f in etc/plume/dock.conf etc/sway/config.d/*.conf etc/modprobe.d/plume-*.conf etc/dracut.conf.d/plume-*.conf \
 	etc/profile.d/plume-void.sh etc/xbps.d/*.conf etc/apparmor.d/plume-* etc/apparmor.d/abstractions/plume-* \
 	etc/xdg/xdg-desktop-portal-wlr/config etc/xdg/xdg-desktop-portal/sway-portals.conf usr/lib/plume/* usr/share/plume/udiskie.yml etc/plume/bin/apt etc/plume/projets.conf \
-	etc/xdg/mimeapps.list etc/udisks2/mount_options.conf etc/elogind/logind.conf.d/plume.conf etc/polkit-1/rules.d/50-plume-*.rules etc/udev/rules.d/90-plume-*.rules etc/sudoers.d/plume-seance etc/sv/plume-*/run etc/runit/core-services/90-plume-*.sh; do
+	etc/xdg/mimeapps.list etc/udisks2/mount_options.conf etc/elogind/logind.conf.d/plume.conf etc/polkit-1/rules.d/50-plume-*.rules etc/udev/rules.d/90-plume-*.rules etc/sudoers.d/plume-seance etc/sv/plume-*/run etc/runit/core-services/90-plume-*.sh etc/runit/shutdown.d/05-plume-*.sh; do
 	[ -f "$R/$f" ] || continue
 	install -Dm644 "$R/$f" "$D/$f"
 done

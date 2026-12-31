@@ -6,10 +6,12 @@
  * de gros boutons ronds. Souris ou clavier : ← → (ou Tab) pour choisir, Entrée pour valider,
  * Échap ou clic dans le vide pour annuler. Le relancer pendant qu'il est ouvert le referme.
  * Remplace la barre orange de swaynag (bouton ⏻ du dock et de la barre, Super + Maj + E).
+ * Une installation ou une mise à jour est en cours : il le dit, et attend qu'elle soit finie.
  */
 #define _GNU_SOURCE
 #include <cairo.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <locale.h>
 #include <math.h>
@@ -21,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/timerfd.h>
 #include <sys/wait.h>
@@ -79,7 +82,8 @@ static struct {
 	char name[128];
 	struct { double x, y; } btn[NB];
 	bool hiber;             /* veille prolongée activée sur ce PC */
-} A = { .hover = -1, .sel = -1 };
+	int attente;            /* Redémarrer ou Éteindre, dès que l'installation en cours est finie (-1 : rien) */
+} A = { .hover = -1, .sel = -1, .attente = -1 };
 
 static bool hidden(int b)
 {
@@ -151,8 +155,26 @@ static void user_name(void)
 		*c = '\0';
 }
 
+/* xbps garde ce fichier verrouillé tant qu'il installe : coupé au milieu, il laisserait des paquets
+ * à moitié installés, voire un noyau incomplet */
+static bool installation(void)
+{
+	const char *f = getenv("PLUME_XBPS_LOCK"); /* essais */
+	int fd = open(f ? f : "/var/db/xbps/lock", O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	bool oui = flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK;
+	close(fd);
+	return oui;
+}
+
 static void run(int b)
 {
+	if ((b == B_REBOOT || b == B_OFF) && installation()) {
+		A.attente = A.sel = b;
+		A.dirty = true;
+		return;
+	}
 	A.running = false;
 	unlink(pid_path);
 	pid_t p = fork();
@@ -340,6 +362,12 @@ static void draw(cairo_t *cr)
 		cairo_paint_with_alpha(cr, ap);
 		text(cr, LABEL[b], 15, active ? PANGO_WEIGHT_SEMIBOLD : PANGO_WEIGHT_NORMAL, bx, by + BTN / 2 + 30, ap,
 		     active ? 0xffffff : 0xcdeefc);
+	}
+	if (A.attente >= 0) {
+		text(cr, "Une installation est en cours", 18, PANGO_WEIGHT_SEMIBOLD, W / 2.0, cy + 150, ap, 0xfbbf24);
+		text(cr, A.attente == B_OFF ? "L'ordinateur s'éteindra dès qu'elle sera finie. Échap pour annuler."
+					    : "L'ordinateur redémarrera dès qu'elle sera finie. Échap pour annuler.",
+		     15, PANGO_WEIGHT_NORMAL, W / 2.0, cy + 178, ap, 0xcdeefc);
 	}
 	text(cr, "← → pour choisir · Entrée pour valider · Échap pour annuler", 13, PANGO_WEIGHT_NORMAL, W / 2.0,
 	     H - 60, 0.55 * ap, 0xcdeefc);
@@ -714,6 +742,12 @@ int main(int argc, char **argv)
 			if (animate(t - last))
 				A.dirty = true;
 			last = t;
+			static double vu;
+			if (A.attente >= 0 && t - vu > 1) {
+				vu = t;
+				if (!installation())
+					run(A.attente);
+			}
 			static int min = -1;
 			time_t w = time(NULL);
 			struct tm tm;

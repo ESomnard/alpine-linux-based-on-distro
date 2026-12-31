@@ -21,7 +21,7 @@ NOYAU=$(docker run --rm -v "$PWD/out":/o:ro "$IMAGE" sh -c "
 	python3 -I -c 'b = open(\"/tmp/v\", \"rb\").read(65536); o = int.from_bytes(b[0x20e:0x210], \"little\") + 0x200; print(b[o:b.index(0, o)].split()[0].decode())'")
 if [ ! -s "out/hwsim/$NOYAU.ko" ]; then
 	echo "==> Module de wifi virtuel pour $NOYAU"
-	docker run --rm -v "$PWD/out/cache-void":/var/cache/xbps -v "$PWD/out/hwsim":/m ghcr.io/void-linux/void-glibc-full:latest sh -euc "
+	docker run --rm -v "$PWD/void/xbps-patient":/usr/local/bin/xbps-install:ro -v "$PWD/out/cache-void":/var/cache/xbps -v "$PWD/out/hwsim":/m ghcr.io/void-linux/void-glibc-full:latest sh -euc "
 		{ xbps-install -Syu xbps; xbps-install -Sy linux${NOYAU%.*}-headers-$NOYAU gcc make elfutils-devel openssl-devel curl; } >/dev/null 2>&1
 		mkdir /b && cd /b
 		for f in mac80211_hwsim.c mac80211_hwsim.h; do

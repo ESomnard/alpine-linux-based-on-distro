@@ -47,7 +47,7 @@ fi
 liste
 echo; echo "==> Émulateurs Void"
 # shellcheck disable=SC2086
-xbps-install -Sy $VOID
+/usr/lib/plume/xbps-patient -Sy $VOID
 # manettes : accès aux périphériques de jeu pour l'utilisateur (groupe input)
 U=${SUDO_USER:-}
 [ -n "$U" ] && usermod -aG input "$U" 2>/dev/null || true
@@ -55,7 +55,7 @@ U=${SUDO_USER:-}
 command -v plume-manette >/dev/null 2>&1 && plume-manette --installer || true
 if [ "${1:-}" = --tout ]; then
 	echo; echo "==> Émulateurs Flathub (pour $U, sans droits administrateur)"
-	xbps-install -y flatpak
+	/usr/lib/plume/xbps-patient -y flatpak
 	[ -n "$U" ] || { echo "Lance avec sudo depuis ton compte pour installer les applis Flathub." >&2; exit 1; }
 	su "$U" -c "flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo &&
 		{ flatpak update --user --appstream -y --noninteractive >/dev/null 2>&1 || true; } &&
