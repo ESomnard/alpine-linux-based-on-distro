@@ -1,4 +1,4 @@
-Partage d'écran : deux compléments à xdg-desktop-portal-wlr 0.9.0 (void/depot-inside.sh).
+Partage d'écran : cinq compléments à xdg-desktop-portal-wlr 0.9.0 (void/depot-inside.sh).
 
 1. Une image complète chaque seconde, même quand rien ne bouge. Le compositeur ne renvoie une image que si
    l'écran ou la fenêtre partagée change. Un navigateur ouvre souvent deux fois le même partage (l'aperçu,
@@ -8,10 +8,38 @@ Partage d'écran : deux compléments à xdg-desktop-portal-wlr 0.9.0 (void/depot
 2. Arrêté (SIGTERM : « Arrêter le partage » dans plume-visio), il ferme d'abord chaque partage : l'appli est
    prévenue, au lieu de garder la dernière image figée.
 
+3. Firefox garde une surface vide à 200 points de sa fenêtre, et wlroots 0.20 la compte dans l'image de la
+   fenêtre : une large bande noire en haut et à gauche. plume-visio la mesure pendant le choix
+   ($XDG_RUNTIME_DIR/plume-visio-cadre) ; on dit aux applis de ne garder que le reste (SPA_META_VideoCrop).
+   Corrigé dans la prochaine version de wlroots : plume-visio ne trouvera alors plus de bande.
+
+4. Le choix n'est demandé qu'une fois. Chrome, et les applis bâties dessus (Teams, Discord…), ouvrent le
+   partage une fois pour l'aperçu, puis une fois pour l'appel : sans jeton pour reprendre le premier choix, la
+   même question revenait. Il est donné par défaut, pour une fenêtre aussi, et ne vaut que tant que l'appli tourne
+   (XDPW_PERSIST_MODE=none pour ne jamais en donner).
+
+5. Une fenêtre fermée entre le choix et le début du partage ne fait plus planter le portail.
+
 diff -ru v090/include/screencast_common.h neuf/include/screencast_common.h
 --- v090/include/screencast_common.h	2026-11-12 12:42:18.000000000 +0100
-+++ neuf/include/screencast_common.h	2026-12-31 07:30:43.827574993 +0100
-@@ -176,6 +176,7 @@
++++ neuf/include/screencast_common.h	2026-12-31 09:12:48.701186098 +0100
+@@ -100,6 +100,7 @@
+ 
+ struct xdpw_toplevel {
+ 	struct wl_list link;
++	struct xdpw_screencast_context *ctx;
+ 	struct ext_foreign_toplevel_handle_v1 *handle;
+ 	char *app_id;
+ 	char *title;
+@@ -153,6 +154,7 @@
+ struct xdpw_screencast_restore_data {
+ 	uint32_t version;
+ 	const char *output_name;
++	const char *toplevel_identifier;
+ };
+ 
+ struct xdpw_format_modifier_pair {
+@@ -176,6 +178,7 @@
  struct xdpw_screencast_ext_session {
  	struct ext_image_copy_capture_session_v1 *capture_session;
  	struct ext_image_copy_capture_frame_v1 *frame;
@@ -19,7 +47,15 @@ diff -ru v090/include/screencast_common.h neuf/include/screencast_common.h
  };
  
  struct xdpw_screencast_wlr_session {
-@@ -252,6 +253,7 @@
+@@ -215,6 +218,7 @@
+ 	struct xdpw_buffer_constraints pending_constraints;
+ 
+ 	struct xdpw_screencast_target *target;
++	uint32_t margin; // Plume: empty band to crop at the top and at the left
+ 	uint32_t max_framerate;
+ 	enum buffer_type buffer_type;
+ 
+@@ -252,6 +256,7 @@
  
  void xdpw_buffer_constraints_init(struct xdpw_buffer_constraints *constraints);
  void xdpw_buffer_constraints_finish(struct xdpw_buffer_constraints *constraints);
@@ -27,6 +63,18 @@ diff -ru v090/include/screencast_common.h neuf/include/screencast_common.h
  bool xdpw_buffer_constraints_move(struct xdpw_buffer_constraints *dst, struct xdpw_buffer_constraints *src);
  uint32_t xdpw_count_dmabuf_modifiers(struct xdpw_screencast_instance *cast, uint32_t drm_format);
  void xdpw_query_dmabuf_modifiers(struct xdpw_screencast_instance *cast, uint32_t drm_format,
+diff -ru v090/include/wlr_screencast.h neuf/include/wlr_screencast.h
+--- v090/include/wlr_screencast.h	2026-11-12 12:42:18.000000000 +0100
++++ neuf/include/wlr_screencast.h	2026-12-31 09:12:48.701263861 +0100
+@@ -22,7 +22,7 @@
+ 
+ bool xdpw_wlr_target_chooser(struct xdpw_screencast_context *ctx, struct xdpw_screencast_target *target, uint32_t type_mask);
+ bool xdpw_wlr_target_from_data(struct xdpw_screencast_context *ctx, struct xdpw_screencast_target *target,
+-		struct xdpw_screencast_restore_data *data);
++		struct xdpw_screencast_restore_data *data, uint32_t type_mask);
+ 
+ void xdpw_wlr_frame_capture(struct xdpw_screencast_instance *cast);
+ void xdpw_wlr_frame_cancel(struct xdpw_screencast_instance *cast);
 diff -ru v090/src/core/main.c neuf/src/core/main.c
 --- v090/src/core/main.c	2026-11-12 12:42:18.000000000 +0100
 +++ neuf/src/core/main.c	2026-12-31 07:58:30.708126516 +0100
@@ -236,10 +284,92 @@ diff -ru v090/src/screencast/ext_image_copy.c neuf/src/screencast/ext_image_copy
  }
  
  void xdpw_ext_ic_session_close(struct xdpw_screencast_instance *cast) {
+diff -ru v090/src/screencast/pipewire_screencast.c neuf/src/screencast/pipewire_screencast.c
+--- v090/src/screencast/pipewire_screencast.c	2026-11-12 12:42:18.000000000 +0100
++++ neuf/src/screencast/pipewire_screencast.c	2026-12-31 09:00:03.243647911 +0100
+@@ -258,6 +258,14 @@
+ 		logprint(TRACE, "pipewire: transformation %u", vt->transform);
+ 	}
+ 
++	struct spa_meta_region *crop;
++	if ((crop = spa_buffer_find_meta_data(spa_buf, SPA_META_VideoCrop, sizeof(*crop)))) {
++		uint32_t width = cast->current_frame.xdpw_buffer->width;
++		uint32_t height = cast->current_frame.xdpw_buffer->height;
++		uint32_t margin = cast->margin < width && cast->margin < height ? cast->margin : 0;
++		crop->region = SPA_REGION(margin, margin, width - margin, height - margin);
++	}
++
+ 	struct spa_meta *damage;
+ 	if ((damage = spa_buffer_find_meta(spa_buf, SPA_META_VideoDamage))) {
+ 		struct spa_region *d_region = spa_meta_first(damage);
+@@ -538,6 +546,13 @@
+ 			sizeof(struct spa_meta_region) * 1,
+ 			sizeof(struct spa_meta_region) * DAMAGE_REGION_COUNT)));
+ 
++	if (cast->margin > 0) {
++		add_pod(&params, spa_pod_builder_add_object(&builder.b,
++			SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
++			SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoCrop),
++			SPA_PARAM_META_size, SPA_POD_Int(sizeof(struct spa_meta_region))));
++	}
++
+ 	pw_stream_update_params(stream, params.data, params.size / sizeof(struct spa_pod *));
+ 	spa_pod_dynamic_builder_clean(&builder);
+ 	wl_array_release(&params);
 diff -ru v090/src/screencast/screencast.c neuf/src/screencast/screencast.c
 --- v090/src/screencast/screencast.c	2026-11-12 12:42:18.000000000 +0100
-+++ neuf/src/screencast/screencast.c	2026-12-31 07:30:43.827963546 +0100
-@@ -87,6 +87,7 @@
++++ neuf/src/screencast/screencast.c	2026-12-31 09:13:13.865036929 +0100
+@@ -1,9 +1,11 @@
+ #include "screencast.h"
+ 
+ #include <errno.h>
++#include <inttypes.h>
+ #include <stdbool.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <unistd.h>
+ #include <assert.h>
+ #include <sys/wait.h>
+@@ -46,6 +48,29 @@
+ 	}
+ }
+ 
++// Plume: wlroots 0.20 counts the empty surface that Firefox keeps 200 points away from its window as part of
++// the window. The chooser (plume-visio) measures the resulting band, and we tell the applications to crop it
++static uint32_t window_margin(const struct xdpw_toplevel *toplevel) {
++	const char *dir = getenv("XDG_RUNTIME_DIR");
++	char path[4096], identifier[128];
++	uint32_t margin = 0;
++	if (dir == NULL || toplevel->identifier == NULL ||
++			snprintf(path, sizeof(path), "%s/plume-visio-cadre", dir) >= (int)sizeof(path)) {
++		return 0;
++	}
++	FILE *file = fopen(path, "re");
++	if (file == NULL) {
++		return 0;
++	}
++	if (fscanf(file, "%127s %" SCNu32, identifier, &margin) != 2 ||
++			strcmp(identifier, toplevel->identifier) != 0) {
++		margin = 0;
++	}
++	fclose(file);
++	logprint(DEBUG, "xdpw: cropping %u pixels at the top and at the left", margin);
++	return margin;
++}
++
+ void xdpw_screencast_instance_init(struct xdpw_screencast_context *ctx,
+ 		struct xdpw_screencast_instance *cast, struct xdpw_screencast_target *target) {
+ 
+@@ -68,6 +93,7 @@
+ 
+ 	cast->ctx = ctx;
+ 	cast->target = target;
++	cast->margin = target->type == WINDOW ? window_margin(target->toplevel) : 0;
+ 	if (ctx->state->config->screencast_conf.max_fps > 0) {
+ 		cast->max_framerate = output_framerate == 0 || ctx->state->config->screencast_conf.max_fps < output_framerate ?
+ 			ctx->state->config->screencast_conf.max_fps : output_framerate;
+@@ -87,6 +113,7 @@
  }
  
  void xdpw_screencast_instance_destroy(struct xdpw_screencast_instance *cast) {
@@ -247,6 +377,107 @@ diff -ru v090/src/screencast/screencast.c neuf/src/screencast/screencast.c
  	struct xdpw_timer *timer, *ttmp;
  	wl_list_for_each_safe(timer, ttmp, &cast->ctx->state->timers, link) {
  		if (timer->user_data == cast) {
+@@ -129,6 +156,21 @@
+ 	free(cast);
+ }
+ 
++// Plume: a browser opens the chosen source twice, for its preview and then for the call, and asks the user again
++// unless it can restore the first choice. Allow that by default, but never beyond the life of the application
++static void limit_persist_mode(struct xdpw_session *sess) {
++	enum persist_modes max = PERSIST_TRANSIENT;
++	const char *env_persist_str = getenv("XDPW_PERSIST_MODE");
++	if (env_persist_str && strcmp(env_persist_str, "permanent") == 0) {
++		max = PERSIST_PERMANENT;
++	} else if (env_persist_str && strcmp(env_persist_str, "transient") != 0) {
++		max = PERSIST_NONE;
++	}
++	if (sess->screencast_data.persist_mode > max) {
++		sess->screencast_data.persist_mode = max;
++	}
++}
++
+ bool setup_target(struct xdpw_screencast_context *ctx, struct xdpw_session *sess, struct xdpw_screencast_restore_data *data, uint32_t type_mask) {
+ 	bool target_initialized = false;
+ 
+@@ -159,27 +201,12 @@
+ 		return false;
+ 	}
+ 	target->with_cursor = sess->screencast_data.cursor_mode == EMBEDDED;
++	limit_persist_mode(sess);
+ 	if (data) {
+-		target_initialized = xdpw_wlr_target_from_data(ctx, target, data);
++		target_initialized = xdpw_wlr_target_from_data(ctx, target, data, type_mask);
+ 	}
+ 	if (!target_initialized) {
+ 		target_initialized = xdpw_wlr_target_chooser(ctx, target, type_mask);
+-		//TODO: Chooser option to confirm the persist mode
+-		const char *env_persist_str = getenv("XDPW_PERSIST_MODE");
+-		if (env_persist_str) {
+-			if (strcmp(env_persist_str, "transient") == 0) {
+-				sess->screencast_data.persist_mode = sess->screencast_data.persist_mode > PERSIST_TRANSIENT
+-					? PERSIST_TRANSIENT : sess->screencast_data.persist_mode;
+-			} else if (strcmp(env_persist_str, "permanent") == 0) {
+-				sess->screencast_data.persist_mode = sess->screencast_data.persist_mode > PERSIST_PERMANENT
+-					? PERSIST_PERMANENT : sess->screencast_data.persist_mode;
+-			} else {
+-				sess->screencast_data.persist_mode = PERSIST_NONE;
+-			}
+-
+-		} else {
+-			sess->screencast_data.persist_mode = PERSIST_NONE;
+-		}
+ 	}
+ 	if (!target_initialized) {
+ 		logprint(ERROR, "wlroots: no output found");
+@@ -232,10 +259,20 @@
+ 
+ static int start_screencast(struct xdpw_screencast_instance *cast) {
+ 	int ret;
++	struct xdpw_screencast_context *ctx = cast->ctx;
+ 	ret = xdpw_wlr_session_init(cast);
+ 	if (ret < 0) {
+ 		return ret;
+ 	}
++	// Plume: the window or the output may have gone in the meantime, and the instance with it
++	bool alive = false;
++	struct xdpw_screencast_instance *other;
++	wl_list_for_each(other, &ctx->screencast_instances, link) {
++		alive |= other == cast;
++	}
++	if (!alive) {
++		return -ENOENT;
++	}
+ 
+ 	xdpw_pwr_stream_create(cast);
+ 
+@@ -439,6 +476,9 @@
+ 					if (strcmp(rdKey, "output_name") == 0) {
+ 						sd_bus_message_read(msg, "v", "s", &restore_data.output_name);
+ 						logprint(INFO, "dbus: option restore_data.output_name: %s", restore_data.output_name);
++					} else if (strcmp(rdKey, "toplevel_identifier") == 0) {
++						sd_bus_message_read(msg, "v", "s", &restore_data.toplevel_identifier);
++						logprint(INFO, "dbus: option restore_data.toplevel_identifier: %s", restore_data.toplevel_identifier);
+ 					} else {
+ 						logprint(WARN, "dbus: unknown option %s", rdKey);
+ 						sd_bus_message_skip(msg, "v");
+@@ -705,13 +745,13 @@
+ 	if (ret < 0) {
+ 		return ret;
+ 	}
+-	if (sess->screencast_data.persist_mode != PERSIST_NONE && cast->target->output) {
+-		struct xdpw_screencast_restore_data restore_data;
+-		restore_data.output_name = cast->target->output->name;
++	const char *restore_key = cast->target->type == MONITOR ? "output_name" : "toplevel_identifier";
++	const char *restore_value = cast->target->type == MONITOR ? cast->target->output->name : cast->target->toplevel->identifier;
++	if (sess->screencast_data.persist_mode != PERSIST_NONE && restore_value) {
+ 		ret = sd_bus_message_append(reply, "{sv}",
+ 			"restore_data", "(suv)",
+ 			"wlroots", XDP_CAST_DATA_VER,
+-			"a{sv}", 1, "output_name", "s", restore_data.output_name);
++			"a{sv}", 1, restore_key, "s", restore_value);
+ 		if (ret < 0) {
+ 			return ret;
+ 		}
 diff -ru v090/src/screencast/screencast_common.c neuf/src/screencast/screencast_common.c
 --- v090/src/screencast/screencast_common.c	2026-11-12 12:42:18.000000000 +0100
 +++ neuf/src/screencast/screencast_common.c	2026-12-31 07:30:43.827697038 +0100
@@ -279,3 +510,52 @@ diff -ru v090/src/screencast/screencast_common.c neuf/src/screencast/screencast_
  bool xdpw_buffer_constraints_move(struct xdpw_buffer_constraints *dst, struct xdpw_buffer_constraints *src) {
  	if (!src->dirty) {
  		return false;
+diff -ru v090/src/screencast/wlr_screencast.c neuf/src/screencast/wlr_screencast.c
+--- v090/src/screencast/wlr_screencast.c	2026-11-12 12:42:18.000000000 +0100
++++ neuf/src/screencast/wlr_screencast.c	2026-12-31 09:12:48.701489311 +0100
+@@ -182,9 +182,21 @@
+ }
+ 
+ bool xdpw_wlr_target_from_data(struct xdpw_screencast_context *ctx, struct xdpw_screencast_target *target,
+-		struct xdpw_screencast_restore_data *data) {
++		struct xdpw_screencast_restore_data *data, uint32_t type_mask) {
++	struct xdpw_toplevel *toplevel;
++	wl_list_for_each(toplevel, &ctx->toplevels, link) {
++		if ((type_mask & WINDOW) && data->toplevel_identifier && toplevel->identifier &&
++				strcmp(toplevel->identifier, data->toplevel_identifier) == 0) {
++			target->type = WINDOW;
++			target->toplevel = toplevel;
++			return true;
++		}
++	}
++
+ 	struct xdpw_wlr_output *out = NULL;
+-	out = xdpw_wlr_output_find_by_name(&ctx->output_list, data->output_name);
++	if ((type_mask & MONITOR) && data->output_name) {
++		out = xdpw_wlr_output_find_by_name(&ctx->output_list, data->output_name);
++	}
+ 
+ 	if (!out) {
+ 		return false;
+@@ -382,6 +394,13 @@
+ static void foreign_toplevel_handle_closed(void *data,
+ 		struct ext_foreign_toplevel_handle_v1 *handle) {
+ 	struct xdpw_toplevel *toplevel = data;
++	// Plume: a screencast of this window may not have started yet, and would use it once freed
++	struct xdpw_screencast_instance *cast, *tmp;
++	wl_list_for_each_safe(cast, tmp, &toplevel->ctx->screencast_instances, link) {
++		if (cast->target->toplevel == toplevel) {
++			xdpw_screencast_instance_destroy(cast);
++		}
++	}
+ 	foreign_toplevel_destroy(toplevel);
+ }
+ 
+@@ -428,6 +447,7 @@
+ 		return;
+ 	}
+ 
++	toplevel->ctx = ctx;
+ 	toplevel->handle = handle;
+ 	wl_list_insert(&ctx->toplevels, &toplevel->link);
+ 	ext_foreign_toplevel_handle_v1_add_listener(handle, &foreign_toplevel_handle_listener, toplevel);

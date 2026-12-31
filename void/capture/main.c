@@ -188,6 +188,7 @@ static double txt(cairo_t *cr, double px, int weight, uint32_t col, double a, do
 		cairo_move_to(cr, tx, cy - h / 2.0);
 		rgb(cr, col, a);
 		pango_cairo_show_layout(cr, l);
+		cairo_new_path(cr); /* sinon la forme suivante serait reliée au texte */
 	}
 	g_object_unref(l);
 	return w;

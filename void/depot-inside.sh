@@ -142,11 +142,11 @@ cp /tmp/jb/fonts/ttf/*.ttf "$D/usr/share/fonts/TTF/"
 echo "    font-jetbrains-mono-${JB}_1"
 
 # partage d'écran : dans la version livrée par Void (0.8.5), un écran ou une fenêtre qui ne bouge pas reste noir chez les
-# autres. On livre la suivante, où ses auteurs l'ont corrigé, avec notre complément (void/portail/partage.patch) ;
-# quand Void en aura une plus récente, la sienne prendra le relais
-XDPW=0.9.0 XDPW_SHA=b1ffd69748e565a2628ac2a6837f9e46697d6e44a0f11d2719b46d99572f1c13
+# autres. On livre la suivante, où ses auteurs l'ont corrigé, avec cinq compléments (void/portail/partage.patch) ;
+# quand Void en aura une plus récente, la sienne prendra le relais (XDPW_REV : +1 à chaque changement du correctif)
+XDPW=0.9.0 XDPW_REV=1 XDPW_SHA=b1ffd69748e565a2628ac2a6837f9e46697d6e44a0f11d2719b46d99572f1c13
 DEVOID=$(xbps-query -R -p pkgver xdg-desktop-portal-wlr || true); PLUSRECENT=0
-xbps-uhelper cmpver "${DEVOID:-xdg-desktop-portal-wlr-0_1}" "xdg-desktop-portal-wlr-${XDPW}_1" || PLUSRECENT=$?   # 1 : celle de Void
+xbps-uhelper cmpver "${DEVOID:-xdg-desktop-portal-wlr-0_1}" "xdg-desktop-portal-wlr-${XDPW}_$XDPW_REV" || PLUSRECENT=$?   # 1 : celle de Void
 if [ $PLUSRECENT = 1 ]; then
 	echo "    xdg-desktop-portal-wlr : celle de Void ($DEVOID) est plus récente, la nôtre ne sert plus"
 else
@@ -161,10 +161,10 @@ else
 		meson setup o --prefix=/usr --libexecdir=libexec --buildtype=release -Dwerror=false -Dsd-bus-provider=libelogind -Dsystemd=disabled >/tmp/xdpw.log 2>&1 &&
 		ninja -C o >>/tmp/xdpw.log 2>&1 && DESTDIR="$D" meson install -C o >>/tmp/xdpw.log 2>&1) || { cat /tmp/xdpw.log; echo "ÉCHEC : xdg-desktop-portal-wlr" >&2; exit 1; }
 	install -Dm644 /tmp/b/LICENSE "$D/usr/share/licenses/xdg-desktop-portal-wlr/LICENSE"
-	(cd "$OUT" && xbps-create -q -A $ARCH -n "xdg-desktop-portal-wlr-${XDPW}_1" -s "Backend of xdg-desktop-portal for wlroots" \
+	(cd "$OUT" && xbps-create -q -A $ARCH -n "xdg-desktop-portal-wlr-${XDPW}_$XDPW_REV" -s "Backend of xdg-desktop-portal for wlroots" \
 		-l MIT -H https://github.com/emersion/xdg-desktop-portal-wlr -m "Plume <plume@localhost>" \
 		-D "xdg-desktop-portal>=0 libdrm>=0 libelogind>=0 libgbm>=0 inih>=0 libpipewire>=0 wayland>=0" "$D")
-	echo "    xdg-desktop-portal-wlr-${XDPW}_1"
+	echo "    xdg-desktop-portal-wlr-${XDPW}_$XDPW_REV"
 fi
 
 # logos des applis Plume (void/icones) : grille des applis, dock, menus

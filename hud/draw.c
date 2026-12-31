@@ -119,6 +119,7 @@ static double text(cairo_t *cr, struct tstyle st, double x, double y, int align,
 	cairo_move_to(cr, tx, y);
 	rgba(cr, st.col, st.alpha > 0 ? st.alpha : 1);
 	pango_cairo_show_layout(cr, l);
+	cairo_new_path(cr); /* sinon la forme suivante serait reliée au texte */
 	g_object_unref(l);
 	return h;
 }

@@ -35,8 +35,8 @@ couleur() { python3 /tmp/couleur.py "$@"; }
 ZONE="700,0 84x32"   # à gauche du processeur (le wifi est vert aussi, plus loin)
 repere() { run "grim -g '$ZONE' /tmp/b.png"; couleur /tmp/b.png "$1" 12 60; }   # repere COULEUR : allumé dans la barre
 sans_repere() { ! repere "$1"; }
-demander() { # demander SOURCES SECONDES : le choix s'ouvre
-	rm -f /tmp/recu.png; run "/src/tests/visio-client.py $1 /tmp/recu.png $2 > /tmp/client.log 2>&1 &"
+demander() { # demander SOURCES SECONDES [deux] : le choix s'ouvre
+	rm -f /tmp/recu.png; run "/src/tests/visio-client.py $1 /tmp/recu.png $2 ${3:-} > /tmp/client.log 2>&1 &"
 	att 20 a_fenetre plume-visio || { ko "le choix ne s'ouvre pas"; cat /tmp/client.log; }; sleep 1.5
 }
 dit() { grep -q "$1" /tmp/client.log; }
@@ -54,6 +54,49 @@ couleur /tmp/recu.png 2f7a45 20000 && ! couleur /tmp/recu.png 1a5a8a && ok "les 
 cp /tmp/recu.png /out/visio-recu-fenetre.png 2>/dev/null || true
 run "plume-visio --etat" > /tmp/etat.txt; grep -q "^Écran : Partagé, vu par : .*gst" /tmp/etat.txt && ok "$(grep Écran /tmp/etat.txt)" || { ko "état"; cat /tmp/etat.txt; }
 att 20 dit "^fini"; att 5 sans_repere $rouge && ok "partage fini : le repère s'éteint" || ko "le repère reste allumé"
+
+# Firefox garde une surface vide à 200 points de sa fenêtre, que sway compte dans l'image : la bande noire est enlevée
+cat > /tmp/fantome.py <<'P'
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk
+GLib.set_prgname("fantome")
+css = Gtk.CssProvider()
+css.load_from_data(b"window { background: #8a3a6a; }")
+Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 800)
+f = Gtk.Window(title="Fenêtre fantôme", decorated=False)
+f.set_default_size(700, 450)
+f.show_all()
+
+
+def vide():
+    a = Gdk.WindowAttr()
+    a.window_type, a.wclass = Gdk.WindowType.SUBSURFACE, Gdk.WindowWindowClass.INPUT_OUTPUT
+    a.x = a.y = -100
+    a.width = a.height = 1
+    f.vide = Gdk.Window.new(f.get_window(), a, Gdk.WindowAttributesType.X | Gdk.WindowAttributesType.Y)
+    f.vide.set_transient_for(f.get_window())
+    f.vide.show()
+    f.vide.move(-99, -99)
+
+
+GLib.timeout_add(400, vide)
+Gtk.main()
+P
+run "python3 /tmp/fantome.py > /tmp/fantome.log 2>&1 &"; att 10 a_fenetre fantome || ko "fenêtre fantôme"; sleep 1
+demander 3 3; photo fantome
+clic_dans plume-visio 140 430; clic_coin plume-visio 60 34; att 10 dit "partage 2" || { ko "fenêtre fantôme choisie"; cat /tmp/client.log; }
+[ "$(cat $XDG_RUNTIME_DIR/plume-visio-cadre)" = "$(arbre | jq -r 'first(.. | objects | select(.app_id? == "fantome")) | .foreign_toplevel_identifier') 198" ] &&
+	ok "bande vide mesurée" || { ko "bande vide"; cat $XDG_RUNTIME_DIR/plume-visio-cadre; }
+att 20 dit "^image [0-9]" || true; grep -q GstVideoCropMeta /tmp/recu.png.txt && ok "et enlevée de ce que les autres reçoivent" || { ko "recadrage"; head -5 /tmp/recu.png.txt; }
+att 20 dit "^fini"; run "swaymsg -q '[app_id=fantome] kill'" || true; att 5 sans_fenetre fantome
+
+# Chrome partage deux fois, pour son aperçu puis pour l'appel : le choix n'est demandé qu'une fois
+demander 2 3 deux; clic_dans plume-visio 140 210; clic_coin plume-visio 60 34
+att 10 dit "repris 2" && ! a_fenetre plume-visio > /dev/null && ok "partage repris avec le jeton : pas de deuxième question" || { ko "jeton"; cat /tmp/client.log; run "swaymsg -q '[app_id=plume-visio] kill'" || true; }
+att 20 dit "^image [0-9]" || true; [ -s /tmp/recu.png ] && ok "et l'image arrive, même si rien ne bouge" || { ko "image du 2e partage"; cat /tmp/client.log; }
+att 20 dit "^fini"
 
 # tout l'écran, d'un double-clic
 demander 1 2; photo ecran-seul

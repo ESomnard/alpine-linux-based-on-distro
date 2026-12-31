@@ -151,6 +151,16 @@ def fit_in_area(x, y, w, h, area):
     return nx, ny, nw, nh
 
 
+def banner_place(win, x, y, w, h, area):
+    """« Votre écran est partagé… », la petite fenêtre de Chrome : en bas, au lieu du milieu de l'écran.
+
+    Elle n'a pas de nom d'appli ; elle est basse et large, et son titre dépend de la langue.
+    """
+    if win.get("shell") != "xdg_shell" or win.get("app_id") or h > 90 or w < 4 * h:
+        return None
+    return area["x"] + (area["width"] - w) // 2, area["y"] + area["height"] - h, w, h
+
+
 def snap_state(x, y, w, out, area):
     """Où ranger la fenêtre quand elle est à (x, y) de largeur w : un état (voir place), ou None."""
     # Bord commun entre deux écrans : la souris le traverse, alors on le simule ;
@@ -665,7 +675,7 @@ class Aimant:
             if prev is None:
                 if self.snapped.get(wid, {"geom": (x, y)})["geom"][:2] != (x, y):
                     del self.snapped[wid]   # réduite puis revenue ailleurs
-                fit = fit_in_area(x, y, w, h, ws["rect"])
+                fit = banner_place(win, x, y, w, h, ws["rect"]) or fit_in_area(x, y, w, h, ws["rect"])
                 if fit:
                     fx, fy, fw, fh = fit
                     self.sway.run(f"[con_id={wid}] resize set {fw} {fh}, move absolute position {fx} {fy}")

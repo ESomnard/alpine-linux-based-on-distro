@@ -34,6 +34,7 @@ static void label(cairo_t *cr, double x, double y, double px, double ls, unsigne
 	cairo_move_to(cr, center ? x - w / 2.0 + ls * px / 2 : x, y - h / 2.0);
 	rgba(cr, col, a);
 	pango_cairo_show_layout(cr, l);
+	cairo_new_path(cr); /* sinon la forme suivante serait reliée au texte */
 	g_object_unref(l);
 }
 

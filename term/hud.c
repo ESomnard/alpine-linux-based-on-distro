@@ -93,6 +93,7 @@ static double txt(cairo_t *cr, double px, int weight, double ls, uint32_t col, d
 	cairo_move_to(cr, tx, cy - h / 2.0);
 	rgba(cr, col, a);
 	pango_cairo_show_layout(cr, l);
+	cairo_new_path(cr); /* sinon la forme suivante serait reliée au texte */
 	g_object_unref(l);
 	return w;
 }

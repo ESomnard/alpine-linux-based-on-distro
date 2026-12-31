@@ -58,6 +58,21 @@ run "swaymsg -q '[app_id=une] focus'"; ranger Left; range une g || ko "une à ga
 touche -k Right; [ "$(actif)" = deux ] && ok "Win+→ : va sur la fenêtre de droite" || ko "focus : $(actif)"
 touche m; att 4 reduite une && att 4 reduite deux && ok "Win+M : toutes les fenêtres réduites" || ko "Win+M"
 touche m; range une g && range deux d && [ "$(actif)" = deux ] && ok "Win+M encore : elles reviennent, la même devant" || ko "retour : $(cadre une) / $(cadre deux) / $(actif)"
+# --- la petite fenêtre « … partage votre écran » de Chrome : sans nom d'appli, en bas au lieu du milieu
+en_bas() { aire; set -- $(cadre "") 0 0 0 0; [ "$1" = $((X + (L - $3) / 2)) ] && [ $(($2 + $4)) = $((Y + H)) ]; }
+cat > /tmp/banniere.py <<'P'
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk
+GLib.set_prgname("")
+f = Gtk.Window(title="exemple.fr partage une fenêtre.", decorated=False)
+f.set_default_size(640, 60)
+f.show_all()
+Gtk.main()
+P
+run "swaymsg -q focus output HEADLESS-1; python3 /tmp/banniere.py > /tmp/banniere.log 2>&1 &"
+att 6 en_bas && ok "bannière de Chrome : rangée en bas de l'écran" || { ko "bannière : $(cadre "")"; cat /tmp/banniere.log; }
+photo2 banniere; run "swaymsg -q '[title=partage] kill'" || true
 # --- en grille (Super + Maj + Espace) : sway garde la main
 run "swaymsg -q '[app_id=deux] floating enable; [app_id=une] floating disable; [app_id=une] focus'"; sleep 0.6; ranger Left; sleep 0.5; arbre | jq -e 'first(.. | objects | select(.app_id? == "une")) | .type == "con"' > /dev/null && ok "fenêtre en grille : elle y reste" || ko "grille"
 run "swaymsg -q '[app_id=une] floating enable, resize set 700 460, move absolute position 200 120'"; sleep 1.2; ranger Left; range une g || ko "une à gauche, encore"

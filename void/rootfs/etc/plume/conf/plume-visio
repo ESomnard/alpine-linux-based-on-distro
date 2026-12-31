@@ -81,6 +81,10 @@ from plume_gtk import (Fenetre, Gdk, GLib, Gtk, application, bouton, charger_css
 from gi.repository import GdkPixbuf, Gio, Pango  # noqa: E402
 
 LARGEUR, HAUTEUR = 212, 132     # un aperçu
+# Firefox garde une surface vide à 200 points de sa fenêtre, et wlroots 0.20 la compte dans l'image de la fenêtre : une bande
+# noire en haut et à gauche. On la mesure ici ; notre portail (void/portail/partage.patch) lit CADRE et recadre ce qu'il envoie
+VIDE = 198
+CADRE = ETAT + "-cadre"
 
 
 def sway(*args):
@@ -119,8 +123,25 @@ def nom_ecran(o):
     return vrai or "Écran " + o.get("name", "")
 
 
+def noire(pb, n):
+    """rien de dessiné dans les n premières lignes ni les n premières colonnes"""
+    d, pas, c, l = pb.get_pixels(), pb.get_rowstride(), pb.get_n_channels(), pb.get_width()
+    return not any(any(d[y * pas:y * pas + (l if y < n else n) * c]) for y in range(pb.get_height()))
+
+
+def fenetre(numero, l, h, echelle):
+    """image d'une fenêtre, sans ce qui l'entoure (ombre, bande vide) ; et la taille de cette bande"""
+    pb, k = photo(["-T", numero], l, h, echelle)
+    if not pb:
+        return None, 0
+    trop_l, trop_h = pb.get_width() / k - l, pb.get_height() / k - h
+    vide = VIDE if min(trop_l, trop_h) > VIDE - 8 and noire(pb, int(VIDE * k)) else 0
+    x, y = (int((vide + max(t - vide, 0) / 2) * k) for t in (trop_l, trop_h))
+    return pb.new_subpixbuf(x, y, min(round(l * k), pb.get_width() - x), min(round(h * k), pb.get_height() - y)), vide
+
+
 def photo(ou, l, h, echelle):
-    """image d'un écran (-o NOM) ou d'une fenêtre (-T NUMÉRO, même réduite ou sur un autre bureau), à la taille de l'aperçu"""
+    """image d'un écran (-o NOM) ou d'une fenêtre (-T NUMÉRO, même réduite ou sur un autre bureau) à la taille de l'aperçu ; réduction"""
     k = min(LARGEUR * echelle / max(l, 1), HAUTEUR * echelle / max(h, 1))
     try:
         r = subprocess.run(["grim", "-t", "ppm", "-s", f"{k:.4f}", *ou, "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -128,9 +149,9 @@ def photo(ou, l, h, echelle):
         c = GdkPixbuf.PixbufLoader()
         c.write(r.stdout)
         c.close()
-        return c.get_pixbuf()
+        return c.get_pixbuf(), k
     except (OSError, subprocess.TimeoutExpired, GLib.Error):
-        return None
+        return None, k
 
 
 class Choisir(Fenetre):
@@ -141,7 +162,7 @@ class Choisir(Fenetre):
         # une fenêtre en plein écran cacherait la nôtre : elle y retourne après le choix
         self.pleines = [n["id"] for n in noeuds(arbre) if n.get("fullscreen_mode") and n.get("visible")]
         ecrans, fenetres = self.lire(lignes, arbre)
-        super().__init__(app, "Partager l'écran", "plume-visio", 840, 640 if fenetres else 420)
+        super().__init__(app, "Partager l'écran", "plume-visio", 840, 640 if ecrans and fenetres or len(fenetres) > 3 else 420)
         charger_css("""
             flowboxchild { padding: 8px; border: 2px solid transparent; border-radius: 12px; }
             flowboxchild:hover { background: alpha(white, .07); }
@@ -153,7 +174,7 @@ class Choisir(Fenetre):
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
         v.pack_start(texte("Choisis ce que les autres vont voir.", "grand"), False, False, 0)
         dedans = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.listes, self.apercus = [], []
+        self.listes, self.apercus, self.vides = [], [], {}      # vides : pour chaque fenêtre, la bande à enlever
         if ecrans:
             self.liste(dedans, "Tout l'écran", "Ils voient tout ce qui s'y affiche, notifications comprises.", ecrans)
         if fenetres:
@@ -189,7 +210,7 @@ class Choisir(Fenetre):
                 l, h = r.get("width", 1920), r.get("height", 1080)
                 # photographié tout de suite, avant que notre fenêtre s'ouvre dessus
                 ecrans.append({"ligne": ligne, "nom": nom_ecran(o), "detail": f"{l} × {h}", "icone": "video-display",
-                               "image": photo(["-o", m[1]], l, h, self.echelle)})
+                               "image": photo(["-o", m[1]], l, h, self.echelle)[0]})
                 continue
             m = re.fullmatch(r"Window: (.*) \(([0-9a-f]+)\)", ligne, re.S)
             if m:
@@ -199,7 +220,7 @@ class Choisir(Fenetre):
                 r = n.get("rect") or {}
                 fenetres.append({"ligne": ligne, "nom": m[1] or ident or "Fenêtre sans titre", "detail": a.get_display_name() if a else ident,
                                  "icone": a.get_icon() if a and a.get_icon() else ident or "application-x-executable",
-                                 "ou": (["-T", m[2]], r.get("width", 1280), r.get("height", 800))})
+                                 "ou": (m[2], r.get("width", 1280), r.get("height", 800))})
         return ecrans, fenetres
 
     def liste(self, boite, titre, detail, choix):
@@ -233,7 +254,7 @@ class Choisir(Fenetre):
             bas.add(noms)
             case.add(bas)
             enfant = Gtk.FlowBoxChild(tooltip_text=c["nom"])
-            enfant.ligne = c["ligne"]
+            enfant.ligne, enfant.ou = c["ligne"], c.get("ou")
             enfant.add(case)
             f.add(enfant)
         self.listes.append(f)
@@ -247,8 +268,9 @@ class Choisir(Fenetre):
 
     def photographier(self):
         """dans un fil : les fenêtres une par une, la nôtre est déjà là"""
-        for image, (ou, l, h) in self.apercus:
-            GLib.idle_add(self.montrer, image, photo(ou, l, h, self.echelle))
+        for image, ou in self.apercus:
+            pb, self.vides[ou[0]] = fenetre(*ou, self.echelle)
+            GLib.idle_add(self.montrer, image, pb)
 
     def change(self, liste):
         """un seul choix pour les deux listes"""
@@ -259,9 +281,14 @@ class Choisir(Fenetre):
         self.oui.set_sensitive(any(f.get_selected_children() for f in self.listes))
 
     def valider(self):
-        for f in self.listes:
-            for c in f.get_selected_children():
+        for liste in self.listes:
+            for c in liste.get_selected_children():
                 self.reponse = c.ligne
+                numero = c.ou[0] if c.ou else "-"
+                if c.ou and numero not in self.vides:       # choisie avant son aperçu
+                    self.vides[numero] = fenetre(*c.ou, self.echelle)[1]
+                with open(CADRE, "w") as f:
+                    f.write(f"{numero} {self.vides.get(numero, 0)}\n")
         if self.reponse:
             self.close()
 
