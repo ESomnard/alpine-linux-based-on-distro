@@ -14,7 +14,7 @@ import sys
 import pexpect
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from vm_void import CHIFFRE, CONNEXION, PHRASE, PW, RESULTATS, UEFI, VM, die, live, step, uefi_neuf  # noqa: E402
+from vm_void import BOUCLES, CHIFFRE, CONNEXION, ELOGIND, PHRASE, PW, RESULTATS, UEFI, VM, die, live, step, uefi_neuf  # noqa: E402
 
 DISK = f"{RESULTATS}/disk.qcow2"
 # PLUME_TEST_PHASE2=1 : disque déjà installé, on ne refait que les vérifications
@@ -73,8 +73,10 @@ ok &= vm.check("partage d'écran : le portail livré par Plume (ou plus récent)
                r"portail:[01]\b[\s\S]*Écran : Il n'est pas partagé")
 ok &= vm.check("composants Plume installés (14 ou plus)", "xbps-query -l | grep -c ' plume-'", r"\b(1[4-9]|2[0-9])\b")
 for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "bluetoothd", "zramen", "polkitd", "cupsd", "avahi-daemon", "power-profiles-daemon",
-          "elogind", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien", "plume-temps"):
-    ok &= vm.check(f"service {s}", f"sudo -n true 2>/dev/null; echo {PW} | sudo -S sv status {s}", r"run:")
+          "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien", "plume-temps"):
+    ok &= vm.check(f"service {s}", f"sudo -n true 2>/dev/null; echo {PW} | sudo -S sv status {s}", rf"run: {s}: \(pid")
+ok &= vm.check("elogind : un seul, lancé par la première connexion", ELOGIND, r"instances:1 dossiers:prets service:aucun")
+ok &= vm.check("aucun service ne redémarre en boucle", f"echo {PW} | sudo -S true; {BOUCLES}", r"services-stables", 60)
 ok &= vm.check("écran de connexion plume-hud (greetd + cage)", "pgrep -af 'plume-hud --greeter'", r"plume-hud")
 ok &= vm.check("pare-feu actif", f"echo {PW} | sudo -S nft list chain inet filter input", r"policy drop")
 ok &= vm.check("AppArmor actif", "cat /sys/module/apparmor/parameters/enabled", r"Y")

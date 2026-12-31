@@ -302,7 +302,7 @@ static void aller_a_la_fenetre(pid_t pid)
 static bool essentiel(const struct proc *p)
 {
 	static const char *noms[] = { "runit", "runsvdir", "runsv", "sway", "greetd", "seatd", "dbus-daemon",
-				      "elogind", "udevd", "plume-shell", "Xwayland", NULL };
+				      "elogind", "elogind-daemon", "udevd", "plume-shell", "Xwayland", NULL };
 	if (p->pid == 1)
 		return true;
 	for (int i = 0; noms[i]; i++)

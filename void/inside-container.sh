@@ -71,7 +71,7 @@ cd "$M"
 	-p "$PKGS" \
 	-I "$I" \
 	-x "$W/void/postsetup.sh" \
-	-S "dbus seatd greetd iwd dhcpcd bluetoothd nftables zramen chronyd polkitd cupsd avahi-daemon power-profiles-daemon elogind socklog-unix nanoklogd earlyoom plume-entretien plume-temps" \
+	-S "dbus seatd greetd iwd dhcpcd bluetoothd nftables zramen chronyd polkitd cupsd avahi-daemon power-profiles-daemon socklog-unix nanoklogd earlyoom plume-entretien plume-temps" \
 	-k fr -l fr_FR.UTF-8 -s "${PLUME_COMPRESSION:-xz}" \
 	-T "Plume Linux (Void)" \
 	-C "live.user=plume $LSM ${PLUME_CMDLINE:-}" \

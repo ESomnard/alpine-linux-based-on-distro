@@ -10,7 +10,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from vm_void import PW, RESULTATS, VM, die, live, step  # noqa: E402
+from vm_void import BOUCLES, ELOGIND, PW, RESULTATS, VM, die, live, step  # noqa: E402
 
 ANCIEN = f"{RESULTATS}/ancien.qcow2"
 RESEAU = "-nic user,model=virtio-net-pci"
@@ -65,8 +65,10 @@ step("Phase 3 : après la mise à jour")
 vm = VM(MACHINE)
 vm.login("Test.Plume", PW)
 vm.sudo_durable()
-for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "polkitd", "elogind", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien", "plume-temps"):
-    ok &= vm.check(f"service {s}", f"sudo sv status {s}", r"run:")
+for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "polkitd", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien", "plume-temps"):
+    ok &= vm.check(f"service {s}", f"sudo sv status {s}", rf"run: {s}: \(pid")
+ok &= vm.check("elogind : un seul, lancé par la première connexion", ELOGIND, r"instances:1 dossiers:prets service:aucun")
+ok &= vm.check("aucun service ne redémarre en boucle", BOUCLES, r"services-stables", 60)
 ok &= vm.check("écran de connexion", "for i in $(seq 30); do pgrep -f 'plume-hud --greeter' >/dev/null && break; sleep 1; done; pgrep -af 'plume-hud --greeter'", r"plume-hud", 60)
 ok &= vm.check("accueil des consoles : celui de Plume, plus celui de la clé de Void", "cat /etc/issue", r"^(?![\s\S]*voidlinux)[\s\S]*Plume Linux")
 ok &= vm.check("pays du wifi réglé", "grep Country /etc/iwd/main.conf", r"Country=")
