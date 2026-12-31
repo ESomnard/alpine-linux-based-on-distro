@@ -139,6 +139,59 @@ static void bt_icon(cairo_t *cr, double cx, double cy, double h, uint32_t col)
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
 }
 
+/* quelqu'un écoute ou regarde : micro orange, caméra verte, écran partagé rouge ; dessiné vers la gauche depuis x,
+ * renvoie la largeur */
+#define CAPTE_L 21
+static double capte_icons(cairo_t *cr, double x, double cy)
+{
+	double debut = x;
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_set_line_width(cr, 1.5);
+	if (S.capte & CAPTE_ECRAN) { /* un écran, et une flèche qui en sort */
+		double cx = (x -= CAPTE_L) + CAPTE_L / 2.0;
+		rrect(cr, cx - 8, cy - 6, 16, 11, 2);
+		cairo_move_to(cr, cx - 4, cy + 7.5);
+		cairo_line_to(cr, cx + 4, cy + 7.5);
+		cairo_move_to(cr, cx, cy + 2.5);
+		cairo_line_to(cr, cx, cy - 3.5);
+		cairo_move_to(cr, cx - 2.5, cy - 1);
+		cairo_line_to(cr, cx, cy - 3.5);
+		cairo_line_to(cr, cx + 2.5, cy - 1);
+		rgba(cr, C_ERR, 1);
+		cairo_stroke(cr);
+	}
+	if (S.capte & CAPTE_CAMERA) {
+		double cx = (x -= CAPTE_L) + CAPTE_L / 2.0;
+		rgba(cr, C_OK, 1);
+		rrect(cr, cx - 8, cy - 5, 10.5, 10, 2.5);
+		cairo_fill(cr);
+		cairo_move_to(cr, cx + 4, cy - 1);
+		cairo_line_to(cr, cx + 7.5, cy - 3.5);
+		cairo_line_to(cr, cx + 7.5, cy + 3.5);
+		cairo_line_to(cr, cx + 4, cy + 1);
+		cairo_close_path(cr);
+		cairo_fill_preserve(cr);
+		cairo_stroke(cr);
+	}
+	if (S.capte & CAPTE_MICRO) {
+		double cx = (x -= CAPTE_L) + CAPTE_L / 2.0;
+		rgba(cr, 0xffb454, 1);
+		rrect(cr, cx - 2.8, cy - 8, 5.6, 10, 2.8);
+		cairo_fill(cr);
+		cairo_new_path(cr);
+		cairo_arc(cr, cx, cy - 1, 5.2, 0, M_PI);
+		cairo_move_to(cr, cx, cy + 4.2);
+		cairo_line_to(cr, cx, cy + 7.5);
+		cairo_move_to(cr, cx - 3, cy + 7.5);
+		cairo_line_to(cr, cx + 3, cy + 7.5);
+		cairo_stroke(cr);
+	}
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_MITER);
+	return debut - x;
+}
+
 static void bracket(cairo_t *cr, double x, double y, double dx, double dy, double L)
 {
 	cairo_move_to(cr, x, y + dy * L);
@@ -371,6 +424,14 @@ void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 		double kx0 = rx;
 		seg_text(cr, &rx, cy, C_LINE, S.kb);
 		o->zone[Z_CLAVIER] = (struct rect){ rx - 4, 0, kx0 - rx + 8, H };
+		sep(cr, &rx, cy);
+	}
+
+	o->zone[Z_CAPTE] = (struct rect){ 0 };
+	if (S.capte) {
+		double w = capte_icons(cr, rx, cy);
+		rx -= w;
+		o->zone[Z_CAPTE] = (struct rect){ rx - 4, 0, w + 8, H };
 		sep(cr, &rx, cy);
 	}
 
@@ -809,6 +870,12 @@ static const char *zone_nom(enum zone z, char *buf, size_t cap)
 		return "Éteindre, redémarrer, se déconnecter";
 	case Z_BUREAU:
 		return "Afficher le bureau";
+	case Z_CAPTE: {
+		static const char *qui[] = { "", "Micro utilisé", "Caméra allumée", "Micro et caméra utilisés", "Écran partagé",
+					     "Micro utilisé, écran partagé", "Caméra allumée, écran partagé",
+					     "Micro et caméra utilisés, écran partagé" };
+		return qui[S.capte & 7];
+	}
 	case Z_NB:
 		break;
 	}
@@ -911,6 +978,11 @@ static void draw_taches(struct output *o, cairo_t *cr, int W, int H)
 		w = txt_w(cr, FONT_SYM, 12, PANGO_WEIGHT_NORMAL, 0, buf);
 		c = element(o, cr, Z_MAJ, &x, w + 18, y);
 		txt(cr, FONT_SYM, 12, PANGO_WEIGHT_NORMAL, 0, C_CORNER, 1, c, cy, 1, 0, buf);
+	}
+	if (S.capte) {
+		int n = !!(S.capte & CAPTE_MICRO) + !!(S.capte & CAPTE_CAMERA) + !!(S.capte & CAPTE_ECRAN);
+		c = element(o, cr, Z_CAPTE, &x, n * CAPTE_L + 14, y);
+		capte_icons(cr, c + n * CAPTE_L / 2.0, cy);
 	}
 	o->task_fin = x - 8;
 }

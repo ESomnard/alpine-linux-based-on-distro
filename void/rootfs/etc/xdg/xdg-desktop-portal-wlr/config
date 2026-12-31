@@ -1,4 +1,7 @@
-# Plume — partage d'écran : s'il y a plusieurs écrans, clique sur celui à partager
+# Plume — partage d'écran : on choisit un écran ou une seule fenêtre, avec des aperçus (plume-visio) ;
+# un repère rouge reste dans la barre pendant tout le partage
 [screencast]
-chooser_type=simple
-chooser_cmd=slurp -f %o -or -b 02060bcc -c 4fb8e0
+chooser_type=dmenu
+chooser_cmd=plume-visio --choisir
+exec_before=plume-visio --debut
+exec_after=plume-visio --fin

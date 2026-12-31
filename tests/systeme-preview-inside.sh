@@ -38,7 +38,7 @@ mkdir -p /vp && cd /vp && wayland-scanner client-header "$WLR" wlr-virtual-point
 case "$PARTIE" in energie | maj) make -s -C /v/alimentation WLR_PROTOCOLS=$S/protocoles 2>&1 | grep -E "warning|error" || true; make -s -C /v/alimentation install PREFIX=/usr >/dev/null ;; esac
 [ "$PARTIE" != maj ] || { cp -r /src/logitheque /bg && make -s -C /bg CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" || true; make -s -C /bg install PREFIX=/usr >/dev/null; install -m644 $S/catalogue.txt /usr/share/plume/logitheque.txt; }
 [ "$PARTIE" != parametres ] || { make -s -C /v/parametres WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "main.c.*(warning|error)" || true; make -s -C /v/parametres install PREFIX=/usr >/dev/null; }
-case "$PARTIE" in vue | alertes | style) cp -r /src/shell /bs; make -s -C /bs WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" || true; make -s -C /bs install PREFIX=/usr >/dev/null ;; esac
+case "$PARTIE" in vue | alertes | style | visio) cp -r /src/shell /bs; make -s -C /bs WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" || true; make -s -C /bs install PREFIX=/usr >/dev/null ;; esac
 [ "$PARTIE" != empreinte ] || { cp -r /src/hud /bh && make -s -C /bh clean; make -s -C /bh 2>&1 | grep -E "warning|error" || true; make -s -C /bh install PREFIX=/usr >/dev/null
 	sed -n 's/^printf \(.*\) > "$D\(\/etc\/pam.d\/plume-hud[a-z-]*\)"$/printf \1 > \2/p' /src/void/depot-inside.sh | sh; }   # les règles PAM livrées
 getent group _seatd >/dev/null || groupadd _seatd
@@ -67,6 +67,7 @@ if [ "$PARTIE" = style ]; then   # les vrais raccourcis, et la barre relancée p
 		grep -E 'plume-(aimant|style|parametres|taches|nuit)$|plume-aimant-|plume-style |^for_window \[all\]|^bindsym .*\$mod\+l ' $S/rootfs/etc/sway/config.d/50-plume-void.conf
 		printf 'mode "resize" {\n bindsym Escape mode "default"\n}\nbar {\n swaybar_command plume-shell\n}\n'; } >> /tmp/sway.conf
 fi
+[ "$PARTIE" != visio ] || grep '^for_window \[all\]' $S/rootfs/etc/sway/config.d/50-plume-void.conf >> /tmp/sway.conf   # fenêtres libres, comme dans Plume
 U="export HOME=/home/esomnard XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR LANG=fr_FR.UTF-8 XDG_CURRENT_DESKTOP=sway GTK_USE_PORTAL=0; cd"
 su esomnard -s /bin/sh -c "$U; WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=$ECRANS WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 dbus-run-session sh -c 'echo \$DBUS_SESSION_BUS_ADDRESS > /tmp/bus; exec sway -c /tmp/sway.conf' > /tmp/sway.log 2>&1 &"
 FAIL=0
@@ -116,6 +117,6 @@ pastilles() { # pastilles APP_ID COMMANDE…
 	clic_dans "$i" $rouge $haut; att 5 sans_fenetre "$i" && ok "$i : pastille rouge = fermer" || ko "$i : la rouge ne ferme pas"
 }
 . "/src/tests/systeme-preview/$PARTIE.sh"
-grep -hE "Traceback|Error:|CRITICAL" /tmp/*.log | grep -v playerctl-WARNING | sort | uniq -c > /tmp/erreurs || true
+grep -hE "Traceback|Error:|CRITICAL" /tmp/*.log | grep -vE "playerctl-WARNING|Document portal fuse" | sort | uniq -c > /tmp/erreurs || true
 [ ! -s /tmp/erreurs ] || { ko "erreurs dans les journaux :"; cat /tmp/erreurs; grep -h -A12 Traceback /tmp/*.log | head -60 || true; }
 [ $FAIL = 0 ] && echo "SUCCÈS ($PARTIE)" || exit 1

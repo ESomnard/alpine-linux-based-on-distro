@@ -56,6 +56,9 @@ vm.login("Test.Plume", PW)
 step("Connexion de l'utilisateur OK")
 ok = True
 ok &= vm.check("glibc", "ldd --version | head -1", r"GNU libc|GLIBC")
+ok &= vm.check("partage d'écran : le portail livré par Plume (ou plus récent)",
+               "xbps-uhelper cmpver \"$(xbps-query -p pkgver xdg-desktop-portal-wlr)\" xdg-desktop-portal-wlr-0.9.0_1; echo \"portail:$?\"; plume-visio --etat",
+               r"portail:[01]\b[\s\S]*Écran : Il n'est pas partagé")
 ok &= vm.check("composants Plume installés (14 ou plus)", "xbps-query -l | grep -c ' plume-'", r"\b(1[4-9]|2[0-9])\b")
 for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "bluetoothd", "zramen", "polkitd", "cupsd", "avahi-daemon", "power-profiles-daemon",
           "elogind", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien", "plume-temps"):

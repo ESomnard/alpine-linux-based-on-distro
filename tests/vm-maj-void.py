@@ -78,6 +78,10 @@ ok &= vm.check("nouveautés lancées dans la session (presse-papiers, alarmes, b
 ok &= vm.check("touches de lecture, 2e écran, clés USB en français",
                "command -v playerctl wl-mirror && [ -e /etc/mpv/scripts/mpris.so ] && pgrep -u $(id -u) -f 'plume-ecrans --garde' && grep -qF '[app-name=plume-touches]' ~/.config/mako/config && grep -qF '[mode=jeu' ~/.config/mako/config && "
                "tr '\\0' '\\n' < /proc/$(pgrep -u $(id -u) -f bin/udiskie | head -1)/cmdline | grep udiskie.yml", r"udiskie\.yml")
+ok &= vm.check("partage d'écran : portail livré par Plume (ou plus récent), choix avec aperçus",
+               "xbps-uhelper cmpver \"$(xbps-query -p pkgver xdg-desktop-portal-wlr)\" xdg-desktop-portal-wlr-0.9.0_1; echo \"portail:$?\"; "
+               "grep ^chooser_cmd /etc/xdg/xdg-desktop-portal-wlr/config; command -v grim; plume-visio --etat",
+               r"portail:[01]\b[\s\S]*chooser_cmd=plume-visio --choisir[\s\S]*bin/grim[\s\S]*Il n'est pas partagé")
 ok &= vm.check("elogind : session active", "loginctl show-session $XDG_SESSION_ID -p Active", r"Active=yes")
 ok &= vm.check("trousseau ouvert avec le mot de passe de la session",
                "printf secret-essai | timeout 20 secret-tool store --label=essai service plume-essai && timeout 20 secret-tool lookup service plume-essai", r"secret-essai", 60)

@@ -2,9 +2,11 @@
 #include "shell.h"
 
 #include <dirent.h>
+#include <glob.h>
 #include <linux/genetlink.h>
 #include <linux/nl80211.h>
 #include <net/if.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -297,13 +299,39 @@ static void read_trash(void)
 }
 #endif
 
+/* quelqu'un écoute ou regarde : le noyau dit si un micro enregistre et si la caméra est ouverte, plume-visio si l'écran
+ * est partagé (le numéro du programme qui le filme) */
+static void read_capte(void)
+{
+	static const char *racine; /* essais : d'autres /proc et /sys */
+	if (!racine && !(racine = getenv("PLUME_SHELL_RACINE")))
+		racine = "";
+	char p[300], b[64];
+	int c = 0;
+	glob_t g = { 0 };
+	snprintf(p, sizeof p, "%s/proc/asound/card*/pcm*c/sub*/status", racine);
+	glob(p, GLOB_NOSORT, NULL, &g);
+	for (size_t i = 0; i < g.gl_pathc; i++)
+		if (read_line(g.gl_pathv[i], b, sizeof b) && strstr(b, "RUNNING"))
+			c |= CAPTE_MICRO;
+	globfree(&g);
+	snprintf(p, sizeof p, "%s/sys/module/uvcvideo/refcnt", racine);
+	if (read_line(p, b, sizeof b) && atoi(b) > 0)
+		c |= CAPTE_CAMERA;
+	const char *rt = getenv("XDG_RUNTIME_DIR");
+	snprintf(p, sizeof p, "%s/plume-visio", rt ? rt : "");
+	if (read_line(p, b, sizeof b) && atoi(b) > 0 && kill(atoi(b), 0) == 0)
+		c |= CAPTE_ECRAN;
+	S.capte = c;
+}
+
 /* la barre n'est redessinée que si ce qu'elle montre a changé */
 static void comparer(void)
 {
 	static char avant[1024];
 	char e[sizeof avant];
-	int n = snprintf(e, sizeof e, "%d %d %d %d %d %d %d %d %d %s %s", S.bat, S.charging, S.online, S.wifi, S.wifi_dbm, S.bt,
-			 S.vol, S.muted, S.maj, S.maj_version, S.kb);
+	int n = snprintf(e, sizeof e, "%d %d %d %d %d %d %d %d %d %d %s %s", S.bat, S.charging, S.online, S.wifi, S.wifi_dbm, S.bt,
+			 S.vol, S.muted, S.maj, S.capte, S.maj_version, S.kb);
 	bool mesures = true;
 #ifdef PLUME_VOID
 	mesures = !S.taches; /* la barre des tâches ne montre ni processeur ni mémoire */
@@ -326,6 +354,7 @@ void sys_relire(void)
 	volume("");
 	ipc_refresh_inputs();
 	read_ime();
+	read_capte();
 	comparer();
 }
 
@@ -340,6 +369,7 @@ void sys_update(void)
 	read_power();
 	read_net();
 	read_maj();
+	read_capte();
 	if (now_s() - relu >= 10)
 		sys_relire();
 	comparer();

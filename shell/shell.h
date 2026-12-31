@@ -85,7 +85,8 @@ struct surf {
 };
 
 /* éléments de la barre du haut et de la barre des tâches */
-enum zone { Z_MENU, Z_VUE, Z_MAJ, Z_CLAVIER, Z_BT, Z_RESEAU, Z_SON, Z_BATTERIE, Z_HEURE, Z_ETEINDRE, Z_BUREAU, Z_NB };
+enum zone { Z_MENU, Z_VUE, Z_MAJ, Z_CLAVIER, Z_BT, Z_RESEAU, Z_SON, Z_BATTERIE, Z_HEURE, Z_ETEINDRE, Z_BUREAU,
+	    Z_CAPTE, Z_NB };
 
 struct output {
 	struct wl_list link;
@@ -126,6 +127,8 @@ struct app {
 	double bounce_t;        /* rebond pendant le lancement : heure du clic (0 = pas de rebond) */
 #endif
 };
+
+enum { CAPTE_MICRO = 1, CAPTE_CAMERA = 2, CAPTE_ECRAN = 4 };
 
 struct shell {
 	struct wl_display *display;
@@ -188,6 +191,7 @@ struct shell {
 	char maj_version[16]; /* nouvelle version d'Alpine publiée, ex. « 3.25 » */
 	bool charging, online, wifi, muted, bt;
 	int wifi_dbm;       /* force du wifi, 0 = inconnue */
+	int capte;          /* quelqu'un écoute ou regarde : CAPTE_MICRO | CAPTE_CAMERA | CAPTE_ECRAN */
 	int cpu_hist[CPU_HIST];
 	double relire_a;          /* quand relire le volume et la saisie, 0 : rien de prévu */
 	unsigned long long prev_idle, prev_total;

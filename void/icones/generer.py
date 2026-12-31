@@ -81,6 +81,9 @@ icon('plume-nuit', '#1e1b4b', '#6d28d9', '''    <path d="M76 34a30 30 0 1 0 18 4
 icon('plume-veille', '#334155', '#0f766e', '''    <rect x="30" y="38" width="68" height="44" rx="6" fill="#fff" fill-opacity=".14"/>
     <path d="M52 94h24M64 82v12"/>
     <path d="M56 50h16l-16 20h16" stroke-width="6"/>''')
+icon('plume-visio', '#f43f5e', '#6d28d9', '''    <rect x="28" y="34" width="72" height="50" rx="8" fill="#fff" fill-opacity=".16"/>
+    <path d="M50 98h28"/>
+    <path d="M64 72V48M53 58l11-11 11 11" stroke-width="7"/>''')
 icon('plume-sauvegarde', '#f59e0b', '#ef4444', '''    <path d="M44 80a16 16 0 0 1-2-32 22 22 0 0 1 42-4 18 18 0 0 1 4 36z" fill="#fff" fill-opacity=".18"/>
     <path d="M64 88V60M54 70l10-10 10 10"/>''')
 icon('plume-accessibilite', '#0ea5e9', '#2563eb', '''    <circle cx="64" cy="64" r="34" stroke-width="5"/>

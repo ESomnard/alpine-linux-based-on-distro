@@ -540,6 +540,9 @@ static void click_zone(enum zone z, uint32_t button)
 	case Z_BUREAU: /* plume-aimant : toutes les fenêtres se réduisent, puis reviennent */
 		free(ipc_query(10, "plume-aimant-bureau")); /* SEND_TICK */
 		break;
+	case Z_CAPTE: /* qui écoute, qui regarde ; couper le micro, arrêter le partage */
+		spawn("command -v plume-visio >/dev/null && exec plume-visio || exec plume-son");
+		break;
 	case Z_NB:
 		break;
 	}

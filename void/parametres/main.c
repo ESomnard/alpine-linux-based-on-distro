@@ -62,6 +62,7 @@ static const struct entry E[] = {
 	{ "Système", "Stockage", "Place libre, nettoyage, disques", "plume-stockage", "plume-systeme stockage", "disque espace place nettoyer cache formater clé usb santé smart panne" },
 	{ "Système", "Imprimantes", "Ajouter, régler, file d'attente", "plume-imprimantes", "system-config-printer", "imprimante imprimer impression papier encre cups" },
 	{ "Système", "Pare-feu", "Ports ouverts, protection", "plume-parefeu", "plume-systeme parefeu", "firewall port sécurité réseau" },
+	{ "Système", "Micro, caméra et écran", "Qui les utilise en ce moment", "plume-visio", "plume-visio", "confidentialité vie privée micro caméra webcam écran partagé visio écoute filmer espion" },
 	{ "Système", "Mises à jour", "Système et applications", "plume-maj",
 	  "PLUME_MAJ_FENETRE=1 exec plume-terminal -a plume-maj -T 'Mises à jour' plume-maj", "maj mise à jour update" },
 	{ "Système", "Énergie", "Batterie, veille, économie", "plume-batterie", "plume-systeme energie", "batterie énergie économie performance veille prolongée verrouillage éteindre écran inactif capot hibernation limite charge 80 ménager" },

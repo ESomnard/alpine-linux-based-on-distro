@@ -1,0 +1,398 @@
+#!/usr/bin/python3 -I
+"""
+plume-visio — partage d'écran, micro et caméra.
+
+  plume-visio              qui les utilise en ce moment ; couper le micro, arrêter le partage
+                           (clic sur leur repère de couleur, dans la barre)
+  plume-visio --etat       la même chose, en texte
+  plume-visio --choisir    ce que les autres verront : tout un écran, ou une seule fenêtre. Lancé par le portail
+                           (xdg-desktop-portal-wlr) quand une appli veut partager : la liste arrive sur l'entrée,
+                           la ligne choisie ressort, ou rien si on annule
+  plume-visio --debut      un partage commence : le repère de la barre s'allume
+  plume-visio --fin        tous sont finis : il s'éteint
+"""
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+PORTAIL = "/usr/libexec/xdg-desktop-portal-wlr"
+ETAT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "plume-visio")   # lu par plume-shell
+
+
+def portail():
+    """le numéro du programme qui filme l'écran pour les autres, ou None"""
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if os.readlink(f"/proc/{p}/exe").startswith(PORTAIL):
+                return int(p)
+        except OSError:
+            pass
+    return None
+
+
+def partage():
+    """le même, seulement pendant un partage"""
+    try:
+        with open(ETAT) as f:
+            p = int(f.read())
+        os.kill(p, 0)
+        return p
+    except (OSError, ValueError):
+        return None
+
+
+def arreter_partage():
+    """le repère ne s'éteint que quand plus rien n'est filmé"""
+    p = partage()
+    for essai in range(80):
+        if not p or portail() != p:
+            signaler(False)
+            return
+        if essai in (0, 40):    # demandé ; forcé s'il ne répond pas en deux secondes
+            try:
+                os.kill(p, signal.SIGKILL if essai else signal.SIGTERM)
+            except OSError:
+                pass
+        time.sleep(0.05)
+
+
+def signaler(debut):
+    """allume ou éteint le repère de la barre"""
+    p = portail() if debut else None
+    if p:
+        with open(ETAT, "w") as f:
+            f.write(str(p))
+    elif os.path.exists(ETAT):
+        os.unlink(ETAT)
+    subprocess.run(["swaymsg", "-q", "-t", "send_tick", "plume-etat"], stderr=subprocess.DEVNULL)
+
+
+if sys.argv[1:] in (["--debut"], ["--fin"]):
+    signaler(sys.argv[1] == "--debut")
+    sys.exit(0)
+
+sys.path.insert(0, os.environ.get("PLUME_LIB") or "/usr/lib/plume")
+from plume_gtk import (Fenetre, Gdk, GLib, Gtk, application, bouton, charger_css, commande, en_fond, style,  # noqa: E402
+                       texte)
+from gi.repository import GdkPixbuf, Gio, Pango  # noqa: E402
+
+LARGEUR, HAUTEUR = 212, 132     # un aperçu
+
+
+def sway(*args):
+    """réponse de sway, ou une liste vide"""
+    try:
+        return json.loads(commande("swaymsg", "-r", *args)[1])
+    except ValueError:
+        return []
+
+
+def noeuds(n):
+    """toutes les fenêtres de l'arbre de sway"""
+    if n.get("pid"):
+        yield n
+    for e in n.get("nodes", []) + n.get("floating_nodes", []):
+        yield from noeuds(e)
+
+
+# ------------------------------------------------------------------ choisir ce qu'on partage
+
+def applis():
+    """identifiant d'une fenêtre, en minuscules -> l'application installée"""
+    t = {}
+    for a in Gio.AppInfo.get_all():
+        ident = (a.get_id() or "").removesuffix(".desktop")
+        for cle in (ident, a.get_startup_wm_class() or "", ident.rsplit(".", 1)[-1]):
+            if cle:
+                t.setdefault(cle.lower(), a)
+    return t
+
+
+def nom_ecran(o):
+    if re.match(r"(eDP|LVDS|DSI)", o.get("name", "")):
+        return "Écran de l'ordinateur"
+    vrai = " ".join(x for x in (o.get("make"), o.get("model")) if x and x.lower() != "unknown")
+    return vrai or "Écran " + o.get("name", "")
+
+
+def photo(ou, l, h, echelle):
+    """image d'un écran (-o NOM) ou d'une fenêtre (-T NUMÉRO, même réduite ou sur un autre bureau), à la taille de l'aperçu"""
+    k = min(LARGEUR * echelle / max(l, 1), HAUTEUR * echelle / max(h, 1))
+    try:
+        r = subprocess.run(["grim", "-t", "ppm", "-s", f"{k:.4f}", *ou, "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           stdin=subprocess.DEVNULL, timeout=5)
+        c = GdkPixbuf.PixbufLoader()
+        c.write(r.stdout)
+        c.close()
+        return c.get_pixbuf()
+    except (OSError, subprocess.TimeoutExpired, GLib.Error):
+        return None
+
+
+class Choisir(Fenetre):
+    def __init__(self, app, lignes):
+        self.echelle = max([o.get("scale") or 1 for o in sway("-t", "get_outputs")] + [1])
+        arbre = sway("-t", "get_tree") or {}
+        self.reponse = None
+        # une fenêtre en plein écran cacherait la nôtre : elle y retourne après le choix
+        self.pleines = [n["id"] for n in noeuds(arbre) if n.get("fullscreen_mode") and n.get("visible")]
+        ecrans, fenetres = self.lire(lignes, arbre)
+        super().__init__(app, "Partager l'écran", "plume-visio", 840, 640 if fenetres else 420)
+        charger_css("""
+            flowboxchild { padding: 8px; border: 2px solid transparent; border-radius: 12px; }
+            flowboxchild:hover { background: alpha(white, .07); }
+            flowboxchild:selected { background: alpha(@plume, .20); border-color: @plume; color: white; }
+            flowboxchild:focus { outline: none; }
+            .apercu { background: #02060b; border: 1px solid alpha(@plume, .25); border-radius: 6px; }""")
+        for i in self.pleines:
+            commande("swaymsg", "-q", f"[con_id={i}] fullscreen disable")
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
+        v.pack_start(texte("Choisis ce que les autres vont voir.", "grand"), False, False, 0)
+        dedans = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.listes, self.apercus = [], []
+        if ecrans:
+            self.liste(dedans, "Tout l'écran", "Ils voient tout ce qui s'y affiche, notifications comprises.", ecrans)
+        if fenetres:
+            self.liste(dedans, "Une seule fenêtre", "Ils ne voient qu'elle, même si une autre passe devant.", fenetres)
+        if not ecrans and not fenetres:
+            dedans.add(texte("Aucune fenêtre ouverte à partager.", "doux"))
+        d = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        d.add(dedans)
+        v.pack_start(d, True, True, 0)
+        bas = Gtk.Box(spacing=8)
+        bas.pack_start(texte("Pendant le partage, un repère rouge reste allumé dans la barre.", "doux"), True, True, 0)
+        self.oui = bouton("Partager", self.valider, "principal")
+        self.oui.set_sensitive(False)
+        bas.pack_end(self.oui, False, False, 0)
+        bas.pack_end(bouton("Annuler", self.close), False, False, 0)
+        v.pack_start(bas, False, False, 0)
+        self.add(v)
+        self.connect("key-press-event", lambda _, e: e.keyval == Gdk.KEY_Escape and (self.close() or True))
+        self.connect("destroy", lambda _: [commande("swaymsg", "-q", f"[con_id={i}] fullscreen enable") for i in self.pleines])
+        en_fond(self.photographier)
+
+    def lire(self, lignes, arbre):
+        """la liste du portail : « Monitor: NOM description », « Window: titre (numéro) » ; seulement ce que l'appli accepte"""
+        sorties = {o.get("name"): o for o in sway("-t", "get_outputs")}
+        par_numero = {n.get("foreign_toplevel_identifier"): n for n in noeuds(arbre)}
+        connues = applis()
+        ecrans, fenetres = [], []
+        for ligne in lignes:
+            m = re.fullmatch(r"Monitor: (\S+).*", ligne)
+            if m:
+                o = sorties.get(m[1], {"name": m[1]})
+                r = o.get("rect") or {}
+                l, h = r.get("width", 1920), r.get("height", 1080)
+                # photographié tout de suite, avant que notre fenêtre s'ouvre dessus
+                ecrans.append({"ligne": ligne, "nom": nom_ecran(o), "detail": f"{l} × {h}", "icone": "video-display",
+                               "image": photo(["-o", m[1]], l, h, self.echelle)})
+                continue
+            m = re.fullmatch(r"Window: (.*) \(([0-9a-f]+)\)", ligne, re.S)
+            if m:
+                n = par_numero.get(m[2], {})
+                ident = n.get("app_id") or (n.get("window_properties") or {}).get("class") or ""
+                a = connues.get(ident.lower())
+                r = n.get("rect") or {}
+                fenetres.append({"ligne": ligne, "nom": m[1] or ident or "Fenêtre sans titre", "detail": a.get_display_name() if a else ident,
+                                 "icone": a.get_icon() if a and a.get_icon() else ident or "application-x-executable",
+                                 "ou": (["-T", m[2]], r.get("width", 1280), r.get("height", 800))})
+        return ecrans, fenetres
+
+    def liste(self, boite, titre, detail, choix):
+        t = Gtk.Box(spacing=10, margin_top=4)
+        t.add(texte(titre, "section"))
+        t.add(texte(detail, "doux"))
+        boite.pack_start(t, False, False, 0)
+        f = Gtk.FlowBox(homogeneous=True, max_children_per_line=3, min_children_per_line=1, column_spacing=6, row_spacing=6,
+                        activate_on_single_click=False, valign=Gtk.Align.START, halign=Gtk.Align.START)
+        f.connect("selected-children-changed", self.change)
+        f.connect("child-activated", lambda *_: self.valider())      # double-clic, ou Entrée
+        for c in choix:
+            case = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            cadre = style(Gtk.Box(width_request=LARGEUR, height_request=HAUTEUR, halign=Gtk.Align.CENTER), "apercu")
+            image = Gtk.Image(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, icon_name="image-loading-symbolic", pixel_size=24)
+            cadre.pack_start(image, True, True, 0)
+            case.add(cadre)
+            if c.get("ou"):
+                self.apercus.append((image, c["ou"]))
+            else:
+                self.montrer(image, c.get("image"))
+            bas = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+            ic = c["icone"]
+            if isinstance(ic, str):
+                ic = Gio.ThemedIcon.new(ic if Gtk.IconTheme.get_default().has_icon(ic) else "application-x-executable")
+            bas.add(Gtk.Image(gicon=ic, pixel_size=22))
+            noms = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            for x, classe in ((c["nom"], None), (c["detail"], "doux")):
+                e = Gtk.Label(label=x, xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=26)
+                noms.add(style(e, classe) if classe else e)
+            bas.add(noms)
+            case.add(bas)
+            enfant = Gtk.FlowBoxChild(tooltip_text=c["nom"])
+            enfant.ligne = c["ligne"]
+            enfant.add(case)
+            f.add(enfant)
+        self.listes.append(f)
+        boite.pack_start(f, False, False, 0)
+
+    def montrer(self, image, pb):
+        if pb:
+            image.set_from_surface(Gdk.cairo_surface_create_from_pixbuf(pb, int(round(self.echelle)) or 1, None))
+        else:
+            image.set_from_icon_name("image-missing-symbolic", Gtk.IconSize.DIALOG)
+
+    def photographier(self):
+        """dans un fil : les fenêtres une par une, la nôtre est déjà là"""
+        for image, (ou, l, h) in self.apercus:
+            GLib.idle_add(self.montrer, image, photo(ou, l, h, self.echelle))
+
+    def change(self, liste):
+        """un seul choix pour les deux listes"""
+        if liste.get_selected_children():
+            for autre in self.listes:
+                if autre is not liste:
+                    autre.unselect_all()
+        self.oui.set_sensitive(any(f.get_selected_children() for f in self.listes))
+
+    def valider(self):
+        for f in self.listes:
+            for c in f.get_selected_children():
+                self.reponse = c.ligne
+        if self.reponse:
+            self.close()
+
+
+# ------------------------------------------------------------------ qui écoute, qui regarde
+
+def branchements():
+    """d'après PipeWire : applis branchées sur le micro, la caméra, l'écran partagé"""
+    r = {"micro": set(), "camera": set(), "ecran": set()}
+    try:
+        objets = json.loads(commande("pw-dump")[1])
+    except ValueError:
+        return r
+    n = {o["id"]: (o.get("info") or {}).get("props") or {} for o in objets if o.get("type") == "PipeWire:Interface:Node"}
+    for o in objets:
+        if o.get("type") != "PipeWire:Interface:Link":
+            continue
+        i = o.get("info") or {}
+        de, vers = n.get(i.get("output-node-id"), {}), n.get(i.get("input-node-id"), {})
+        genre = de.get("media.class", "")
+        quoi = "micro" if genre.startswith("Audio/Source") else None if not genre.startswith("Video/Source") else \
+            "ecran" if "portal" in de.get("node.name", "") else "camera"
+        if quoi:
+            r[quoi].add(vers.get("application.name") or vers.get("node.description") or vers.get("node.name") or "une application")
+    return r
+
+
+def cameras_ouvertes():
+    """les applis qui lisent la caméra sans passer par PipeWire"""
+    r = set()
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if any(os.readlink(f"/proc/{p}/fd/{f}").startswith("/dev/video") for f in os.listdir(f"/proc/{p}/fd")):
+                with open(f"/proc/{p}/comm") as c:
+                    r.add(c.read().strip())
+        except OSError:
+            pass
+    return r - {"pipewire", "wireplumber"}
+
+
+def mesurer():
+    r = branchements()
+    r["camera"] |= cameras_ouvertes()
+    code, volume = commande("wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@")
+    r["coupe"] = None if code or "Volume" not in volume else "MUTED" in volume    # None : pas de micro
+    r["partage"] = partage() is not None
+    if not r["partage"]:
+        r["ecran"] = set()
+    return r
+
+
+def phrases(r):
+    """pour chacun : ce qu'on en dit, et s'il sert en ce moment"""
+    micro, camera, ecran = (", ".join(sorted(r[c], key=str.lower)) for c in ("micro", "camera", "ecran"))
+    return {"micro": ("Coupé : personne ne t'entend.", False) if r["coupe"] else (f"Écouté par : {micro}", True) if micro else
+            ("Aucun micro." if r["coupe"] is None else "Personne ne l'écoute.", False),
+            "camera": (f"Allumée par : {camera}", True) if camera else ("Éteinte.", False),
+            "ecran": (f"Partagé, vu par : {ecran or 'une application'}", True) if r["partage"] else ("Il n'est pas partagé.", False)}
+
+
+class Etat(Fenetre):
+    def __init__(self, app, _):
+        super().__init__(app, "Micro, caméra et écran", "plume-visio", 560, 420)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
+        v.set_size_request(524, -1)     # sinon GTK compte la hauteur du texte plié au plus étroit : fenêtre trop haute
+        v.add(texte("Qui t'écoute, qui te regarde", "grand"))
+        self.cartes = {}
+        for cle, nom, icone, clic in (("micro", "Micro", "audio-input-microphone", self.couper),
+                                      ("camera", "Caméra", "camera-web", None), ("ecran", "Écran", "video-display", self.arreter)):
+            c = style(Gtk.Box(spacing=14), "carte")
+            c.add(Gtk.Image(icon_name=icone, pixel_size=32))
+            t = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
+            t.add(texte(nom, "section"))
+            etat = texte("…")
+            t.add(etat)
+            c.pack_start(t, True, True, 0)
+            b = bouton("", clic) if clic else None
+            if b:
+                b.set_no_show_all(True)
+                c.pack_end(b, False, False, 0)
+            self.cartes[cle] = (etat, b)
+            v.add(c)
+        v.add(texte("Dans la barre : micro orange, caméra verte, écran partagé rouge. Un micro Bluetooth n'allume pas le repère, "
+                    "mais il est compté ici.", "doux"))
+        self.add(v)
+        self.en_cours = False
+        self.relire()
+        GLib.timeout_add(1500, self.relire)
+
+    def relire(self):
+        if not self.en_cours:
+            self.en_cours = True
+            en_fond(mesurer, self.afficher)
+        return True
+
+    def afficher(self, r):
+        self.en_cours = False
+        for cle, (dit, pris) in phrases(r).items():
+            etat, b = self.cartes[cle]
+            etat.set_text(dit)
+            c = etat.get_style_context()
+            c.add_class("attention") if pris else c.remove_class("attention")
+            if cle == "micro":
+                b.set_visible(r["coupe"] is not None)
+                b.set_label("Remettre le micro" if r["coupe"] else "Couper le micro")
+            elif cle == "ecran":
+                b.set_visible(r["partage"])
+                b.set_label("Arrêter le partage")
+
+    def couper(self):
+        en_fond(lambda: commande("wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"), lambda _: self.relire())
+
+    def arreter(self):
+        """le portail prévient les applis et s'arrête ; il repart à la prochaine demande"""
+        en_fond(arreter_partage, lambda _: self.relire())
+
+
+if sys.argv[1:] == ["--choisir"]:
+    liste = [x for x in sys.stdin.read().split("\n") if x]
+    gardee = []
+    choix = application("plume-visio-choisir", lambda a, _: gardee.append(Choisir(a, liste)) or gardee[0])
+    GLib.set_prgname("plume-visio")
+    choix.run(["plume-visio"])
+    if gardee and gardee[0].reponse:
+        print(gardee[0].reponse, flush=True)
+    sys.exit(0)
+if sys.argv[1:] == ["--etat"]:
+    for nom, (dit, _) in zip(("Micro", "Caméra", "Écran"), phrases(mesurer()).values()):
+        print(f"{nom} : {dit}")
+    sys.exit(0)
+if len(sys.argv) > 1:
+    print(__doc__.strip())
+    sys.exit(0 if sys.argv[1] in ("-h", "--help", "--aide") else 2)
+sys.exit(application("plume-visio", Etat).run(["plume-visio"]))

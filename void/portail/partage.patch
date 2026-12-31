@@ -1,0 +1,281 @@
+Partage d'écran : deux compléments à xdg-desktop-portal-wlr 0.9.0 (void/depot-inside.sh).
+
+1. Une image complète chaque seconde, même quand rien ne bouge. Le compositeur ne renvoie une image que si
+   l'écran ou la fenêtre partagée change. Un navigateur ouvre souvent deux fois le même partage (l'aperçu,
+   puis l'appel) : le deuxième restait noir devant une fenêtre immobile. Après une seconde sans changement,
+   on rouvre une séance de capture : sa première image est immédiate et complète.
+
+2. Arrêté (SIGTERM : « Arrêter le partage » dans plume-visio), il ferme d'abord chaque partage : l'appli est
+   prévenue, au lieu de garder la dernière image figée.
+
+diff -ru v090/include/screencast_common.h neuf/include/screencast_common.h
+--- v090/include/screencast_common.h	2026-11-12 12:42:18.000000000 +0100
++++ neuf/include/screencast_common.h	2026-12-31 07:30:43.827574993 +0100
+@@ -176,6 +176,7 @@
+ struct xdpw_screencast_ext_session {
+ 	struct ext_image_copy_capture_session_v1 *capture_session;
+ 	struct ext_image_copy_capture_frame_v1 *frame;
++	struct xdpw_timer *refresh; // Plume: still source, see ext_frame_refresh()
+ };
+ 
+ struct xdpw_screencast_wlr_session {
+@@ -252,6 +253,7 @@
+ 
+ void xdpw_buffer_constraints_init(struct xdpw_buffer_constraints *constraints);
+ void xdpw_buffer_constraints_finish(struct xdpw_buffer_constraints *constraints);
++bool xdpw_buffer_constraints_equal(const struct xdpw_buffer_constraints *a, const struct xdpw_buffer_constraints *b);
+ bool xdpw_buffer_constraints_move(struct xdpw_buffer_constraints *dst, struct xdpw_buffer_constraints *src);
+ uint32_t xdpw_count_dmabuf_modifiers(struct xdpw_screencast_instance *cast, uint32_t drm_format);
+ void xdpw_query_dmabuf_modifiers(struct xdpw_screencast_instance *cast, uint32_t drm_format,
+diff -ru v090/src/core/main.c neuf/src/core/main.c
+--- v090/src/core/main.c	2026-11-12 12:42:18.000000000 +0100
++++ neuf/src/core/main.c	2026-12-31 07:58:30.708126516 +0100
+@@ -1,6 +1,9 @@
+ #include <errno.h>
++#include <signal.h>
++#include <stdint.h>
+ #include <stdlib.h>
+ #include <stdio.h>
++#include <sys/eventfd.h>
+ #include <sys/timerfd.h>
+ #include <getopt.h>
+ #include <poll.h>
+@@ -16,6 +19,7 @@
+ 	EVENT_LOOP_WAYLAND,
+ 	EVENT_LOOP_PIPEWIRE,
+ 	EVENT_LOOP_TIMER,
++	EVENT_LOOP_STOP,
+ };
+ 
+ static const char service_name[] = "org.freedesktop.impl.portal.desktop.wlr";
+@@ -36,6 +40,17 @@
+ 	return rc;
+ }
+ 
++// Plume: asked to stop, end every session first, so that the applications know
++static int stop_fd = -1;
++
++static void handle_stop(int sig) {
++	int saved = errno;
++	uint64_t one = 1;
++	ssize_t n = write(stop_fd, &one, sizeof(one));
++	(void)n;
++	errno = saved;
++}
++
+ static int handle_name_lost(sd_bus_message *m, void *userdata, sd_bus_error *ret_error) {
+ 	logprint(INFO, "dbus: lost name, closing connection");
+ 	sd_bus_close(sd_bus_message_get_bus(m));
+@@ -187,10 +202,20 @@
+ 		[EVENT_LOOP_TIMER] = {
+ 			.fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC),
+ 			.events = POLLIN,
+-		}
++		},
++		[EVENT_LOOP_STOP] = {
++			.fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK),
++			.events = POLLIN,
++		},
+ 	};
+ 
+ 	state.timer_poll_fd = pollfds[EVENT_LOOP_TIMER].fd;
++	stop_fd = pollfds[EVENT_LOOP_STOP].fd;
++	if (stop_fd >= 0) {
++		struct sigaction stop = { .sa_handler = handle_stop };
++		sigemptyset(&stop.sa_mask);
++		sigaction(SIGTERM, &stop, NULL);
++	}
+ 
+ 	while (1) {
+ 		// sd-bus requires that we update FD/events/timeout every time we poll
+@@ -217,11 +242,25 @@
+ 		int msec_timeout = usec_timeout == UINT64_MAX ? -1 : (int)((usec_timeout + 999) / 1000);
+ 
+ 		ret = poll(pollfds, sizeof(pollfds) / sizeof(pollfds[0]), msec_timeout);
++		if (ret < 0 && errno == EINTR) {
++			continue;
++		}
+ 		if (ret < 0) {
+ 			logprint(ERROR, "poll failed: %s", strerror(errno));
+ 			goto error;
+ 		}
+ 
++		if (pollfds[EVENT_LOOP_STOP].revents & POLLIN) {
++			logprint(INFO, "event-loop: asked to stop");
++			while (!wl_list_empty(&state.xdpw_sessions)) {
++				struct xdpw_session *sess = wl_container_of(state.xdpw_sessions.next, sess, link);
++				xdpw_session_destroy(sess);
++			}
++			wl_display_flush(state.wl_display);
++			sd_bus_flush(state.bus);
++			break;
++		}
++
+ 		if (pollfds[EVENT_LOOP_DBUS].revents & POLLHUP) {
+ 			logprint(INFO, "event-loop: disconnected from dbus");
+ 			break;
+diff -ru v090/src/screencast/ext_image_copy.c neuf/src/screencast/ext_image_copy.c
+--- v090/src/screencast/ext_image_copy.c	2026-11-12 12:42:18.000000000 +0100
++++ neuf/src/screencast/ext_image_copy.c	2026-12-31 07:30:43.827845644 +0100
+@@ -131,6 +131,13 @@
+ 		fmt->stride = bpp * cast->pending_constraints.width;
+ 	}
+ 
++	// Plume: a session recreated by ext_frame_refresh() announces what we already know
++	if (xdpw_buffer_constraints_equal(&cast->current_constraints, &cast->pending_constraints)) {
++		xdpw_buffer_constraints_finish(&cast->pending_constraints);
++		xdpw_buffer_constraints_init(&cast->pending_constraints);
++		return;
++	}
++
+ 	if (xdpw_buffer_constraints_move(&cast->current_constraints, &cast->pending_constraints)) {
+ 		logprint(DEBUG, "ext: buffer constraints changed");
+ 		xdpw_gbm_device_update(cast);
+@@ -196,16 +203,22 @@
+ 	logprint(TRACE, "ext: timestamp %"PRIu64":%"PRIu32, cast->current_frame.tv_sec, cast->current_frame.tv_nsec);
+ }
+ 
++static void ext_frame_finish(struct xdpw_screencast_instance *cast) {
++	if (cast->ext_session.frame) {
++		ext_image_copy_capture_frame_v1_destroy(cast->ext_session.frame);
++		cast->ext_session.frame = NULL;
++	}
++	xdpw_destroy_timer(cast->ext_session.refresh);
++	cast->ext_session.refresh = NULL;
++}
++
+ static void ext_frame_ready(void *data,
+ 		struct ext_image_copy_capture_frame_v1 *ext_image_copy_capture_frame_v1) {
+ 	struct xdpw_screencast_instance *cast = data;
+ 
+ 	logprint(TRACE, "ext: ready event handler");
+ 
+-	if (cast->ext_session.frame) {
+-		ext_image_copy_capture_frame_v1_destroy(cast->ext_session.frame);
+-		cast->ext_session.frame = NULL;
+-	}
++	ext_frame_finish(cast);
+ 
+ 	struct xdpw_buffer *buffer = cast->current_frame.xdpw_buffer;
+ 	cast->current_frame.completed = true;
+@@ -223,10 +236,7 @@
+ 		uint32_t reason) {
+ 	struct xdpw_screencast_instance *cast = data;
+ 
+-	if (cast->ext_session.frame) {
+-		ext_image_copy_capture_frame_v1_destroy(cast->ext_session.frame);
+-		cast->ext_session.frame = NULL;
+-	}
++	ext_frame_finish(cast);
+ 
+ 	switch (reason) {
+ 	case EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN:
+@@ -281,12 +291,44 @@
+ 	cast->ext_session.capture_session = ext_image_copy_capture_manager_v1_create_session(
+ 			cast->ctx->ext_image_copy_capture_manager, source,
+ 			cast->target->with_cursor ? EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS : 0);
++	ext_image_capture_source_v1_destroy(source);
+ 	ext_image_copy_capture_session_v1_add_listener(cast->ext_session.capture_session,
+ 			&ext_session_listener, cast);
+ 	logprint(TRACE, "ext: session callbacks registered");
+ 	return 0;
+ }
+ 
++// Plume: once a frame is captured, the compositor answers only when the source is damaged.
++// A consumer which joins a still window later (a browser previews the source, then opens it
++// again for the call) would stay black. When nothing moved for a second, start a new capture
++// session: its first frame is immediate and complete.
++#define EXT_REFRESH_DELAY_NS 1000000000
++
++static void ext_register_frame_cb(struct xdpw_screencast_instance *cast);
++
++static void ext_frame_refresh(void *data) {
++	struct xdpw_screencast_instance *cast = data;
++	cast->ext_session.refresh = NULL; // destroyed by the event loop
++
++	if (cast->ext_session.frame == NULL || cast->current_frame.xdpw_buffer == NULL) {
++		return;
++	}
++	logprint(TRACE, "ext: still source, new session");
++	ext_frame_finish(cast);
++	struct ext_image_copy_capture_session_v1 *old = cast->ext_session.capture_session;
++	cast->ext_session.capture_session = NULL;
++	if (cast->target->type == WINDOW) {
++		// a window is rendered again only if nothing was capturing it anymore
++		ext_image_copy_capture_session_v1_destroy(old);
++		old = NULL;
++	}
++	ext_register_frame_cb(cast);
++	if (old != NULL) {
++		// an output keeps its software cursor in between
++		ext_image_copy_capture_session_v1_destroy(old);
++	}
++}
++
+ static void ext_register_frame_cb(struct xdpw_screencast_instance *cast) {
+ 	if (!cast->ext_session.capture_session) {
+ 		if (ext_register_session_cb(cast) != 0) {
+@@ -307,6 +349,8 @@
+ 				cast->ext_session.frame, damage->x, damage->y, damage->width, damage->height);
+ 	}
+ 	ext_image_copy_capture_frame_v1_capture(cast->ext_session.frame);
++	cast->ext_session.refresh = xdpw_add_timer(cast->ctx->state,
++			EXT_REFRESH_DELAY_NS, ext_frame_refresh, cast);
+ 
+ 	logprint(TRACE, "ext: frame callbacks registered");
+ }
+@@ -322,10 +366,7 @@
+ }
+ 
+ void xdpw_ext_ic_frame_cancel(struct xdpw_screencast_instance *cast) {
+-	if (cast->ext_session.frame) {
+-		ext_image_copy_capture_frame_v1_destroy(cast->ext_session.frame);
+-		cast->ext_session.frame = NULL;
+-	}
++	ext_frame_finish(cast);
+ }
+ 
+ void xdpw_ext_ic_session_close(struct xdpw_screencast_instance *cast) {
+diff -ru v090/src/screencast/screencast.c neuf/src/screencast/screencast.c
+--- v090/src/screencast/screencast.c	2026-11-12 12:42:18.000000000 +0100
++++ neuf/src/screencast/screencast.c	2026-12-31 07:30:43.827963546 +0100
+@@ -87,6 +87,7 @@
+ }
+ 
+ void xdpw_screencast_instance_destroy(struct xdpw_screencast_instance *cast) {
++	xdpw_wlr_frame_cancel(cast); // Plume: with its timer, before the loop below frees it
+ 	struct xdpw_timer *timer, *ttmp;
+ 	wl_list_for_each_safe(timer, ttmp, &cast->ctx->state->timers, link) {
+ 		if (timer->user_data == cast) {
+diff -ru v090/src/screencast/screencast_common.c neuf/src/screencast/screencast_common.c
+--- v090/src/screencast/screencast_common.c	2026-11-12 12:42:18.000000000 +0100
++++ neuf/src/screencast/screencast_common.c	2026-12-31 07:30:43.827697038 +0100
+@@ -458,6 +458,28 @@
+ 	*constraints = (struct xdpw_buffer_constraints){ 0 };
+ }
+ 
++bool xdpw_buffer_constraints_equal(const struct xdpw_buffer_constraints *a, const struct xdpw_buffer_constraints *b) {
++	if (a->width != b->width || a->height != b->height || a->dmabuf_device != b->dmabuf_device
++			|| a->shm_formats.size != b->shm_formats.size
++			|| a->dmabuf_format_modifier_pairs.size != b->dmabuf_format_modifier_pairs.size) {
++		return false;
++	}
++	const struct xdpw_shm_format *sa = a->shm_formats.data, *sb = b->shm_formats.data;
++	for (size_t i = 0; i < a->shm_formats.size / sizeof(*sa); i++) {
++		if (sa[i].fourcc != sb[i].fourcc || sa[i].stride != sb[i].stride) {
++			return false;
++		}
++	}
++	const struct xdpw_format_modifier_pair *da = a->dmabuf_format_modifier_pairs.data,
++		*db = b->dmabuf_format_modifier_pairs.data;
++	for (size_t i = 0; i < a->dmabuf_format_modifier_pairs.size / sizeof(*da); i++) {
++		if (da[i].fourcc != db[i].fourcc || da[i].modifier != db[i].modifier) {
++			return false;
++		}
++	}
++	return true;
++}
++
+ bool xdpw_buffer_constraints_move(struct xdpw_buffer_constraints *dst, struct xdpw_buffer_constraints *src) {
+ 	if (!src->dirty) {
+ 		return false;

@@ -109,7 +109,7 @@ paquet plume-pastilles-gtk void/pastilles-gtk "Pastilles de fenêtre Plume dans 
 
 # scripts Plume : communs, remplacés par leur version Void quand elle existe
 rm -rf "$D" && mkdir -p "$D/usr/bin"
-for f in plume-maj plume-parefeu plume-theme plume-emulation plume-jeux plume-manette plume-ecrans plume-pilotes plume-vpn plume-batterie plume-nuit plume-veille plume-portail plume-retour plume-sauvegarde plume-accessibilite plume-raccourcis plume-notifications plume-presse-papiers plume-emojis plume-ouvrir plume-touches plume-partage plume-veille-prolongee plume-entretien plume-temps plume-corbeille plume-aimant plume-style plume-heure plume-bienvenue plume-rapport plume-dev plume-linux plume-menu plume-bar plume-terminal plume-greeter plume-secureboot; do
+for f in plume-maj plume-parefeu plume-theme plume-emulation plume-jeux plume-manette plume-ecrans plume-pilotes plume-vpn plume-batterie plume-nuit plume-veille plume-portail plume-retour plume-sauvegarde plume-accessibilite plume-raccourcis plume-notifications plume-presse-papiers plume-emojis plume-ouvrir plume-touches plume-partage plume-veille-prolongee plume-entretien plume-temps plume-corbeille plume-aimant plume-style plume-heure plume-bienvenue plume-rapport plume-dev plume-linux plume-menu plume-bar plume-terminal plume-greeter plume-secureboot plume-visio; do
 	src=$W/rootfs/etc/plume/conf/$f
 	[ -f "$W/void/rootfs/etc/plume/conf/$f" ] && src=$W/void/rootfs/etc/plume/conf/$f
 	install -m755 "$src" "$D/usr/bin/$f"
@@ -124,7 +124,7 @@ install -Dm755 "$W/void/xbps-patient" "$D/usr/lib/plume/xbps-patient"
 mkdir -p "$D/usr/share/plume" && python3 "$W/void/accessoires/emojis.py" "$D/usr/share/plume/emojis.txt" || { echo "ÉCHEC : liste des émojis" >&2; exit 1; }
 # mpv répond aux touches lecture / pause (greffon MPRIS, à charger soi-même sous Void)
 mkdir -p "$D/etc/mpv/scripts" && ln -s /usr/lib/mpv-mpris/mpris.so "$D/etc/mpv/scripts/mpris.so"
-finir plume-outils "Scripts Plume : mises à jour, pare-feu, thème, écrans, jeux, manettes, émulation, lanceurs" "nftables>=0 sudo>=0 jq>=0 python3-gobject>=0 gtk-layer-shell>=0 cliphist>=0 wl-clipboard>=0 wtype>=0 fuzzel>=0 dnsmasq>=0 qrencode>=0 brightnessctl>=0 libnotify>=0 playerctl>=0 mpv-mpris>=0 wl-mirror>=0 smartmontools>=0 plume-systeme>=0" noarch
+finir plume-outils "Scripts Plume : mises à jour, pare-feu, thème, écrans, jeux, manettes, émulation, lanceurs" "nftables>=0 sudo>=0 jq>=0 python3-gobject>=0 gtk-layer-shell>=0 grim>=0 xdg-desktop-portal-wlr>=0 cliphist>=0 wl-clipboard>=0 wtype>=0 fuzzel>=0 dnsmasq>=0 qrencode>=0 brightnessctl>=0 libnotify>=0 playerctl>=0 mpv-mpris>=0 wl-mirror>=0 smartmontools>=0 plume-systeme>=0" noarch
 
 # police JetBrains Mono (terminal, barre, HUD) : absente des dépôts Void
 rm -rf "$D" && mkdir -p "$D/usr/share/fonts/TTF" /tmp/jb
@@ -140,6 +140,32 @@ cp /tmp/jb/fonts/ttf/*.ttf "$D/usr/share/fonts/TTF/"
 (cd "$OUT" && xbps-create -q -A noarch -n "font-jetbrains-mono-${JB}_1" -s "Police JetBrains Mono (OFL-1.1)" \
 	-l OFL-1.1 -H https://www.jetbrains.com/lp/mono/ -m "Plume <plume@localhost>" "$D")
 echo "    font-jetbrains-mono-${JB}_1"
+
+# partage d'écran : dans la version livrée par Void (0.8.5), un écran ou une fenêtre qui ne bouge pas reste noir chez les
+# autres. On livre la suivante, où ses auteurs l'ont corrigé, avec notre complément (void/portail/partage.patch) ;
+# quand Void en aura une plus récente, la sienne prendra le relais
+XDPW=0.9.0 XDPW_SHA=b1ffd69748e565a2628ac2a6837f9e46697d6e44a0f11d2719b46d99572f1c13
+DEVOID=$(xbps-query -R -p pkgver xdg-desktop-portal-wlr || true); PLUSRECENT=0
+xbps-uhelper cmpver "${DEVOID:-xdg-desktop-portal-wlr-0_1}" "xdg-desktop-portal-wlr-${XDPW}_1" || PLUSRECENT=$?   # 1 : celle de Void
+if [ $PLUSRECENT = 1 ]; then
+	echo "    xdg-desktop-portal-wlr : celle de Void ($DEVOID) est plus récente, la nôtre ne sert plus"
+else
+	xbps-install -y meson ninja patch scdoc elogind-devel pipewire-devel inih-devel libgbm-devel libdrm-devel >/dev/null
+	XZ=/var/cache/xbps/xdg-desktop-portal-wlr-$XDPW.tar.gz
+	bonne() { echo "$XDPW_SHA  $XZ" | sha256sum -c --status 2>/dev/null; }
+	bonne || curl -fsSL --retry 5 --retry-all-errors --speed-time 30 --speed-limit 100 -o "$XZ" \
+		"https://github.com/emersion/xdg-desktop-portal-wlr/archive/v$XDPW.tar.gz"
+	bonne || { echo "ÉCHEC : xdg-desktop-portal-wlr $XDPW n'est pas celui attendu" >&2; exit 1; }
+	rm -rf "$D" /tmp/b && mkdir -p /tmp/b && tar -xzf "$XZ" -C /tmp/b --strip-components=1
+	(cd /tmp/b && patch -s -p1 < "$W/void/portail/partage.patch" &&
+		meson setup o --prefix=/usr --libexecdir=libexec --buildtype=release -Dwerror=false -Dsd-bus-provider=libelogind -Dsystemd=disabled >/tmp/xdpw.log 2>&1 &&
+		ninja -C o >>/tmp/xdpw.log 2>&1 && DESTDIR="$D" meson install -C o >>/tmp/xdpw.log 2>&1) || { cat /tmp/xdpw.log; echo "ÉCHEC : xdg-desktop-portal-wlr" >&2; exit 1; }
+	install -Dm644 /tmp/b/LICENSE "$D/usr/share/licenses/xdg-desktop-portal-wlr/LICENSE"
+	(cd "$OUT" && xbps-create -q -A $ARCH -n "xdg-desktop-portal-wlr-${XDPW}_1" -s "Backend of xdg-desktop-portal for wlroots" \
+		-l MIT -H https://github.com/emersion/xdg-desktop-portal-wlr -m "Plume <plume@localhost>" \
+		-D "xdg-desktop-portal>=0 libdrm>=0 libelogind>=0 libgbm>=0 inih>=0 libpipewire>=0 wayland>=0" "$D")
+	echo "    xdg-desktop-portal-wlr-${XDPW}_1"
+fi
 
 # logos des applis Plume (void/icones) : grille des applis, dock, menus
 rm -rf "$D" && mkdir -p "$D/usr/share/icons/hicolor/scalable/apps"
