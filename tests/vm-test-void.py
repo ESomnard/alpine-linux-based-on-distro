@@ -72,7 +72,7 @@ ok &= vm.check("partage d'écran : le portail livré par Plume (ou plus récent)
                "xbps-uhelper cmpver \"$(xbps-query -p pkgver xdg-desktop-portal-wlr)\" xdg-desktop-portal-wlr-0.9.0_1; echo \"portail:$?\"; plume-visio --etat",
                r"portail:[01]\b[\s\S]*Écran : Il n'est pas partagé")
 ok &= vm.check("composants Plume installés (14 ou plus)", "xbps-query -l | grep -c ' plume-'", r"\b(1[4-9]|2[0-9])\b")
-for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "bluetoothd", "zramen", "polkitd", "cupsd", "avahi-daemon", "power-profiles-daemon",
+for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "bluetoothd", "zramen", "cupsd", "avahi-daemon", "power-profiles-daemon",
           "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien", "plume-temps"):
     ok &= vm.check(f"service {s}", f"sudo -n true 2>/dev/null; echo {PW} | sudo -S sv status {s}", rf"run: {s}: \(pid")
 ok &= vm.check("elogind : un seul, lancé par la première connexion", ELOGIND, r"instances:1 dossiers:prets service:aucun")

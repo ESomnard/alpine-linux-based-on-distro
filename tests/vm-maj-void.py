@@ -65,7 +65,7 @@ step("Phase 3 : après la mise à jour")
 vm = VM(MACHINE)
 vm.login("Test.Plume", PW)
 vm.sudo_durable()
-for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "polkitd", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien", "plume-temps"):
+for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien", "plume-temps"):
     ok &= vm.check(f"service {s}", f"sudo sv status {s}", rf"run: {s}: \(pid")
 ok &= vm.check("elogind : un seul, lancé par la première connexion", ELOGIND, r"instances:1 dossiers:prets service:aucun")
 ok &= vm.check("aucun service ne redémarre en boucle", BOUCLES, r"services-stables", 60)

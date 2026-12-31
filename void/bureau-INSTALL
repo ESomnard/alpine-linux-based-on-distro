@@ -13,6 +13,12 @@ post)
 			[ -e "$defaut/$s" ] || ln -s "/etc/sv/$s" "$defaut/$s"
 			echo "$s" >> "$fait"
 		done
+		# polkit : D-Bus le lance quand il faut. En service en plus, il partait parfois deux fois au démarrage ;
+		# le second échouait, et runit le relançait chaque seconde
+		if ! grep -qx "sans polkitd" "$fait"; then
+			[ ! -L "$defaut/polkitd" ] || rm -f "$defaut/polkitd"
+			echo "sans polkitd" >> "$fait"
+		fi
 	fi
 	# pays du wifi (canaux et puissance permis) : celui du fuseau horaire
 	if [ -f etc/iwd/main.conf ] && ! grep -q '^Country=' etc/iwd/main.conf; then /usr/bin/plume-heure pays || true; fi

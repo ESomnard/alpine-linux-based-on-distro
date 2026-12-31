@@ -25,9 +25,9 @@ UEFI = (f"-machine q35{',smm=on -global driver=cfi.pflash01,property=secure,valu
 # PLUME_TEST_DEPOT=1 : scripts du dépôt (/tmp/depot.img) à la place de ceux de l'ISO, pour corriger sans la refaire
 DEPOT = os.environ.get("PLUME_TEST_DEPOT") == "1"
 RESULTATS = os.environ.get("PLUME_TEST_DOSSIER", "/o/test-void")
-# elogind n'est pas un service : D-Bus le lance à la première connexion (void/rootfs/etc/runit/core-services/90-plume-sessions.sh)
+# elogind et polkit ne sont pas des services : D-Bus les lance (void/rootfs/etc/runit/core-services/90-plume-sessions.sh)
 ELOGIND = ("echo \"instances:$(pgrep -xc elogind-daemon) dossiers:$(mountpoint -q /run/user && mountpoint -q /run/systemd && echo prets) "
-           "service:$([ -e /var/service/elogind ] && echo actif || echo aucun)\"")
+           "service:$([ -e /var/service/elogind ] || [ -e /var/service/polkitd ] && echo actif || echo aucun)\"")
 # un service qui échoue est relancé chaque seconde par runit : son numéro change, ou manque
 BOUCLES = ("P() { for s in /var/service/*; do [ -e $s/down ] || echo \"${s##*/} $(sudo cat $s/supervise/pid)\"; done; }; "
            "for i in 1 2 3 4 5 6; do P > /tmp/s1; sleep 5; P > /tmp/s2; awk 'NF < 2 { exit 1 }' /tmp/s2 && diff /tmp/s1 /tmp/s2 && echo services-stables && break; done; awk 'NF < 2' /tmp/s2")
