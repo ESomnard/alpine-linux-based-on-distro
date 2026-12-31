@@ -2,7 +2,7 @@
 """Partage de connexion (plume-partage) dans QEMU : la carte wifi du PC émet, un « téléphone » s'y connecte.
 Le téléphone est la 2e carte virtuelle, isolée dans un espace réseau : WPA2 par wpa_supplicant, adresse par
 udhcpc, puis Internet à travers le PC.
-PLUME_TEST_DEPOT=1 : avec le plume-partage du dépôt, sans refaire l'ISO.
+PLUME_TEST_DEPOT=1 : avec le plume-partage et le plume-touches du dépôt, sans refaire l'ISO.
 """
 import base64
 import os
@@ -32,9 +32,9 @@ ok = vm.check("deux cartes wifi virtuelles",
               f"echo {PW} | sudo -S mount -o ro /dev/disk/by-label/WIFI /mnt && sudo sv stop iwd && sudo modprobe mac80211 && sudo insmod /mnt/hwsim.ko radios=2 && sudo sv start iwd && "
               "for i in $(seq 20); do iwctl device list | grep -c 'wlan[01]' | grep -qx 2 && break; sleep 1; done; iwctl device list && echo cartes-ok", r"(?s)(?=.*wlan0)(?=.*wlan1).*cartes-ok", 60)
 if os.environ.get("PLUME_TEST_DEPOT") == "1":
-    vm.run("sudo install -m755 /mnt/plume-partage /usr/bin/plume-partage")
+    vm.run("sudo install -m755 /mnt/plume-partage /mnt/plume-touches /usr/bin/")
 ok &= vm.internet()
-ok &= vm.check("outils du téléphone", "sudo xbps-install -Sy iw wpa_supplicant busybox >/tmp/xbps.log 2>&1 || tail -4 /tmp/xbps.log; command -v iw wpa_supplicant busybox", r"/busybox", 300)
+ok &= vm.check("outils du téléphone", "sudo PLUME_ESSAIS=20 /usr/lib/plume/xbps-patient -Sy iw wpa_supplicant busybox >/tmp/xbps.log 2>&1 || tail -4 /tmp/xbps.log; command -v iw wpa_supplicant busybox", r"/busybox", 900)
 
 # ---- le téléphone : sa carte passe dans un espace réseau à part (fichiers là où AppArmor les permet à wpa_supplicant)
 fichier("/tmp/tel.conf", f'ctrl_interface=/run/wpa_supplicant\nnetwork={{\n  ssid="{NOM}"\n  psk="{MDP}"\n  key_mgmt=WPA-PSK\n}}\n')
@@ -93,7 +93,8 @@ fcntl.ioctl(f, 0x40045564, 1)     # UI_SET_EVBIT : des touches
 fcntl.ioctl(f, 0x40045565, 247)   # UI_SET_KEYBIT : KEY_RFKILL
 os.write(f, struct.pack("80sHHHHi256i", b"portable d'essai", 3, 1, 1, 1, 0, *[0] * 256))
 fcntl.ioctl(f, 0x5501)            # UI_DEV_CREATE
-time.sleep(2)                     # sway découvre ce clavier
+while not os.path.exists("/tmp/bureau-pret"):
+    time.sleep(.1)
 for v in (1, 0):
     os.write(f, struct.pack("llHHi", 0, 0, 1, 247, v) + struct.pack("llHHi", 0, 0, 0, 0, 0))
     time.sleep(.1)
@@ -102,7 +103,10 @@ time.sleep(1.2)
 ok &= vm.session()
 WIFI = "cat $(grep -l wlan /sys/class/rfkill/*/type | sed 's/type$/soft/') | sort -u | tr -d '\\n'"
 ok &= vm.check("touche « mode avion » : wifi coupé, et Plume le dit",
-               "sudo modprobe uinput; sudo python3 -I /tmp/avion.py & for i in $(seq 100); do makoctl list | grep -i avion && break; sleep 0.1; done; wait; "
+               "sudo modprobe uinput; sudo python3 -I /tmp/avion.py & "
+               # la session vient de s'ouvrir : sway doit avoir vu ce clavier, et les notifications être prêtes
+               "for i in $(seq 40); do swaymsg -t get_inputs | grep -q portable && makoctl mode >/dev/null 2>&1 && break; sleep 0.5; done; sleep 1; touch /tmp/bureau-pret; "
+               "for i in $(seq 100); do makoctl list | grep -i avion && break; sleep 0.1; done; wait; "
                f"echo coupe=$({WIFI})", r"Mode avion activé[\s\S]*coupe=1\s", 60)   # le message ne reste que 1,5 s : on le guette
 ok &= vm.check("wifi remis depuis la session, sans mot de passe",
                f"rfkill unblock wlan && sleep 2 && echo coupe=$({WIFI}) && iwctl device wlan0 set-property Powered on; for i in $(seq 10); do iwctl station wlan0 show 2>/dev/null | grep -q State && break; sleep 1; done; iwctl station wlan0 show",

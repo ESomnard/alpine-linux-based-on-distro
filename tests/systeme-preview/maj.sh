@@ -3,7 +3,8 @@
 P=/usr/lib/plume/xbps-patient D=/tmp/depot
 install -m755 /src/void/rootfs/etc/plume/conf/plume-maj /usr/bin/plume-maj
 cat > /tmp/serveur.py <<'S'
-import http.server, os, time
+import http.server, os, threading, time
+V = threading.Lock(); ensemble = 0
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(s, *a): pass
@@ -15,9 +16,15 @@ class H(http.server.SimpleHTTPRequestHandler):
         s.send_response(206 if r else 200)
         if r: s.send_header("Content-Range", f"bytes {n}-{t - 1}/{t}")
         s.send_header("Content-Length", str(t - n)); s.send_header("Last-Modified", s.date_time_string(os.path.getmtime(f))); s.end_headers()
-        with open(f, "rb") as h:
-            h.seek(n)
-            while b := h.read(65536): s.wfile.write(b); time.sleep(float(open("/tmp/lenteur").read()))
+        def compter(de):
+            global ensemble
+            with V: ensemble += de if f.endswith(".xbps") else 0; open("/tmp/ensemble", "a").write(f"{ensemble}\n")
+        compter(1)
+        try:
+            with open(f, "rb") as h:
+                h.seek(n)
+                while b := h.read(65536): s.wfile.write(b); time.sleep(float(open("/tmp/lenteur").read()))
+        finally: compter(-1)
 http.server.ThreadingHTTPServer(("127.0.0.1", 8000), H).serve_forever()
 S
 serveur() { python3 -I /tmp/serveur.py > /tmp/serveur.txt 2>&1 & SRV=$!; sleep 1; }
@@ -44,6 +51,13 @@ $P -Sy petit > /tmp/r 2>&1 && [ "$(ici petit)" = petit-1.0_1 ] && ok "installati
 lenteur 0.15; $P -Sy gros > /tmp/r 2>&1 & p=$!
 att 10 sh -c 'ls -l /var/cache/xbps/gros-1.0_1.noarch.xbps.part'; sleep 1.5; kill -STOP $SRV; sleep 9; kill -CONT $SRV
 wait $p && grep -q "nouvel essai (1)" /tmp/r && [ "$(ici gros)" = gros-1.0_1 ] && ok "serveur muet en plein téléchargement : relancé, puis installé" || { ko "serveur muet"; cat /tmp/r; }
+lot=""; for i in 1 2 3 4 5 6 7; do paquet lot$i-1.0_1 1; lot="$lot lot$i"; done; depot; lenteur 0.1; : > /tmp/ensemble
+$P -Sy $lot > /tmp/r 2>&1 & p=$!
+att 10 sh -c 'ls -l /var/cache/xbps/lot*.part'; sleep 1.2; max=$(sort -n /tmp/ensemble | tail -1); kill -STOP $SRV; sleep 8; kill -CONT $SRV; lenteur 0.02
+wait $p && [ "$max" = 5 ] && grep -q "nouvel essai (1)" /tmp/r && [ "$(xbps-query -l | grep -c "^ii lot")" = 7 ] && ok "sept paquets : cinq à la fois, coupure comprise" ||
+	{ ko "plusieurs à la fois ($max)"; cat /tmp/r; }
+grep -q "^Téléchargement : [1-6] Mo sur 7 ([0-9]* %)$" /tmp/r && ok "avancement : $(grep "^Téléchargement" /tmp/r | tail -1)" || { ko "avancement"; cat /tmp/r; }
+xbps-remove -y $lot > /dev/null 2>&1
 kill $SRV; t=$(date +%s); PLUME_ESSAIS=2 $P -S > /tmp/r 2>&1 && c=0 || c=$?
 [ $c = 1 ] && grep -q "Dépôt injoignable : http://127.0.0.1:8000" /tmp/r && tail -1 /tmp/r | grep -q "^Connexion internet absente" && ok "sans connexion : dit clairement, en $(($(date +%s) - t)) s" || { ko "sans connexion (code $c)"; cat /tmp/r; }
 PLUME_ESSAIS=2 plume-maj -y > /tmp/r 2>&1 || true; ! grep -q "Tout est à jour" /tmp/r && grep -q "n'a pas pu être relue en entier" /tmp/r && ok "plume-maj sans connexion : pas de faux « Tout est à jour »" || { ko "plume-maj sans connexion"; cat /tmp/r; }

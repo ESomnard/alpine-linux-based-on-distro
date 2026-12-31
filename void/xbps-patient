@@ -3,7 +3,8 @@
 # changement de réseau). Seul, xbps attend sans fin la suite d'un téléchargement perdu, et il répond « tout va
 # bien » même quand il n'a pu lire aucun dépôt.
 #   xbps-patient [options de xbps-install] [paquets]
-# 1. télécharge ce qu'il faut, sous surveillance : rien reçu pendant 45 s, il recommence et reprend où il en était ;
+# 1. télécharge ce qu'il faut, cinq paquets à la fois (un seul n'occupe pas toute une connexion faible ou lointaine) :
+#    rien reçu pendant 45 s, il recommence et reprend où il en était ;
 # 2. met d'abord xbps à jour s'il le réclame (trop vieux, il refuse tout le reste) ;
 # 3. installe, sans plus avoir besoin du réseau. La sortie passe par un journal : fermer la fenêtre qui l'affiche
 #    n'arrête plus l'installation (xbps était coupé net, des paquets restaient à moitié installés).
@@ -13,6 +14,7 @@
 X=/usr/bin/xbps-install
 SILENCE=${PLUME_SILENCE:-45}   # secondes sans rien recevoir avant de recommencer
 ESSAIS=${PLUME_ESSAIS:-4}      # échecs de suite, sans rien recevoir entre les deux, avant d'abandonner
+ENSEMBLE=${PLUME_ENSEMBLE:-5}  # paquets téléchargés en même temps
 JOURNAL=/var/log/plume-paquets.log
 ABSENT=': (Not Found|Forbidden|Gone)$'
 
@@ -64,36 +66,41 @@ done
 case "$cache" in /*) ;; *) cache=${racine%/}/${cache:-var/cache/xbps} ;; esac
 
 exec 3<&0   # « yes | xbps-patient » : une commande en arrière-plan perdrait son entrée
-ERR=$(mktemp) || exit 1
-p=""
-trap 'rm -f "$ERR"' EXIT
-trap '[ -z "$p" ] || kill "$p" 2>/dev/null; exit 130' INT TERM HUP
+D=$(mktemp -d) || exit 1
+ERR=$D/erreurs
+: > "$D/absents"
+p="" ligne=""
+trap 'rm -rf "$D"' EXIT
+trap '[ -z "$p" ] || kill $p 2>/dev/null; exit 130' INT TERM HUP
 
-# ce que le processus a lu et écrit depuis son départ (rien si le noyau ne le compte pas)
+# ce que les téléchargements en cours ($p) ont lu et écrit depuis leur départ (rien si le noyau ne le compte pas)
 octets() {
 	lu="" ecrit=0
-	while read -r nom val; do
-		case "$nom" in rchar:) lu=$val ;; wchar:) ecrit=$val ;; esac
-	done 2>/dev/null < "/proc/$1/io"
+	for i in $p; do
+		while read -r nom val; do
+			case "$nom" in rchar:) lu=$((${lu:-0} + val)) ;; wchar:) ecrit=$((ecrit + val)) ;; esac
+		done 2>/dev/null < "/proc/$i/io"
+	done
 }
+en_cours() { for i in $p; do ! kill -0 "$i" 2>/dev/null || return 0; done; return 1; }
 
-# surveiller COMMANDE… (téléchargement seulement) : arrêtée si elle ne reçoit plus rien, code 124
+# surveiller les téléchargements en cours ($p) jusqu'à leur fin : arrêtés s'ils ne reçoivent plus rien, code 124
 surveiller() {
-	"$@" <&3 3<&- 2>"$ERR" &
-	p=$! t=0 avant=""
-	while kill -0 "$p" 2>/dev/null; do
+	t=0 avant=""
+	while en_cours; do
 		sleep 1
-		octets "$p"
+		octets
+		avancement
 		if [ -z "$lu" ] || [ "$lu $ecrit" != "$avant" ]; then
 			t=0 avant="$lu $ecrit"
 			[ "$ecrit" -lt 100000 ] || essai=0   # il avance : on ne compte que les échecs de suite
 		else
 			t=$((t + 1))
-			[ "$t" -lt "$SILENCE" ] || { kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; p=""; return 124; }
+			[ "$t" -lt "$SILENCE" ] || { kill $p 2>/dev/null; wait $p 2>/dev/null; p=""; return 124; }
 		fi
 	done
-	wait "$p"
-	c=$?
+	c=0
+	for i in $p; do wait "$i" || c=$?; done
 	p=""
 	return $c
 }
@@ -101,6 +108,7 @@ surveiller() {
 essai=0
 encore() { # après un échec du réseau ($1 : code de surveiller) : on recommence, ou on abandonne
 	essai=$((essai + 1))
+	[ -z "$ligne" ] || { echo; ligne=""; }
 	if [ "$essai" -ge "$ESSAIS" ]; then
 		echo "Connexion internet absente ou trop faible : réessaie plus tard (ce qui est déjà téléchargé est gardé)." >&2
 		exit 1
@@ -130,7 +138,18 @@ relire() {
 		fi
 		set -- "$@" "$a"
 	done
-	surveiller "$X" -S "$@"
+	"$X" -S "$@" <&3 3<&- 2>"$ERR" &
+	p=$!
+	surveiller
+}
+total=0 dit=""
+avancement() { # une seule ligne sur un écran ; ailleurs (Logithèque, journal), une par pour cent
+	[ "$total" -ge 1048576 ] || return 0
+	n=$(while read -r _ f; do echo "$cache/$f"; echo "$cache/$f.part"; done < "$D/plan" | xargs stat -c %s 2>/dev/null | awk '{ n += $1 } END { printf "%d", n }')
+	a="Téléchargement : $((n / 1048576)) Mo sur $((total / 1048576)) ($((n / (total / 100))) %)"
+	[ "$a" != "$dit" ] || return 0
+	dit=$a
+	if [ -t 1 ]; then printf '\r\033[K%s' "$a"; ligne=1; else echo "$a"; fi 2>/dev/null
 }
 partie=""
 while [ -n "$lire" ]; do
@@ -151,29 +170,45 @@ if [ -z "$faire" ]; then
 	exit 0
 fi
 
-# étape 1b : les fichiers à télécharger, un par ligne (paquet et signature), sans ceux qui sont déjà là
+# étape 1b : ce qui manque dans le cache, un paquet par ligne (taille, puis adresses du paquet et de sa signature)
 plan=""
 prevoir() { plan=$("$X" -n "$@" 2>/dev/null </dev/null); }
 manquants() {
-	printf '%s\n' "$plan" | while read -r nv quoi arch depot reste; do
+	printf '%s\n' "$plan" | while read -r nv quoi arch depot _ taille _; do
 		case "$quoi $depot" in "install http"* | "update http"* | "reinstall http"*) ;; *) continue ;; esac
+		m=""
 		for f in "$nv.$arch.xbps" "$nv.$arch.xbps.sig2"; do
-			[ -s "$cache/$f" ] || echo "$depot/$f"
+			[ -s "$cache/$f" ] || grep -qxF "$depot/$f" "$D/absents" || m="$m $depot/$f"
 		done
+		[ -z "$m" ] || echo "${taille:-0}$m"
 	done
 }
 telecharger() {
 	mkdir -p "$cache" || return
-	while liste=$(manquants) && [ -n "$liste" ]; do
-		# shellcheck disable=SC2016,SC2086
-		surveiller sh -c 'cd "$0" && exec xbps-fetch "$@"' "$cache" $liste
+	printf '%s\n' "$plan" | awk '$4 ~ /^http/ { print $6 + 0, $1 "." $3 ".xbps" }' > "$D/plan"
+	total=$(awk '{ n += $1 } END { printf "%d", n }' "$D/plan") dit=""
+	while manquants | sort -rn > "$D/manque" && [ -s "$D/manque" ]; do
+		: > "$ERR"
+		p="" i=0
+		while [ "$i" -lt "$ENSEMBLE" ]; do
+			part=$(awk -v i="$i" -v n="$ENSEMBLE" 'NR % n == i { $1 = ""; print }' "$D/manque") i=$((i + 1))
+			[ -n "$part" ] || continue
+			# shellcheck disable=SC2086
+			(cd "$cache" && exec xbps-fetch $part) </dev/null 3<&- >/dev/null 2>>"$ERR" &
+			p="$p $!"
+		done
+		surveiller
 		code=$?
-		sed -E 's|^ERROR: xbps-fetch: failed to fetch: ([^ ]*/)?([^ ]*): (.*)|Téléchargement impossible : \2 (\3)|' "$ERR" >&2
-		[ "$code" -ne 0 ] || break
-		# absent du serveur : ce n'est pas le réseau ; xbps-install dira ce qu'il en est
-		if [ "$code" -ne 124 ] && grep -qE "$ABSENT" "$ERR"; then break; fi
+		[ -z "$ligne" ] || { echo; ligne=""; }
+		sed -nE 's|^ERROR: xbps-fetch: failed to fetch: ([^ ]*/)?([^ ]*): (.*)|Téléchargement impossible : \2 (\3)|p' "$ERR" >&2
+		if grep -q 'No space left' "$ERR"; then echo "Plus de place sur le disque." >&2; exit 1; fi
+		# absents du serveur : ce n'est pas le réseau ; xbps-install dira ce qu'il en est
+		grep -E "$ABSENT" "$ERR" | sed -nE 's|^ERROR: xbps-fetch: failed to fetch: ([^ ]*): .*|\1|p' >> "$D/absents"
+		[ "$code" -ne 0 ] || continue
+		if [ "$code" -ne 124 ] && ! grep '^ERROR' "$ERR" | grep -qvE "$ABSENT"; then continue; fi
 		encore "$code"
 	done
+	total=0
 }
 
 prevoir "$@"
@@ -198,5 +233,6 @@ for tour in 1 2; do
 	installer "$@" && exit 0
 	c=$?
 	# un paquet repris au milieu peut être abîmé : xbps l'a enlevé, on le redemande une fois
+	: > "$D/absents"
 	[ "$code" -eq 0 ] && [ "$tour" = 1 ] && [ -n "$(manquants)" ] || exit "$c"
 done

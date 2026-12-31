@@ -38,7 +38,7 @@ docker run --rm $KVM --platform linux/amd64 --name plume-wifi-test -e PLUME_TEST
 		set -e
 		truncate -s 32M /tmp/wifi.img && mkfs.vfat -n WIFI /tmp/wifi.img >/dev/null
 		mcopy -i /tmp/wifi.img /o/hwsim/$NOYAU.ko ::/hwsim.ko
-		mcopy -i /tmp/wifi.img /depot/plume-partage ::/
+		mcopy -i /tmp/wifi.img /depot/plume-partage /depot/plume-touches ::/
 		python3 -u -I /tests/vm-wifi-void.py -
 	" || CODE=$?
 grep -a '^### ' out/test-wifi/vm.log | tr -d '\r' || true

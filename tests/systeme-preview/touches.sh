@@ -42,6 +42,9 @@ run "PLUME_LEDS=/tmp/leds plume-touches clavier bascule"; repere "Clavier éclai
 run "PLUME_RADIOS=/tmp/radios plume-touches radio"; repere "Mode avion activé" "mode avion"; echo 0 > /tmp/radios/rfkill0/soft
 run "PLUME_RADIOS=/tmp/radios plume-touches radio"; repere "Mode avion désactivé" "mode avion, fin"
 run "PLUME_RADIOS=/tmp/radios plume-touches radio bluetooth"; repere "Bluetooth coupé" "touche Bluetooth"
+rm -r /tmp/radios/rfkill1; ln -s /nulle-part /tmp/radios/rfkill1   # carte prêtée à un conteneur : illisible
+run "PLUME_RADIOS=/tmp/radios plume-touches radio bluetooth"; repere "Pas de Bluetooth sur ce PC" "touche Bluetooth, sans Bluetooth"
+run "PLUME_RADIOS=/tmp/radios plume-touches radio wlan"; repere "Wifi activé" "touche wifi, à côté d'une carte illisible"
 touche -k XF86TouchpadToggle; repere "Aucun pavé tactile" "pavé tactile absent : dit"
 touche -k XF86AudioPlay; repere "Aucune musique ni vidéo ouverte" "lecture sans lecteur : dit"
 run "plume-notifications --silence on"; touche -k XF86AudioRaiseVolume; sleep 0.6; photo silence; run "makoctl list" | grep -qF "Volume  55" && ok "« ne pas déranger » : le repère reste" || ko "repère en mode silence"

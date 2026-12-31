@@ -328,7 +328,7 @@ ok &= vm.check("slim-firmware : firmwares allégés, mises à jour xbps toujours
                "a=$(du -sm /usr/lib/firmware | cut -f1); "
                f"echo {PW} | sudo -S sh /etc/plume/slim-firmware.sh --oui >/tmp/slim.log 2>&1; "
                "b=$(du -sm /usr/lib/firmware | cut -f1); echo \"firmwares : $a Mo -> $b Mo\"; "
-               f"{{ [ $b -lt $a ] || [ $b -le 2 ]; }} && [ -f /etc/xbps.d/90-plume-firmware.conf ] && echo {PW} | sudo -S xbps-install -Sun >/dev/null && echo slim-ok",
+               f"{{ [ $b -lt $a ] || [ $b -le 2 ]; }} && [ -f /etc/xbps.d/90-plume-firmware.conf ] && sudo /usr/lib/plume/xbps-patient -S >/dev/null && sudo xbps-install -un >/dev/null && echo slim-ok",
                r"slim-ok", 900, internet=True)
 vm.run("tail -4 /tmp/slim.log")
 ok &= vm.check("accessibilité : Orca, voix française, clavier à l'écran",
@@ -371,7 +371,8 @@ vm.login("Test.Plume", PW)
 ok &= vm.check("démarrage UEFI", "[ -d /sys/firmware/efi/efivars ] && echo uefi-ok", r"uefi-ok")
 ok &= vm.check("UEFI : écran de connexion", "for i in $(seq 30); do pgrep -f 'plume-hud --greeter' >/dev/null && break; sleep 1; done; pgrep -af 'plume-hud --greeter'", r"plume-hud", 60)
 ok &= vm.check("arrêt pendant une installation : il a attendu qu'elle finisse", "xbps-query -p state arret; tr '\\n' ' ' < /var/log/arret", r"installed\s+debut fin\s")
-ok &= vm.check("installation lente commencée, puis courant coupé", INSTALLER.format("coupure"), r"unpacked", 60)
+# (sync : comme une coupure plus tard dans l'installation ; dans les 30 premières secondes, btrfs reviendrait simplement à avant)
+ok &= vm.check("installation lente commencée, puis courant coupé", INSTALLER.format("coupure") + "; sync", r"unpacked", 60)
 vm.moniteur("quit")
 vm.p.expect(pexpect.EOF, timeout=30)
 vm = VM(f"-no-reboot {UEFI} -drive file={DISK},if=virtio,cache=unsafe -nic user,model=virtio-net-pci")

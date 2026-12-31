@@ -73,16 +73,16 @@ pave() {
 # le noyau coupe ou remet lui-même les radios quand on appuie sur la touche : on montre où on en est
 radio() {
 	sleep 0.6
-	allume=0
+	allume=""   # vide : rien trouvé ; une carte prêtée à un conteneur est encore là, mais illisible
 	for r in "${PLUME_RADIOS:-/sys/class/rfkill}"/rfkill*; do
-		[ -r "$r/type" ] || { montrer "Ni wifi ni Bluetooth sur ce PC"; return; }
+		[ -r "$r/type" ] || continue
 		[ -z "${1:-}" ] || [ "$(cat "$r/type")" = "$1" ] || continue
-		[ "$(cat "$r/soft")$(cat "$r/hard")" != 00 ] || allume=1
+		if [ "$(cat "$r/soft")$(cat "$r/hard")" = 00 ]; then allume=1; else allume=${allume:-0}; fi
 	done
 	case "${1:-}$allume" in
-	wlan1) montrer "Wifi activé" ;; wlan0) montrer "Wifi coupé" ;;
-	bluetooth1) montrer "Bluetooth activé" ;; bluetooth0) montrer "Bluetooth coupé" ;;
-	1) montrer "Mode avion désactivé" ;; 0) montrer "Mode avion activé" ;;
+	wlan1) montrer "Wifi activé" ;; wlan0) montrer "Wifi coupé" ;; wlan) montrer "Pas de wifi sur ce PC" ;;
+	bluetooth1) montrer "Bluetooth activé" ;; bluetooth0) montrer "Bluetooth coupé" ;; bluetooth) montrer "Pas de Bluetooth sur ce PC" ;;
+	1) montrer "Mode avion désactivé" ;; 0) montrer "Mode avion activé" ;; *) montrer "Ni wifi ni Bluetooth sur ce PC" ;;
 	esac
 }
 
