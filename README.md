@@ -196,7 +196,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Retour en arrière (`plume-retour`, btrfs) | ✅ Testé en VM, disque normal **et** chiffré : instantané, logiciel retiré + fichier ajouté, restauration, redémarrage → système revenu, `/home` intact, ancien système nettoyé ensuite ; aussi testé sur un disque btrfs en conteneur (6 instantanés automatiques gardés) |
 | Sauvegarde (`plume-sauvegarde`) | ✅ Testé en conteneur (dossiers datés, fichiers inchangés partagés, cache exclu) et en VM sur une clé USB |
 | Accessibilité (loupe, Orca en français, clavier à l'écran), HDR | ✅ Loupe testée en VM ; Orca, voix française et clavier installés ; HDR : passage au rendu Vulkan testé, vrai écran HDR non testé |
-| Publication automatique du dépôt (GitHub Action) | 🟡 Écrite et vérifiée (actionlint) ; à lancer sur GitHub une fois le secret `PLUME_VOID_KEY` ajouté |
+| Publication automatique du dépôt (GitHub Action) | ✅ En service pour Plume Void. |
 | Démarrage UEFI, installation à côté de Windows | ✅ Testé en VM (`tests/vm-windows-void.sh`), avec un faux Windows (mêmes partitions, faux chargeur) : intact au bit près, proposé au menu, heure juste des deux côtés, disque en lecture seule s'il est en « démarrage rapide ». Pas encore essayé avec un vrai Windows |
 | Veille, veille prolongée, batterie presque vide | ✅ Testé en VM (`tests/vm-energie-void.sh`) : session retrouvée et verrouillée, disque chiffré ou non ; image périmée ou disque Windows ouvert : refusé proprement. Pas essayé avec le pilote officiel NVIDIA |
 | Partage de connexion en wifi | ✅ Testé en VM avec deux cartes wifi simulées (`tests/vm-wifi-void.sh`) : WPA2, adresse, Internet, pare-feu, arrêt propre |
@@ -1127,7 +1127,7 @@ et environ 150 Mo de RAM pour le bureau.
 | ✅ | **Sécuriser la distro** : pare-feu nftables (`plume-parefeu`), noyau durci (`sysctl`), disque chiffré LUKS2 en option, AppArmor, Secure Boot avec tes clés (`plume-secureboot`). Plume Void : vrais profils AppArmor pour Firefox, mpv, imv et Zathura (`/etc/apparmor.d/plume-*`) |
 | ✅ | **Mises à jour simples** : `plume-maj` + ⬆ MAJ dans la barre (paquets Alpine + Flatpak), passage à la version suivante d'Alpine (`plume-maj --nouvelle-version`, ★ dans la barre). Reste : les outils Plume eux-mêmes (dépôt .apk ci-dessous) |
 | ✅ | Dépôt `.apk` Plume (`make depot`, signé, embarqué dans l'ISO), publication sur GitHub Pages préparée par `./build/publier-depot.sh` |
-| ✅ fait | **Publication automatique du dépôt** (`.github/workflows/depot-void.yml`, Plume Void ; mise en place : section « Construire et publier ») — une GitHub Action qui reconstruit et publie le dépôt à chaque push. Il faudrait confier la clé privée de signature aux *secrets* GitHub : pratique, mais la clé ne serait plus seulement chez toi. En attendant : `./build/publier-depot.sh` à la main |
+| ✅ fait | **Publication automatique du dépôt** (`.github/workflows/depot-void.yml`, Plume Void ; mise en place : section « Construire et publier ») — une GitHub Action qui reconstruit et publie le dépôt à chaque push. La clé privée de signature est confiée aux *secrets* GitHub : pratique, mais elle n'est plus seulement chez toi. Sinon : `./build/publier-depot.sh` à la main |
 
 ### Applications
 
