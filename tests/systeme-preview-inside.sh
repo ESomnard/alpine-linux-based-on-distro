@@ -34,11 +34,11 @@ WLR=/out/wlr-virtual-pointer-unstable-v1.xml
 mkdir -p /vp && cd /vp && wayland-scanner client-header "$WLR" wlr-virtual-pointer-unstable-v1-client-protocol.h &&
 	wayland-scanner private-code "$WLR" vp-protocol.c &&
 	gcc -O2 -I. -o /usr/local/bin/vpointer /src/tests/vpointer.c vp-protocol.c $(pkg-config --cflags --libs wayland-client) && cd /
-[ "$PARTIE" != lanceur ] || { cp -r /src/lanceur /bl && make -s -C /bl WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" >/dev/null 2>&1 && make -s -C /bl install PREFIX=/usr >/dev/null; }
+[ "$PARTIE" != lanceur ] || { cp -r /src/lanceur /bl && make -s -C /bl clean >/dev/null; make -s -C /bl WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" >/dev/null 2>&1 && make -s -C /bl install PREFIX=/usr >/dev/null; }
 case "$PARTIE" in energie | maj) make -s -C /v/alimentation WLR_PROTOCOLS=$S/protocoles 2>&1 | grep -E "warning|error" || true; make -s -C /v/alimentation install PREFIX=/usr >/dev/null ;; esac
-[ "$PARTIE" != maj ] || { cp -r /src/logitheque /bg && make -s -C /bg CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" || true; make -s -C /bg install PREFIX=/usr >/dev/null; install -m644 $S/catalogue.txt /usr/share/plume/logitheque.txt; }
+[ "$PARTIE" != maj ] || { cp -r /src/logitheque /bg && make -s -C /bg clean >/dev/null; make -s -C /bg CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" || true; make -s -C /bg install PREFIX=/usr >/dev/null; install -m644 $S/catalogue.txt /usr/share/plume/logitheque.txt; }
 [ "$PARTIE" != parametres ] || { make -s -C /v/parametres WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "main.c.*(warning|error)" || true; make -s -C /v/parametres install PREFIX=/usr >/dev/null; }
-case "$PARTIE" in vue | alertes | style | visio) cp -r /src/shell /bs; make -s -C /bs WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" || true; make -s -C /bs install PREFIX=/usr >/dev/null ;; esac
+case "$PARTIE" in vue | alertes | style | visio) cp -r /src/shell /bs; make -s -C /bs clean >/dev/null; make -s -C /bs WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" || true; make -s -C /bs install PREFIX=/usr >/dev/null ;; esac
 [ "$PARTIE" != empreinte ] || { cp -r /src/hud /bh && make -s -C /bh clean; make -s -C /bh 2>&1 | grep -E "warning|error" || true; make -s -C /bh install PREFIX=/usr >/dev/null
 	sed -n 's/^printf \(.*\) > "$D\(\/etc\/pam.d\/plume-hud[a-z-]*\)"$/printf \1 > \2/p' /src/void/depot-inside.sh | sh; }   # les règles PAM livrées
 getent group _seatd >/dev/null || groupadd _seatd

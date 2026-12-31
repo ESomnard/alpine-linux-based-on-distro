@@ -2,7 +2,7 @@
 set -eu
 apk add -q gcc musl-dev make pkgconf wayland-dev wayland-protocols wlr-protocols cairo-dev pango-dev libxkbcommon-dev \
 	librsvg-dev gdk-pixbuf-dev sway grim font-dejavu dbus wtype imagemagick >/dev/null 2>&1
-rm -rf /b && cp -r /w/void/bureau /b && make -s -C /b WLR_PROTOCOLS=/w/void/protocoles 2>&1 | grep -iE "warning|error" || true
+rm -rf /b && cp -r /w/void/bureau /b && make -s -C /b clean >/dev/null; make -s -C /b WLR_PROTOCOLS=/w/void/protocoles 2>&1 | grep -iE "warning|error" || true
 make -s -C /b install PREFIX=/usr/local WLR_PROTOCOLS=/w/void/protocoles >/dev/null
 mkdir -p /usr/share/icons/hicolor/scalable/apps && cp /w/void/icones/*.svg /usr/share/icons/hicolor/scalable/apps/
 # faux xdg-open : note ce qu'on lui demande d'ouvrir
@@ -67,7 +67,7 @@ grep -q "^3	2	Dossier test$" $H/.config/plume/bureau-places && ok "icône dépla
 run "grim /out/6-deplace.png"
 
 # 6) clic droit sur l'icône déplacée -> Renommer -> « Projets »
-run "vpointer 1280 760 menu 898 284 960 341 2500 &"; sleep 2; run "grim /out/7-menu-icone.png"; sleep 2.5
+run "vpointer 1280 760 menu 898 284 960 369 2500 &"; sleep 2; run "grim /out/7-menu-icone.png"; sleep 2.5
 run "wtype 'Projets' -k Return"; sleep 1.5
 [ -d "$D/Projets" ] && [ ! -e "$D/Dossier test" ] && ok "clic droit > Renommer" || { ko "renommer"; ls $D; }
 

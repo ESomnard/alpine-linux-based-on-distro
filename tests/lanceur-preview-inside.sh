@@ -4,7 +4,7 @@ sed -i 's|^#\(.*community\)|\1|' /etc/apk/repositories
 apk add -q gcc musl-dev make pkgconf wayland-dev wayland-protocols wlr-protocols cairo-dev pango-dev libxkbcommon-dev \
 	librsvg-dev librsvg sway grim font-dejavu font-jetbrains-mono dbus wtype hicolor-icon-theme \
 	foot mpv pcmanfm mousepad galculator imv zathura fuzzel htop >/dev/null 2>&1
-for d in lanceur shell; do cp -r /$d /b$d && make -s -C /b$d >/dev/null && make -s -C /b$d install PREFIX=/usr/local >/dev/null; done
+for d in lanceur shell; do cp -r /$d /b$d && make -s -C /b$d clean >/dev/null; make -s -C /b$d >/dev/null && make -s -C /b$d install PREFIX=/usr/local >/dev/null; done
 install -m755 /rootfs/etc/plume/conf/plume-bar /usr/local/bin/plume-bar
 WLR=$(pkg-config --variable=pkgdatadir wlr-protocols)/unstable/wlr-virtual-pointer-unstable-v1.xml
 mkdir -p /vp && cd /vp && wayland-scanner client-header "$WLR" wlr-virtual-pointer-unstable-v1-client-protocol.h \

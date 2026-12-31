@@ -3,7 +3,7 @@ set -eu
 sed -i 's|^#\(.*community\)|\1|' /etc/apk/repositories
 apk add -q gcc musl-dev make pkgconf wayland-dev wayland-protocols wlr-protocols cairo-dev pango-dev \
 	libxkbcommon-dev sway grim foot font-dejavu font-jetbrains-mono dbus wtype jq >/dev/null 2>&1
-cp -r /shell /b && make -s -C /b 2>&1 | grep -iE 'warning|error' || true
+cp -r /shell /b && make -s -C /b clean >/dev/null; make -s -C /b 2>&1 | grep -iE 'warning|error' || true
 make -s -C /b install PREFIX=/usr/local >/dev/null
 install -m755 /rootfs/etc/plume/conf/plume-bar /usr/local/bin/plume-bar
 adduser -D esomnard >/dev/null 2>&1 || true

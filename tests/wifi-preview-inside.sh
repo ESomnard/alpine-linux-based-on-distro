@@ -2,7 +2,7 @@
 set -eu
 apk add -q gcc musl-dev make pkgconf wayland-dev wayland-protocols wlr-protocols cairo-dev pango-dev libxkbcommon-dev \
 	sway grim font-dejavu font-jetbrains-mono dbus wtype >/dev/null 2>&1
-cp -r /wifi /bw && make -s -C /bw >/dev/null && make -s -C /bw install PREFIX=/usr/local >/dev/null
+cp -r /wifi /bw && make -s -C /bw clean >/dev/null; make -s -C /bw >/dev/null && make -s -C /bw install PREFIX=/usr/local >/dev/null
 install -m755 /tests/fake-iwctl /usr/local/bin/iwctl
 WLR=$(pkg-config --variable=pkgdatadir wlr-protocols)/unstable/wlr-virtual-pointer-unstable-v1.xml
 mkdir -p /vp && cd /vp && wayland-scanner client-header "$WLR" wlr-virtual-pointer-unstable-v1-client-protocol.h \

@@ -3,7 +3,7 @@ set -eu
 sed -i 's|^#\(.*community\)|\1|' /etc/apk/repositories
 apk add -q gcc musl-dev make pkgconf wayland-dev wayland-protocols cairo-dev pango-dev libxkbcommon-dev \
 	linux-pam-dev sway grim wtype font-dejavu python3 shadow dbus >/dev/null 2>&1
-cp -r /src /build && make -s -C /build >/dev/null
+cp -r /src /build && make -s -C /build clean >/dev/null; make -s -C /build >/dev/null
 install -Dm755 /build/plume-hud /usr/local/bin/plume-hud
 install -Dm644 /build/pam.d/plume-hud /etc/pam.d/plume-hud
 

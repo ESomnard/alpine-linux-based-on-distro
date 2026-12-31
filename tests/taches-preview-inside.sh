@@ -3,7 +3,7 @@ set -eu
 xbps-install -Syu xbps >/dev/null 2>&1
 xbps-install -Sy gcc make pkg-config wayland-devel wayland-protocols cairo-devel pango-devel libxkbcommon-devel \
 	sway grim wtype jq foot dbus dejavu-fonts-ttf procps-ng >/dev/null 2>&1
-cp -r /void/taches /b && make -s -C /b CPPFLAGS="-DPLUME_PASTILLES -DPLUME_VOID" >/dev/null
+cp -r /void/taches /b && make -s -C /b clean >/dev/null; make -s -C /b CPPFLAGS="-DPLUME_PASTILLES -DPLUME_VOID" >/dev/null
 make -s -C /b install PREFIX=/usr >/dev/null
 useradd -m esomnard
 export XDG_RUNTIME_DIR=/tmp/rt && mkdir -pm700 $XDG_RUNTIME_DIR && chown esomnard $XDG_RUNTIME_DIR

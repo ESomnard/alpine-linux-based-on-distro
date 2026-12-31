@@ -4,8 +4,8 @@ sed -i 's|^#\(.*community\)|\1|' /etc/apk/repositories
 apk add -q gcc musl-dev make pkgconf wayland-dev wayland-protocols wlr-protocols cairo-dev pango-dev \
 	libxkbcommon-dev linux-pam-dev sway swaybg grim foot fuzzel mako font-dejavu font-jetbrains-mono \
 	font-wqy-zenhei fastfetch dbus wtype libnotify pipewire wireplumber >/dev/null 2>&1
-cp -r /src /build && make -s -C /build >/dev/null && make -s -C /build install PREFIX=/usr/local >/dev/null
-cp -r /shell /buildshell && make -s -C /buildshell >/dev/null && make -s -C /buildshell install PREFIX=/usr/local >/dev/null
+cp -r /src /build && make -s -C /build clean >/dev/null; make -s -C /build >/dev/null && make -s -C /build install PREFIX=/usr/local >/dev/null
+cp -r /shell /buildshell && make -s -C /buildshell clean >/dev/null; make -s -C /buildshell >/dev/null && make -s -C /buildshell install PREFIX=/usr/local >/dev/null
 install -m755 /rootfs/etc/plume/conf/plume-bar /usr/local/bin/plume-bar
 mkdir -p /usr/share/plume && plume-wall /usr/share/plume/wallpaper.png 1600 900
 

@@ -4,7 +4,7 @@ sed -i 's|^#\(.*community\)|\1|' /etc/apk/repositories
 apk add -q gcc musl-dev make pkgconf wayland-dev wayland-protocols cairo-dev pango-dev libxkbcommon-dev \
 	libvterm-dev libvterm sway grim font-dejavu font-jetbrains-mono font-wqy-zenhei fastfetch dbus wtype \
 	wl-clipboard htop ncurses procps libx11 wlr-protocols >/dev/null 2>&1
-cp -r /term /buildterm && make -s -C /buildterm >/dev/null && make -s -C /buildterm install PREFIX=/usr/local >/dev/null
+cp -r /term /buildterm && make -s -C /buildterm clean >/dev/null; make -s -C /buildterm >/dev/null && make -s -C /buildterm install PREFIX=/usr/local >/dev/null
 ls -l /usr/local/bin/plume-term
 # souris virtuelle de test
 WLR=$(pkg-config --variable=pkgdatadir wlr-protocols)/unstable/wlr-virtual-pointer-unstable-v1.xml

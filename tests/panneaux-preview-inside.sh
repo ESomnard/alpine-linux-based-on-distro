@@ -2,7 +2,7 @@
 set -eu
 apk add -q gcc musl-dev make pkgconf wayland-dev wayland-protocols wlr-protocols cairo-dev pango-dev libxkbcommon-dev \
 	sway grim font-dejavu font-jetbrains-mono dbus wtype python3 >/dev/null 2>&1
-for d in son bt; do cp -r /$d /b$d; make -C /b$d 2>&1 | grep -iE "warning|error" || true; make -s -C /b$d install PREFIX=/usr/local >/dev/null; done
+for d in son bt; do cp -r /$d /b$d; make -s -C /b$d clean >/dev/null; make -C /b$d 2>&1 | grep -iE "warning|error" || true; make -s -C /b$d install PREFIX=/usr/local >/dev/null; done
 install -m755 /tests/fake-wpctl /usr/local/bin/wpctl
 install -m755 /tests/fake-bluetoothctl /usr/local/bin/bluetoothctl
 WLR=$(pkg-config --variable=pkgdatadir wlr-protocols)/unstable/wlr-virtual-pointer-unstable-v1.xml

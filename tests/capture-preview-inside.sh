@@ -7,7 +7,7 @@ xbps-install -Sy gcc make pkg-config wayland-devel wayland-protocols cairo-devel
 	libxkbcommon-devel sway grim wtype jq foot dbus dejavu-fonts-ttf procps-ng wf-recorder wl-clipboard \
 	mako libnotify xdg-user-dirs ffmpeg file curl imv tesseract-ocr tesseract-ocr-fra >/dev/null 2>&1; }
 setcap -r /usr/bin/sway 2>/dev/null || true
-cp -r /void/capture /b && make -s -C /b WLR_PROTOCOLS=/void/protocoles 2>&1 | grep -iE 'warning|error' || true
+cp -r /void/capture /b && make -s -C /b clean >/dev/null; make -s -C /b WLR_PROTOCOLS=/void/protocoles 2>&1 | grep -iE 'warning|error' || true
 make -s -C /b install PREFIX=/usr WLR_PROTOCOLS=/void/protocoles >/dev/null
 WLR=/tmp/wlr-virtual-pointer-unstable-v1.xml
 curl -fsSL -o $WLR https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/raw/master/unstable/wlr-virtual-pointer-unstable-v1.xml

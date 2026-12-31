@@ -2,7 +2,7 @@
 set -eu
 apk add -q gcc musl-dev make pkgconf wayland-dev wayland-protocols wlr-protocols cairo-dev pango-dev libxkbcommon-dev \
 	librsvg-dev gdk-pixbuf-dev sway grim font-dejavu dbus wtype jq pcmanfm adwaita-icon-theme >/dev/null 2>&1
-rm -rf /b && cp -r /w/void/bureau /b && make -s -C /b WLR_PROTOCOLS=/w/void/protocoles 2>&1 | grep -iE "warning|error" || true
+rm -rf /b && cp -r /w/void/bureau /b && make -s -C /b clean >/dev/null; make -s -C /b WLR_PROTOCOLS=/w/void/protocoles 2>&1 | grep -iE "warning|error" || true
 make -s -C /b install PREFIX=/usr/local WLR_PROTOCOLS=/w/void/protocoles >/dev/null
 printf '#!/bin/sh\necho "imv $@" >> /tmp/apercu.log\nsleep 30\n' > /usr/local/bin/imv && chmod 755 /usr/local/bin/imv
 printf '#!/bin/sh\necho "$@" >> /tmp/xdg.log\n' > /usr/local/bin/xdg-open && chmod 755 /usr/local/bin/xdg-open
