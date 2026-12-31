@@ -169,7 +169,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Partie | État |
 |---|---|
 | Dépôt `.xbps` Plume signé (`make depot-void`) | ✅ 28 paquets compilés sous glibc : ceux d'Alpine, les applis propres à Plume Void et la police JetBrains Mono, absente de Void |
-| ISO live (`make iso-void`) | ✅ 1,6 Go, bureau inclus |
+| ISO live (`make iso-void`) | ✅ 1,9 Go, bureau inclus |
 | Démarrage du live (BIOS), utilisateur `plume` avec les groupes du bureau | ✅ Testé en VM |
 | Installation automatique (`install.sh --auto`) : partitions BIOS + UEFI, copie du live, dracut, GRUB | ✅ Testé en VM (bugs trouvés et corrigés : fuseau horaire, partition BIOS non reconnue par GRUB → `sgdisk`) |
 | Démarrage du système installé (BIOS), connexion, glibc | ✅ Testé en VM |
@@ -220,7 +220,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Bibliothèque C | musl | **glibc** |
 | Démarrage des services | OpenRC | runit |
 | Paquets | apk + dépôt `.apk` Plume | xbps + dépôt `.xbps` Plume |
-| ISO | ~380 Mo, bureau installé au 1er démarrage (Internet) | ~1,5 Go, **bureau déjà dedans** : essai en live, installation sans Internet |
+| ISO | ~380 Mo, bureau installé au 1er démarrage (Internet) | ~1,9 Go, **bureau déjà dedans** : essai en live, installation sans Internet |
 | Pour qui | le plus léger possible | compatibilité : logiciels binaires, jeux (Steam), pilotes NVIDIA |
 
 Même bureau HUD, mêmes outils (`plume-maj`, `plume-parefeu`, `plume-secureboot`, `apt`,
@@ -360,7 +360,7 @@ Puis sur un vrai PC : copie l'ISO sur une clé USB → démarre dessus → `sh /
 ├── son/                          # plume-son : panneau son HUD (PipeWire par wpctl)
 ├── bluetooth/                    # plume-bluetooth : panneau Bluetooth HUD (bluez par bluetoothctl)
 ├── build/publier-depot.sh        # prépare la publication du dépôt .apk sur GitHub Pages
-├── paquets/VERSION               # version des paquets .apk Plume (make depot)
+├── paquets/VERSION               # version des paquets Plume (make depot, make depot-void)
 ├── void/                         # ce qui est propre à Plume Void (ISO, installateur, applis, réglages)
 ├── wifi/                         # plume-wifi : panneau wifi HUD (iwd par iwctl)
 │   └── main.c ui.c iwd.c wifi.h Makefile
