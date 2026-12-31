@@ -10,9 +10,23 @@ bordure() { run "grim -g '860,0 420x260' -t ppm /tmp/c.ppm"; python3 /tmp/bordur
 alerte() { bordure ff5470; }
 cachee() { ! alerte; }
 ferme() { run "swaymsg -q '[app_id=\"$1\"] kill'"; att 5 sans_fenetre "$1"; }
+sed -i '/^height=/d' /home/esomnard/.config/mako/config   # un compte d'avant ce réglage
 run "mako > /tmp/mako.log 2>&1 &"; sleep 1
 run "plume-notifications --preparer"
 run "plume-shell > /tmp/shell.log 2>&1 &"; sleep 2
+
+# un long message se lit jusqu'au bout : la bulle grandit avec lui
+hauteur() { run "grim -g '860,0 420x400' -t ppm /tmp/c.ppm"; python3 - <<'P'
+px = open("/tmp/c.ppm", "rb").read().split(b"\n", 3)[3]
+y = [i // 3 // 420 for i in range(0, len(px) - 2, 3) if abs(px[i] - 0xff) < 12 and abs(px[i + 1] - 0x54) < 12 and abs(px[i + 2] - 0x70) < 12]
+print(max(y) - min(y) + 1 if y else 0)
+P
+}
+run "notify-send -u critical -a Plume 'Ton disque va tomber en panne' '« Disque d’essai au nom assez long » l’annonce lui-même. Sauvegarde tes fichiers maintenant, puis fais changer le disque : il peut s’arrêter à tout moment, sans prévenir.'"
+att 5 alerte || ko "pas d'alerte"
+sleep 0.5; h=$(hauteur); [ "$h" -gt 110 ] && ok "long message affiché en entier ($h px de haut)" || ko "long message coupé ($h px de haut)"
+photo long
+run "makoctl dismiss --all"; att 5 cachee || ko "alerte toujours là"
 
 run "mpv --really-quiet --vo=wlshm --idle --force-window --fs > /tmp/mpv.log 2>&1 &"
 att 15 plein mpv || { ko "mpv n'est pas en plein écran"; cat /tmp/mpv.log; }

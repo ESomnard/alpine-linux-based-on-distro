@@ -71,11 +71,11 @@ assistant() {
 		if internet_brut; then
 			# Internet marche mais HTTPS refuse : heure fausse ou certificats trop anciens
 			MSG="Internet fonctionne, mais les sites sécurisés sont refusés : l'heure de l'ordinateur est sans doute fausse ($(date '+%d/%m/%Y %H:%M')).\n\nL'assistant va la corriger (cocher « Mettre l'heure à jour »)."
-			yad --title "$TITRE" --window-icon plume-parametres --image dialog-warning --center --width 480 \
+			yad --name plume-bienvenue --title "$TITRE" --window-icon plume-parametres --image dialog-warning --center --width 480 \
 				--text "$MSG" --button "Continuer:0" >/dev/null 2>&1
 			break
 		fi
-		yad --title "$TITRE" --window-icon plume-parametres --image network-wireless --center --width 460 \
+		yad --name plume-bienvenue --title "$TITRE" --window-icon plume-parametres --image network-wireless --center --width 460 \
 			--text "<big><b>Bienvenue sur Plume !</b></big>\n\nPour commencer, connecte-toi à Internet (wifi ou câble).\nC'est utile pour les mises à jour et pour installer des applis." \
 			--button "Continuer sans Internet:2" --button "Réessayer:1" --button "Ouvrir le wifi:0" >/dev/null 2>&1
 		case $? in
@@ -93,7 +93,7 @@ assistant() {
 	FP=TRUE
 	command -v flatpak >/dev/null && flatpak remotes --user 2>/dev/null | grep -q flathub &&
 		[ -f "$HOME/.local/share/flatpak/appstream/flathub/x86_64/active/appstream.xml.gz" ] && FP=FALSE
-	R=$(yad --title "$TITRE" --window-icon plume-parametres --center --width 560 \
+	R=$(yad --name plume-bienvenue --title "$TITRE" --window-icon plume-parametres --center --width 560 \
 		--form --separator=' ' \
 		--text "<big><b>Préparons ton ordinateur</b></big>\n\nIl est $(date '+%H:%M'), le $(date '+%d/%m/%Y').$NOTE_WIN\nCoche ce que tu veux, Plume s'occupe du reste." \
 		--field "Mettre l'heure à jour (par Internet):CHK" TRUE \

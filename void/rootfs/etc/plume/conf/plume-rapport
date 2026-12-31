@@ -97,7 +97,7 @@ collecter() {
 
 fenetre() {
 	command -v yad >/dev/null && [ -n "${WAYLAND_DISPLAY:-}" ] || { collecter; echo "Rapport créé : $FICHIER"; exit 0; }
-	R=$(yad --title "Signaler un problème" --window-icon dialog-information --center --width 560 --height 420 \
+	R=$(yad --name plume-rapport --title "Signaler un problème" --window-icon dialog-information --center --width 560 --height 420 \
 		--form --separator='\n' \
 		--text "<big><b>Signaler un problème</b></big>\n\nDécris ce qui ne marche pas (ce que tu faisais, ce qui s'est passé).\nPlume ajoute les informations techniques. <b>Rien n'est envoyé</b> : un fichier est créé dans Documents." \
 		--field "Ce qui ne marche pas::TXT" "" \
@@ -119,7 +119,7 @@ fenetre() {
 
 fini() {
 	command -v yad >/dev/null && [ -n "${WAYLAND_DISPLAY:-}" ] || { echo "Rapport créé : $FICHIER"; return; }
-	yad --title "Signaler un problème" --image dialog-information --center --width 480 \
+	yad --name plume-rapport --title "Signaler un problème" --image dialog-information --center --width 480 \
 		--text "Rapport créé :\n<b>$(basename "$FICHIER")</b> (dans $(basename "$DOSSIER"))\n\nEnvoie ce fichier à la personne qui t'aide (mail, message…)." \
 		--button "Copier le texte:2" --button "Ouvrir le dossier:1" --button "Fermer:0" >/dev/null 2>&1
 	case $? in

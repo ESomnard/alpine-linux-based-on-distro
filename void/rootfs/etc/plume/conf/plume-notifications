@@ -25,6 +25,10 @@ if [ "${1:-}" = --preparer ]; then
 			echo "invisible=1"
 		} > "$C.plume" && mv "$C.plume" "$C"
 	fi
+	# longs messages en entier : d'origine, mako coupe à 100 px de haut, et la fin d'une alerte se perdait
+	if ! grep -q '^height=' "$C"; then
+		{ echo "$MARQUE : longs messages en entier"; echo "height=220"; cat "$C"; } > "$C.plume" && mv "$C.plume" "$C"
+	fi
 	# ne pas déranger (mode « silence » de mako) ; les notifications urgentes passent quand même
 	if ! grep -qF '[mode=silence]' "$C"; then
 		printf '\n%s : ne pas déranger\n[mode=silence]\ninvisible=1\n[mode=silence urgency=critical]\ninvisible=0\n' "$MARQUE" >> "$C"
@@ -63,12 +67,12 @@ liste() {
 	makoctl history -j 2>/dev/null | jq -r '.[] | (.app_name // "—"), (.summary // ""), ((.body // "") | gsub("\n"; " "))' 2>/dev/null
 }
 if [ -z "$(liste)" ]; then
-	yad --title "$TITRE" --window-icon plume-notifications --image plume-notifications --center --width 420 \
+	yad --name plume-notifications --title "$TITRE" --window-icon plume-notifications --image plume-notifications --center --width 420 \
 		--text "<b>Aucune notification</b>\n\nRien n'a été reçu depuis l'ouverture de la session." \
 		--button "Fermer:0" >/dev/null 2>&1
 	exit 0
 fi
-liste | yad --list --title "$TITRE" --window-icon plume-notifications --center --width 760 --height 460 \
+liste | yad --name plume-notifications --list --title "$TITRE" --window-icon plume-notifications --center --width 760 --height 460 \
 	--text "<b>Notifications depuis l'ouverture de la session</b> (la plus récente en haut)" \
 	--column "Appli" --column "Titre" --column "Message" --no-selection --ellipsize END \
 	--button "Réafficher la dernière:2" --button "Fermer:0" >/dev/null 2>&1

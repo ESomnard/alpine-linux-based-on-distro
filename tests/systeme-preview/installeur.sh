@@ -14,7 +14,7 @@ printf '#!/bin/sh\necho ntfs\n' > /usr/local/bin/lsblk
 printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -T ] && shift 2 && continue; break; done\nexec "$@" </dev/null > /tmp/terminal.log 2>&1\n' > /usr/local/bin/plume-terminal
 printf '#!/bin/sh\necho redemarre > /tmp/redemarre\n' > /usr/local/bin/reboot
 chmod 755 /usr/local/bin/*
-fenetres() { arbre | jq '[.. | objects | select(.app_id? == "yad")] | length'; }
+fenetres() { arbre | jq '[.. | objects | select(.app_id? == "plume-installer")] | length'; }
 yad_n() { [ "$(fenetres)" = "$1" ]; }
 sans_yad() { yad_n 0; }
 lance() { run "sh /src/void/rootfs/etc/plume/installer-graphique.sh > /tmp/installeur.log 2>&1 &"; att 15 yad_n 1 || { ko "pas de fenêtre"; cat /tmp/installeur.log; }; sleep 1.5; }

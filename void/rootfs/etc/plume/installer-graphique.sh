@@ -5,12 +5,12 @@ set -u
 command -v yad >/dev/null || exec plume-terminal sh -c 'sudo sh /etc/plume/install.sh; exec bash'
 
 TITRE="Installer Plume Linux"
-erreur() { yad --title "$TITRE" --image dialog-error --text "$1" --button "Corriger:0" --center --width 420 >/dev/null 2>&1; }
+erreur() { yad --name plume-installer --title "$TITRE" --image dialog-error --text "$1" --button "Corriger:0" --center --width 420 >/dev/null 2>&1; }
 
 # choix possibles : un disque entier, ou seulement son espace libre (à côté de Windows) ;
 # ni la clé USB du live, ni les CD, ni la mémoire compressée
 CHOIX=$(sudo sh /etc/plume/install.sh --disques)
-[ -n "$CHOIX" ] || { yad --title "$TITRE" --image dialog-error --text "Aucun disque trouvé pour installer Plume." --button OK:0 --center; exit 1; }
+[ -n "$CHOIX" ] || { yad --name plume-installer --title "$TITRE" --image dialog-error --text "Aucun disque trouvé pour installer Plume." --button OK:0 --center; exit 1; }
 DISQUES=$(printf '%s\n' "$CHOIX" | cut -d'|' -f3 | paste -sd'!' -)
 
 # Windows est là, mais on ne peut pas (encore) s'installer à côté : dire comment faire
@@ -25,7 +25,7 @@ fi
 
 N="" U="" M="plume" F="Europe/Paris" C="FALSE" A="TRUE" K="fr"
 while :; do
-	R=$(yad --title "$TITRE" --window-icon system-software-install --center --width 640 \
+	R=$(yad --name plume-installer --title "$TITRE" --window-icon system-software-install --center --width 640 \
 		--form --separator='\n' --item-separator='!' \
 		--text "<big><b>Installer Plume Linux sur ce PC</b></big>\n\nDurée : 5 à 15 minutes, sans Internet.$AIDE" \
 		--field "Où installer:CB" "$DISQUES" \
@@ -62,7 +62,7 @@ if [ "$ESPACE" = libre ]; then
 else
 	QUOI="Tout le contenu du disque va être <b>effacé</b> : <b>$D</b>." OUI="Effacer et installer:0"
 fi
-yad --title "$TITRE" --image dialog-warning --center --width 460 \
+yad --name plume-installer --title "$TITRE" --image dialog-warning --center --width 460 \
 	--text "<b>Dernière vérification</b>\n\n$QUOI\nCompte : <b>$U</b> — clavier $K — chiffrement : $([ "$C" = TRUE ] && echo oui || echo non)" \
 	--button "Annuler:1" --button "$OUI" || exit 0
 

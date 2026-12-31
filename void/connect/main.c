@@ -901,9 +901,9 @@ static void *choisir(void *arg)
 {
 	struct choix *c = arg;
 	const char *cmd = c->dossier
-		? "yad --file --directory --title='Dossier à envoyer' --width=900 --height=600 2>/dev/null || "
+		? "yad --name=plume-connect --file --directory --title='Dossier à envoyer' --width=900 --height=600 2>/dev/null || "
 		  "zenity --file-selection --directory --title='Dossier à envoyer' 2>/dev/null"
-		: "yad --file --multiple --separator='\n' --title='Fichiers à envoyer' --width=900 --height=600 2>/dev/null || "
+		: "yad --name=plume-connect --file --multiple --separator='\n' --title='Fichiers à envoyer' --width=900 --height=600 2>/dev/null || "
 		  "zenity --file-selection --multiple --separator='\n' --title='Fichiers à envoyer' 2>/dev/null";
 	FILE *p = popen(cmd, "r");
 	if (p) {

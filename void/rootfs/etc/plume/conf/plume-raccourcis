@@ -165,8 +165,8 @@ EOF
 done
 
 : > "$PIDS"
-yad --form --columns=2 --scroll --title "Raccourcis Plume" --window-icon plume-raccourcis \
-	--width 1000 --height 640 --center \
+yad --name plume-raccourcis --form --columns=2 --scroll --title "Raccourcis Plume" --window-icon plume-raccourcis \
+	--width 1180 --height 640 --center \
 	--text "<b>Tous les raccourcis en boutons.</b>  <b>Win</b> = la touche Windows ⊞ (en bas, entre Ctrl et Alt).  Clique : l'action s'applique à la fenêtre que tu utilisais.  (En texte : plume-linux help)" \
 	--button "Fermer:1" "$@" >/dev/null 2>&1 &
 echo $! >> "$PIDS"

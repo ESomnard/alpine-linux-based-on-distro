@@ -4,6 +4,14 @@
 set -eu
 R=$1
 P=$R/etc/plume
+# remplacer FICHIER RÈGLE… : « sed -i », mais tout s'arrête si rien n'a changé. Un modèle commun aux deux
+# versions, modifié pour Alpine, ne doit pas casser Plume Void en silence (plus de son, par exemple).
+remplacer() {
+	fichier=$1; shift
+	avant=$(cksum < "$fichier")
+	sed -i "$@" "$fichier"
+	[ "$avant" != "$(cksum < "$fichier")" ] || { echo "postsetup.sh : rien à remplacer dans ${fichier#"$R"} ($*)" >&2; exit 1; }
+}
 
 # Papirus : seulement les icônes d'applis en 64 px (8 000 fichiers au lieu de 103 000 ; même règle
 # pour les mises à jour : /etc/xbps.d/30-plume-papirus.conf)
@@ -35,9 +43,9 @@ grep -q ashrc "$R/etc/skel/.bashrc" 2>/dev/null || echo '[ -f ~/.ashrc ] && . ~/
 # dossiers personnels habituels
 for d in Bureau Documents Téléchargements Images Musique Vidéos; do mkdir -p "$R/etc/skel/$d"; done
 # PipeWire : pas de pipewire-launcher sur Void, pipewire lance wireplumber et pipewire-pulse
-sed -i 's|^exec /usr/libexec/pipewire-launcher|exec pipewire|' "$R/etc/skel/.config/sway/config"
+remplacer "$R/etc/skel/.config/sway/config" 's|^exec /usr/libexec/pipewire-launcher$|exec pipewire|'
 # veille : swayidle lancé par plume-veille (délai réglable dans Paramètres), plus le bloc figé du modèle
-sed -i '/^exec swayidle -w/,/before-sleep/d' "$R/etc/skel/.config/sway/config"
+remplacer "$R/etc/skel/.config/sway/config" '/^exec swayidle -w/,/before-sleep/d'
 mkdir -p "$R/etc/pipewire/pipewire.conf.d"
 ln -sf /usr/share/examples/wireplumber/10-wireplumber.conf "$R/etc/pipewire/pipewire.conf.d/"
 ln -sf /usr/share/examples/pipewire/20-pipewire-pulse.conf "$R/etc/pipewire/pipewire.conf.d/"
