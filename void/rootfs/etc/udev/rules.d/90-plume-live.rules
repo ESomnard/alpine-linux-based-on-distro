@@ -1,0 +1,3 @@
+# Plume (Void) — clé USB d'essai : les images d'où elle démarre (LiveOS) sont déjà ouvertes. Sans cette ligne, deux
+# erreurs « Problème avec un disque » s'affichent à l'ouverture du bureau
+SUBSYSTEM=="block", KERNEL=="loop*", ATTR{loop/backing_file}=="*/LiveOS/*", ENV{UDISKS_IGNORE}="1"

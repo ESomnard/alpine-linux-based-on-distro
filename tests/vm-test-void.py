@@ -33,6 +33,8 @@ if not PHASE2:
     ok &= vm.check("clé d'essai : les consoles texte disent le mot de passe", "cat /etc/issue", r"Plume Linux[\s\S]*plume[\s\S]*voidlinux")
     vm.run("sleep 12; S=$(ls -d /run/user/$(id -u plume)/wayland-1 /tmp/$(id -u plume)-runtime-dir/wayland-1 2>/dev/null | head -1); "
            "su plume -s /bin/sh -c \"XDG_RUNTIME_DIR=${S%/*} WAYLAND_DISPLAY=wayland-1 grim /tmp/l.png\"; echo ===B64START live===; base64 /tmp/l.png; echo ===B64END===", 120)
+    ok &= vm.check("clé d'essai : ses propres images ne passent pas pour des disques en panne",
+                   "for l in $(losetup -nlO NAME,BACK-FILE | awk '/LiveOS/ { print $1 }'); do udisksctl info -b $l | grep HintIgnore; done", r"(HintIgnore: +true\s+){2}")
     vm.run("modprobe test_power")   # fausse batterie du noyau : l'installateur se croit sur un portable
     vm.check("paquets Plume dans le live", "xbps-query plume-bureau", r"pkgver: plume-bureau")
     conf = (f'DISQUE=/dev/vda\nUTILISATEUR=Test.Plume\nNOM_COMPLET="Élève Test"\nMOT_DE_PASSE={PW}\nREDEMARRER=non\nNOYAU_EXTRA="console=ttyS0,115200"\n')

@@ -1082,6 +1082,7 @@ Comparaison avec Ubuntu : ce qui manque vraiment au quotidien.
 | ✅ fait| **Barre des tâches** pour qui vient de Windows | `plume-style`, **Paramètres** → Style du bureau |
 | ✅ fait| **Autonomie** : la barre se réveillait 30 fois par seconde et `plume-aimant` 16 fois, même sans rien faire | Ils dorment tant que rien ne bouge (environ 2 réveils par seconde chacun) |
 | ✅ fait| **Partager une seule fenêtre**, choisie d'après son aperçu ; **repères micro, caméra et écran partagé** (points orange et vert du Mac, icônes de Windows 11) | `plume-visio` |
+| ✅ fait| **Clé d'essai** : elle demandait un mot de passe que rien n'indiquait, et se verrouillait pendant l'installation | Le bureau s'ouvre tout seul (comme Ubuntu et Debian), sans verrou ni veille ; un clic sur l'accueil lance l'installation |
 | ✅ fait| **Installer à côté de Windows** : l'installateur effaçait tout le disque | `install.sh`, installateur graphique, menu de démarrage |
 | ✅ fait| **Partager sa connexion** en wifi (point d'accès mobile, Partage Internet) | `plume-partage`, dans **Paramètres** ; pas encore essayé sur une vraie carte wifi |
 | ✅ fait| **Batterie presque vide** : le PC s'éteignait d'un coup, sans prévenir | Alertes, mode économie, puis veille (`plume-batterie --surveiller`) |
