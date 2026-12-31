@@ -130,6 +130,8 @@ static void localized(const char *key, const char *lk, const char *val, const ch
 
 static void parse_desktop(const char *path, const char *id)
 {
+	if (!strcmp(id, "footclient.desktop") || !strcmp(id, "foot-server.desktop"))
+		return; /* foot met trois entrées pour un seul terminal */
 	for (int i = 0; i < L.napps; i++)
 		if (!strcmp(L.apps[i].id, id))
 			return; /* déjà vu dans un dossier prioritaire */
