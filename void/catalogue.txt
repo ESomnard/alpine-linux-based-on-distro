@@ -32,7 +32,7 @@ Nextcloud | Internet | nextcloud-client | com.nextcloud.desktopclient.nextcloud 
 # --- Bureautique ---
 LibreOffice | Bureautique | libreoffice | org.libreoffice.LibreOffice | | Suite bureautique : texte, tableur, présentations
 AbiWord | Bureautique | abiword | com.abisource.AbiWord | | Traitement de texte léger
-Gnumeric | Bureautique | gnumeric | org.gnome.Gnumeric | | Tableur rapide et précis
+Gnumeric | Bureautique | gnumeric | org.gnumeric.Gnumeric | | Tableur rapide et précis
 Xournal++ | Bureautique | xournalpp | com.github.xournalpp.xournalpp | | Prise de notes manuscrites et annotation de PDF
 Agenda | Bureautique | gnome-calendar | org.gnome.Calendar | | Calendrier et rendez-vous
 Contacts | Bureautique | gnome-contacts | org.gnome.Contacts | | Carnet d'adresses
@@ -81,7 +81,9 @@ Luanti | Jeux | luanti | | | Monde de blocs infini (anciennement Minetest)
 # --- Émulateurs : le meilleur pour chaque console (pack : sudo plume-emulation) ---
 mGBA | Jeux | mgba-qt | io.mgba.mGBA | | Émulateur Game Boy, Game Boy Color et Game Boy Advance
 melonDS | Jeux | melonDS | net.kuribo64.melonDS | | Émulateur Nintendo DS
-Mesen | Jeux | | ca.mesen.Mesen | | Émulateur NES, Super Nintendo, Game Boy et PC Engine
+Nestopia | Jeux | nestopia | ca._0ldsk00l.Nestopia | | Émulateur NES (première Nintendo)
+Snes9x | Jeux | snes9x-gtk | com.snes9x.Snes9x | | Émulateur Super Nintendo
+ares | Jeux | | dev.ares.ares | | Émulateur Mega Drive, Master System, PC Engine, Neo Geo Pocket…
 Rosalie's Mupen GUI | Jeux | | com.github.Rosalie241.RMG | | Émulateur Nintendo 64
 Cemu | Jeux | | info.cemu.Cemu | | Émulateur Wii U
 Azahar | Jeux | | org.azahar_emu.Azahar | | Émulateur Nintendo 3DS
