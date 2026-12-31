@@ -1047,7 +1047,7 @@ Comparaison avec Ubuntu : ce qui manque vraiment au quotidien.
 |---|---|---|---|
 | ✅ fait| **Clés USB et disques externes** | Une clé branchée ne s'ouvre pas dans le gestionnaire de fichiers | udisks2, polkit, gvfs, montage automatique |
 | ✅ fait| **Portails Wayland** | Pas de partage d'écran (Discord, Meet, Teams dans Firefox) ; fenêtres « Ouvrir un fichier » cassées dans les applis Flatpak (Heroic, Steam) | xdg-desktop-portal-wlr et -gtk. Le premier est livré par Plume (0.9.0 et `void/portail/partage.patch`) : dans la version de Void, un écran ou une fenêtre qui ne bouge pas restait noir chez les autres, et Chrome demandait deux fois quoi partager |
-| ✅ fait| **Secure Boot sans réglage** | Sur un PC récent, Plume ne démarre pas tant que Secure Boot n'est pas désactivé ou que tes clés ne sont pas inscrites ; Ubuntu démarre directement grâce à un chargeur signé par Microsoft (shim) | Marche à suivre claire dans l'installateur, ou shim |
+| ✅ fait| **Secure Boot expliqué** | Sur un PC récent, Plume ne démarre pas tant que Secure Boot n'est pas désactivé ou que tes clés ne sont pas inscrites | Marche à suivre dans l'installateur et dans ce README. Démarrer sans rien régler, comme Ubuntu, demande un chargeur signé par Microsoft : pas fait (tableau suivant) |
 | ✅ fait| **Réglage des écrans** | Aucun moyen simple de régler la résolution, le zoom (écran 4K), un 2e écran ou un vidéoprojecteur | Panneau HUD « écrans » (wlr-randr / kanshi) |
 | ✅ fait| **Imprimante et scanner** | Impossible d'imprimer ou de numériser | CUPS + pilotes, sane, panneau simple |
 | ✅ fait| **Batterie** | Pas de mode économie / performance | power-profiles-daemon ou TLP, affichage dans la barre |

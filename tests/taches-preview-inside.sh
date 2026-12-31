@@ -20,6 +20,8 @@ ko() { echo "ÉCHEC  $*"; FAIL=1; }
 FAIL=0
 fenetres() { run "swaymsg -t get_tree" | jq '[.. | objects | select(.app_id? == "plume-taches")] | length'; }
 
+# un clavier toujours branché : sinon chaque wtype branche et débranche le sien, et une touche se perd parfois
+run "wtype -k Shift_L -s 7000000 -k Shift_L > /dev/null 2>&1 &"; sleep 1
 # une appli avec fenêtre (foot) et un processus en arrière-plan à fermer
 run "foot -a terminal-test > /dev/null 2>&1 &"
 cp /usr/bin/sleep /tmp/tache-test && chmod 755 /tmp/tache-test
