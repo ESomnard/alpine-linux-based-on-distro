@@ -72,6 +72,9 @@ icon('plume-vpn', '#047857', '#22c55e', '''    <path d="M64 30l28 10v20c0 18-12 
 icon('plume-batterie', '#65c80d', '#0f9d58', '''    <rect x="28" y="46" width="64" height="36" rx="8"/>
     <path d="M98 58v12" stroke-width="8"/>
     <path d="M64 50l-10 15h12l-8 13" stroke-width="6"/>''')
+icon('plume-style', '#0f6fd6', '#3fc7b0', '''    <rect x="28" y="34" width="72" height="56" rx="8" fill="#fff" fill-opacity=".14"/>
+    <path d="M29 78h70v5a7 7 0 0 1-7 7H36a7 7 0 0 1-7-7z" fill="#fff" stroke="none"/>
+    <path d="M54 84h0M64 84h0M74 84h0" stroke="#0f6fd6" stroke-width="6"/>''')
 icon('plume-nuit', '#1e1b4b', '#6d28d9', '''    <path d="M76 34a30 30 0 1 0 18 46 24 24 0 0 1-18-46z" fill="#ffd772" stroke="#ffd772" stroke-width="3"/>
     <path d="M86 38l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#fff" stroke="none"/>
     <circle cx="96" cy="58" r="2.5" fill="#fff" stroke="none"/>''', (0, 1, 1, 0))

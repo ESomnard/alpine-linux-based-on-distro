@@ -244,10 +244,13 @@ static void read_maj(void)
 	snprintf(S.maj_version, sizeof S.maj_version, "%s", v);
 }
 
-static void read_volume(void)
+/* règle le volume (« wpctl … ; », ou rien), puis le relit */
+void volume(const char *regler)
 {
+	char cmd[160];
+	snprintf(cmd, sizeof cmd, "%swpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", regler);
 	S.vol = -1;
-	FILE *f = popen("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", "r");
+	FILE *f = popen(cmd, "r");
 	if (!f)
 		return;
 	char line[128] = "";
@@ -294,6 +297,39 @@ static void read_trash(void)
 }
 #endif
 
+/* la barre n'est redessinée que si ce qu'elle montre a changé */
+static void comparer(void)
+{
+	static char avant[1024];
+	char e[sizeof avant];
+	int n = snprintf(e, sizeof e, "%d %d %d %d %d %d %d %d %d %s %s", S.bat, S.charging, S.online, S.wifi, S.wifi_dbm, S.bt,
+			 S.vol, S.muted, S.maj, S.maj_version, S.kb);
+	bool mesures = true;
+#ifdef PLUME_VOID
+	mesures = !S.taches; /* la barre des tâches ne montre ni processeur ni mémoire */
+#endif
+	n += snprintf(e + n, sizeof e - n, " %d", mesures ? S.ram : 0);
+	for (int i = 0; i < CPU_HIST && mesures && n < (int)sizeof e - 8; i++)
+		n += snprintf(e + n, sizeof e - n, " %d", S.cpu_hist[i]);
+	if (strcmp(e, avant)) {
+		memcpy(avant, e, sizeof e);
+		mark_dirty(SURF_BAR);
+	}
+}
+
+/* le volume et la saisie : chaque lecture lance un programme, alors seulement quand ils ont pu changer (touche, clic,
+ * panneau), et toutes les 10 s */
+static double relu = -60;
+void sys_relire(void)
+{
+	relu = now_s();
+	volume("");
+	ipc_refresh_inputs();
+	read_ime();
+	comparer();
+}
+
+/* toutes les 2 s : ce qui se lit tout de suite */
 void sys_update(void)
 {
 #ifdef PLUME_VOID
@@ -303,11 +339,10 @@ void sys_update(void)
 	read_ram();
 	read_power();
 	read_net();
-	read_volume();
 	read_maj();
-	ipc_refresh_inputs();
-	read_ime();
-	mark_dirty(SURF_BAR);
+	if (now_s() - relu >= 10)
+		sys_relire();
+	comparer();
 }
 
 /* ------------------------------- dock -------------------------------- */
@@ -538,15 +573,30 @@ static void glyph_of(const char *label, char *g, size_t cap)
 		snprintf(g, cap, "%.*s", c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2, label);
 }
 
+bool style_taches(void)
+{
+	char p[512], l[64];
+	const char *home = getenv("HOME");
+	snprintf(p, sizeof p, "%s/.config/plume/bureau.conf", home ? home : "");
+	FILE *f = fopen(p, "r");
+	bool t = false;
+	while (f && fgets(l, sizeof l, f))
+		if (!strncmp(l, "style=", 6))
+			t = !strcmp(l, "style=windows\n");
+	if (f)
+		fclose(f);
+	return t;
+}
+
 void dock_compose(void)
 {
 	if (M.open) /* pas pendant que le menu du clic droit montre une appli */
 		return;
 	struct app nv[MAX_APPS];
 	int n = 0;
-	/* 1) épinglées */
+	/* 1) épinglées (barre des tâches : « Toutes les applications », c'est déjà le menu de gauche) */
 	for (int i = 0; i < S.ncfg && n < MAX_APPS; i++)
-		if (!S.cfg[i].power)
+		if (!S.cfg[i].power && !(S.taches && !strcmp(S.cfg[i].app_id, "plume-lanceur")))
 			nv[n++] = S.cfg[i];
 	/* 2) ouvertes non épinglées, après un séparateur */
 	bool first = true;
@@ -571,7 +621,7 @@ void dock_compose(void)
 	}
 	/* 3) fenêtres réduites (pastille jaune), comme sur Mac : à droite, avant la corbeille */
 	first = true;
-	for (int m = 0; m < S.nmini && n < MAX_APPS - 2; m++) {
+	for (int m = 0; m < S.nmini && n < MAX_APPS - 2 && !S.taches; m++) {
 		struct app a;
 		memset(&a, 0, sizeof a);
 		a.extra = true;
@@ -595,11 +645,15 @@ void dock_compose(void)
 		nv[n++] = a;
 	}
 	/* 5) ⏻ (et ce qui suit), toujours séparé */
-	for (int i = 0; i < S.ncfg && n < MAX_APPS; i++)
+	for (int i = 0; i < S.ncfg && n < MAX_APPS && !S.taches; i++)
 		if (S.cfg[i].power) {
 			nv[n] = S.cfg[i];
 			nv[n++].separator_before = true;
 		}
+	/* barre des tâches, comme sous Windows : pas de séparateurs ; les fenêtres réduites restent
+	 * sous l'icône de leur appli, et ⏻ est à droite, à côté de l'heure */
+	for (int i = 0; i < n && S.taches; i++)
+		nv[i].separator_before = false;
 	/* garder l'animation de survol des applis qui restent */
 	bool same = n == S.napps;
 	for (int i = 0; i < n; i++) {

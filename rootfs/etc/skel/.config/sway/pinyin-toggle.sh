@@ -5,3 +5,4 @@ if ibus engine 2>/dev/null | grep -q '^libpinyin'; then
 else
 	ibus engine libpinyin && notify-send -t 1500 "Clavier" "拼音 Pinyin"
 fi
+swaymsg -q -t send_tick plume-etat   # la barre montre la saisie en cours

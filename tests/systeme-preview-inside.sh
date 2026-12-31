@@ -38,7 +38,7 @@ mkdir -p /vp && cd /vp && wayland-scanner client-header "$WLR" wlr-virtual-point
 case "$PARTIE" in energie | maj) make -s -C /v/alimentation WLR_PROTOCOLS=$S/protocoles 2>&1 | grep -E "warning|error" || true; make -s -C /v/alimentation install PREFIX=/usr >/dev/null ;; esac
 [ "$PARTIE" != maj ] || { cp -r /src/logitheque /bg && make -s -C /bg CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" || true; make -s -C /bg install PREFIX=/usr >/dev/null; install -m644 $S/catalogue.txt /usr/share/plume/logitheque.txt; }
 [ "$PARTIE" != parametres ] || { make -s -C /v/parametres WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "main.c.*(warning|error)" || true; make -s -C /v/parametres install PREFIX=/usr >/dev/null; }
-case "$PARTIE" in vue | alertes) cp -r /src/shell /bs; make -s -C /bs WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" || true; make -s -C /bs install PREFIX=/usr >/dev/null ;; esac
+case "$PARTIE" in vue | alertes | style) cp -r /src/shell /bs; make -s -C /bs WLR_PROTOCOLS=$S/protocoles CPPFLAGS="$CF" 2>&1 | grep -E "warning|error" || true; make -s -C /bs install PREFIX=/usr >/dev/null ;; esac
 [ "$PARTIE" != empreinte ] || { cp -r /src/hud /bh && make -s -C /bh clean; make -s -C /bh 2>&1 | grep -E "warning|error" || true; make -s -C /bh install PREFIX=/usr >/dev/null
 	sed -n 's/^printf \(.*\) > "$D\(\/etc\/pam.d\/plume-hud[a-z-]*\)"$/printf \1 > \2/p' /src/void/depot-inside.sh | sh; }   # les règles PAM livrées
 getent group _seatd >/dev/null || groupadd _seatd
@@ -59,6 +59,14 @@ include ~/.config/sway/entrees.conf
 C
 grep -E '^(bindsym --no-warn \$mod\+Tab |bindgesture |bindsym --no-warn \$mod\+(c|v|semicolon|period) |exec plume-(presse-papiers|alarmes)|for_window .app_id="\^plume-\(sonnerie)' $S/rootfs/etc/sway/config.d/50-plume-void.conf >> /tmp/sway.conf
 ECRANS=1; case "$PARTIE" in touches | ecrans) [ "$PARTIE" = touches ] || ECRANS=2; grep -E 'exec plume-(touches|ecrans)|playerctld' $S/rootfs/etc/sway/config.d/50-plume-void.conf >> /tmp/sway.conf ;; esac
+if [ "$PARTIE" = style ]; then   # les vrais raccourcis, et la barre relancée par sway comme dans une session
+	ECRANS=2
+	install -m755 -t /usr/bin $S/rootfs/etc/plume/conf/plume-aimant $S/rootfs/etc/plume/conf/plume-style $S/rootfs/etc/plume/conf/plume-raccourcis
+	{ echo 'output HEADLESS-1 position 0 0'; echo 'output HEADLESS-2 resolution 1280x800 position 1280 0'; echo 'set $menu plume-menu'; echo 'set $lock touch /tmp/verrou'
+		grep -E '^bindsym \$mod\+(Shift\+)?(Left|Right|Up|Down|d|a|r) ' /src/rootfs/etc/skel/.config/sway/config
+		grep -E 'plume-(aimant|style|parametres|taches|nuit)$|plume-aimant-|plume-style |^for_window \[all\]|^bindsym .*\$mod\+l ' $S/rootfs/etc/sway/config.d/50-plume-void.conf
+		printf 'mode "resize" {\n bindsym Escape mode "default"\n}\nbar {\n swaybar_command plume-shell\n}\n'; } >> /tmp/sway.conf
+fi
 U="export HOME=/home/esomnard XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR LANG=fr_FR.UTF-8 XDG_CURRENT_DESKTOP=sway GTK_USE_PORTAL=0; cd"
 su esomnard -s /bin/sh -c "$U; WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=$ECRANS WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 dbus-run-session sh -c 'echo \$DBUS_SESSION_BUS_ADDRESS > /tmp/bus; exec sway -c /tmp/sway.conf' > /tmp/sway.log 2>&1 &"
 FAIL=0

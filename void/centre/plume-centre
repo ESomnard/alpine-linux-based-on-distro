@@ -111,8 +111,10 @@ class Centre(Gtk.ApplicationWindow):
         self.e, self.pret = {}, False
         fond = Gtk.EventBox(visible_window=False)
         fond.connect("button-press-event", self.dehors)
-        self.panneau = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.END, valign=Gtk.Align.START,
-                                     margin_top=8, margin_end=10, width_request=380), "panneau")
+        bas = commande("plume-style")[1].strip() == "windows"   # barre des tâches en bas : le panneau s'ouvre au-dessus de l'heure
+        self.panneau = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.END,
+                                     valign=Gtk.Align.END if bas else Gtk.Align.START,
+                                     margin_top=8, margin_bottom=8, margin_end=10, width_request=380), "panneau")
         self.tuiles = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
         self.regles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.panneau.add(self.tuiles)
@@ -207,7 +209,11 @@ class Centre(Gtk.ApplicationWindow):
         self.tuiles.show_all()
 
     def agir(self, *cmd):
-        en_fond(lambda: commande(*cmd, delai=10), lambda _: self.relire())
+        def faire():
+            commande(*cmd, delai=10)
+            if cmd[0] == "wpctl":       # la barre relit le volume tout de suite
+                commande("swaymsg", "-q", "-t", "send_tick", "plume-etat")
+        en_fond(faire, lambda _: self.relire())
 
     def faire(self, action, valeur):
         en_fond(lambda: action(valeur), lambda _: self.relire())

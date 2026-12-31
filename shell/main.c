@@ -12,7 +12,6 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/mman.h>
-#include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -36,6 +35,10 @@ void mark_dirty(enum surf_kind kind)
 		A.surf.dirty = true;
 		return;
 	}
+#ifdef PLUME_VOID
+	if (S.taches) /* tout est dans la même barre */
+		kind = SURF_DOCK;
+#endif
 	struct output *o;
 	wl_list_for_each(o, &S.outputs, link) {
 		if (kind == SURF_BAR)
@@ -43,6 +46,14 @@ void mark_dirty(enum surf_kind kind)
 		else
 			o->dock.dirty = true;
 	}
+}
+
+/* relire bientôt le volume et la saisie : une seule fois, même si vingt événements le demandent ensemble */
+static void relire(double dans)
+{
+	double a = now_s() + dans;
+	if (S.relire_a <= 0 || a < S.relire_a)
+		S.relire_a = a;
 }
 
 void spawn(const char *cmd)
@@ -160,6 +171,8 @@ static void set_dock_input_region(struct surf *s)
 #ifdef PLUME_VOID
 	if (M.open && M.out == s->out) /* menu ouvert : tout le dock agrandi reçoit les clics */
 		wl_region_add(r, 0, 0, s->width, s->height);
+	else if (S.taches)
+		wl_region_add(r, (int)p.x, (int)p.y, (int)p.w, (int)p.h);
 	else if (S.mag > 0.01) /* loupe : les icônes agrandies dépassent du dock */
 		wl_region_add(r, (int)p.x, (int)p.y - 34, (int)p.w, (int)p.h + 34);
 	else
@@ -239,8 +252,15 @@ static void create_surf(struct output *o, struct surf *s, enum surf_kind kind)
 		zwlr_layer_surface_v1_set_anchor(s->layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
 							   ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 							   ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-		zwlr_layer_surface_v1_set_size(s->layer, 0, DOCK_SURF_H);
-		zwlr_layer_surface_v1_set_exclusive_zone(s->layer, DOCK_PANEL_H + DOCK_MARGIN);
+		int h = DOCK_SURF_H, pris = DOCK_PANEL_H + DOCK_MARGIN;
+#ifdef PLUME_VOID
+		if (S.taches) {
+			h = TASK_SURF_H;
+			pris = TASK_H;
+		}
+#endif
+		zwlr_layer_surface_v1_set_size(s->layer, 0, h);
+		zwlr_layer_surface_v1_set_exclusive_zone(s->layer, pris);
 	}
 	wl_surface_commit(s->surface);
 }
@@ -277,11 +297,36 @@ void overlay_close(void)
 
 static void create_output_surfaces(struct output *o)
 {
-	if (!S.layer_shell || o->bar.surface)
+	if (!S.layer_shell || o->dock.surface)
 		return;
-	create_surf(o, &o->bar, SURF_BAR);
+#ifdef PLUME_VOID
+	if (!S.taches)
+#endif
+		create_surf(o, &o->bar, SURF_BAR);
 	create_surf(o, &o->dock, SURF_DOCK);
 }
+
+#ifdef PLUME_VOID
+/* « swaymsg -t send_tick plume-style » : barre et dock, ou barre des tâches, d'après le choix gardé */
+static void style_relire(void)
+{
+	bool t = style_taches();
+	if (t == S.taches)
+		return;
+	menu_close();
+	S.taches = t;
+	S.ptr_surf = NULL;
+	S.hover_app = S.hover_zone = S.press_app = S.drag_app = -1;
+	S.mag = 0;
+	struct output *o;
+	wl_list_for_each(o, &S.outputs, link) {
+		destroy_surf(&o->bar);
+		destroy_surf(&o->dock);
+		create_output_surfaces(o);
+	}
+	dock_compose();
+}
+#endif
 
 /* ------------------------------ écrans ------------------------------- */
 
@@ -351,8 +396,17 @@ static void update_hover(void)
 		mark_dirty(SURF_DOCK);
 	}
 #ifdef PLUME_VOID
+	int z = -1;
+	if (S.taches && S.ptr_surf && S.ptr_surf->kind == SURF_DOCK && !M.open)
+		for (int i = 0; i < Z_NB; i++)
+			if (in_rect(S.ptr_surf->out->zone[i], S.px, S.py))
+				z = i;
+	if (z != S.hover_zone) {
+		S.hover_zone = z;
+		mark_dirty(SURF_DOCK);
+	}
 	/* loupe : suit la souris le long du dock */
-	if (S.ptr_surf && S.ptr_surf->kind == SURF_DOCK && !M.open) {
+	if (S.ptr_surf && S.ptr_surf->kind == SURF_DOCK && !M.open && !S.taches) {
 		S.mag_x = S.px;
 		S.mag_out = S.ptr_surf->out;
 		mark_dirty(SURF_DOCK);
@@ -443,42 +497,69 @@ static const char *power_cmd(void)
 #endif
 }
 
+/* clic sur un élément de la barre du haut ou de la barre des tâches */
+static void click_zone(enum zone z, uint32_t button)
+{
+	switch (z) {
+	case Z_MENU:
+		spawn("plume-menu");
+		break;
+	case Z_VUE:
+		vue_ouvrir();
+		break;
+	case Z_HEURE: /* les notifications reçues (comme sur Mac) */
+		spawn("plume-notifications");
+		break;
+	case Z_BATTERIE:
+		spawn("plume-systeme energie");
+		break;
+	case Z_ETEINDRE:
+		spawn(power_cmd());
+		break;
+	case Z_SON:
+		/* clic : panneau son ; clic du milieu : muet (la molette règle le volume) */
+		if (button == BTN_MIDDLE)
+			volume("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle; ");
+		else
+			spawn("command -v plume-son >/dev/null && exec plume-son || exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle");
+		mark_dirty(SURF_BAR);
+		break;
+	case Z_BT:
+		spawn("command -v plume-bluetooth >/dev/null && exec plume-bluetooth || exec plume-terminal -a plume-btctl -T Bluetooth bluetoothctl");
+		break;
+	case Z_RESEAU:
+		/* wifi : panneau plume-wifi, sinon iwctl dans le terminal */
+		spawn("command -v plume-wifi >/dev/null && exec plume-wifi || exec plume-terminal -a plume-iwctl -T 'Wifi — iwctl' iwctl");
+		break;
+	case Z_MAJ:
+		spawn("PLUME_MAJ_FENETRE=1 exec plume-terminal -a plume-maj -T 'Mises à jour' plume-maj");
+		break;
+	case Z_CLAVIER:
+		ipc_command("input type:keyboard xkb_switch_layout next");
+		break;
+	case Z_BUREAU: /* plume-aimant : toutes les fenêtres se réduisent, puis reviennent */
+		free(ipc_query(10, "plume-aimant-bureau")); /* SEND_TICK */
+		break;
+	case Z_NB:
+		break;
+	}
+}
+
 static void click_bar(struct output *o, uint32_t button)
 {
-	double x = S.px, y = S.py;
-	if (in_rect(o->hit_logo, x, y)) {
-		spawn("plume-menu");
-		return;
-	}
 	for (int i = 0; i < S.nws; i++)
-		if (in_rect(o->hit_ws[i], x, y)) {
+		if (in_rect(o->hit_ws[i], S.px, S.py)) {
 			if (S.ws[i].focused) /* déjà dessus : la vue d'ensemble */
 				vue_ouvrir();
 			else
 				ipc_command("workspace \"%s\"", S.ws[i].name);
 			return;
 		}
-#ifdef PLUME_VOID
-	if (in_rect(o->hit_clock, x, y)) { /* heure : les notifications reçues (comme sur Mac) */
-		spawn("plume-notifications");
-		return;
-	}
-#endif
-	if (in_rect(o->hit_power, x, y))
-		spawn(power_cmd());
-	else if (in_rect(o->hit_vol, x, y))
-		/* clic : panneau son ; clic du milieu : muet (la molette règle le volume) */
-		spawn(button == BTN_MIDDLE ? "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
-					   : "command -v plume-son >/dev/null && exec plume-son || exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle");
-	else if (in_rect(o->hit_bt, x, y))
-		spawn("command -v plume-bluetooth >/dev/null && exec plume-bluetooth || exec plume-terminal -a plume-btctl -T Bluetooth bluetoothctl");
-	else if (in_rect(o->hit_net, x, y))
-		/* wifi : panneau plume-wifi, sinon iwctl dans le terminal */
-		spawn("command -v plume-wifi >/dev/null && exec plume-wifi || exec plume-terminal -a plume-iwctl -T 'Wifi — iwctl' iwctl");
-	else if (in_rect(o->hit_maj, x, y))
-		spawn("PLUME_MAJ_FENETRE=1 exec plume-terminal -a plume-maj -T 'Mises à jour' plume-maj");
-	else if (in_rect(o->hit_kb, x, y))
-		ipc_command("input type:keyboard xkb_switch_layout next");
+	for (int z = 0; z < Z_NB; z++)
+		if (in_rect(o->zone[z], S.px, S.py)) {
+			click_zone(z, button);
+			return;
+		}
 }
 
 static void click_dock(struct output *o, uint32_t button)
@@ -504,6 +585,10 @@ static void click_dock(struct output *o, uint32_t button)
 		}
 		if (button == BTN_LEFT && !a->power && !app_is_running(a) && a->cmd[0])
 			a->bounce_t = now_s(); /* rebond jusqu'à l'ouverture */
+		if (button == BTN_LEFT && S.taches && app_is_running(a)) {
+			appli_clic(o, i);
+			return;
+		}
 #endif
 		if (!a->power && button == BTN_LEFT && app_is_running(a)) {
 			/* déjà ouvert : on l'affiche */
@@ -553,7 +638,7 @@ static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t,
 		if (S.ptr_surf && S.ptr_surf->kind == SURF_DOCK && pa < S.napps &&
 		    in_rect(S.ptr_surf->out->hit_app[pa], S.px, S.py)) {
 			click_dock(S.ptr_surf->out, BTN_LEFT);
-			sys_update();
+			relire(0.4);
 		}
 		return;
 	}
@@ -561,6 +646,11 @@ static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t,
 	if (state != WL_POINTER_BUTTON_STATE_PRESSED || !S.ptr_surf)
 		return;
 #ifdef PLUME_VOID
+	if (S.hover_zone >= 0 && !M.open) { /* barre des tâches : menu, état, heure… */
+		click_zone(S.hover_zone, button);
+		relire(0.4);
+		return;
+	}
 	if (S.ptr_surf->kind == SURF_DOCK && button == BTN_LEFT && !M.open) {
 		/* bouton gauche enfoncé sur une icône : on attend le relâchement (clic) ou un glisser */
 		S.press_app = -1;
@@ -583,14 +673,18 @@ static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t,
 		click_bar(S.ptr_surf->out, button);
 	else
 		click_dock(S.ptr_surf->out, button);
-	sys_update();
+	relire(0.4);
 }
 
 static double axis_acc;
 static void p_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v)
 {
 	(void)d; (void)p; (void)t;
-	if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || !S.ptr_surf || S.ptr_surf->kind != SURF_BAR)
+	bool ici = S.ptr_surf && S.ptr_surf->kind == SURF_BAR;
+#ifdef PLUME_VOID
+	ici = ici || S.hover_zone == Z_SON || S.hover_zone == Z_VUE;
+#endif
+	if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || !ici)
 		return;
 	axis_acc += wl_fixed_to_double(v);
 	if (fabs(axis_acc) < 8)
@@ -598,9 +692,9 @@ static void p_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_
 	bool up = axis_acc < 0;
 	axis_acc = 0;
 	struct output *o = S.ptr_surf->out;
-	if (in_rect(o->hit_vol, S.px, S.py)) {
-		spawn(up ? "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+" : "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-");
-		sys_update();
+	if (in_rect(o->zone[Z_SON], S.px, S.py)) {
+		volume(up ? "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+; " : "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-; ");
+		mark_dirty(SURF_BAR);
 	} else {
 		ipc_command(up ? "workspace prev_on_output" : "workspace next_on_output");
 	}
@@ -972,9 +1066,10 @@ static const struct wl_registry_listener reg_listener = { .global = reg_global, 
 
 /* ------------------------------ boucle ------------------------------- */
 
+/* un pas d'animation, de dt secondes ; reste-t-il quelque chose à animer ? (dt = 0 : seulement la question) */
 static bool animate(double dt)
 {
-	bool moving = false;
+	bool moving = false, encore = false;
 	double k = dt / 0.12;
 	if (k > 1) k = 1;
 	for (int i = 0; i < S.napps; i++) {
@@ -986,10 +1081,11 @@ static bool animate(double dt)
 			S.apps[i].hover = v;
 			moving = true;
 		}
+		encore = encore || v != target;
 	}
 #ifdef PLUME_VOID
 	struct output *mo = S.ptr_surf && S.ptr_surf->kind == SURF_DOCK ? S.ptr_surf->out : NULL;
-	bool on = mo && !M.open && S.drag_app < 0 && S.py >= mo->dock_panel.y - 40;
+	bool on = mo && !M.open && !S.taches && S.drag_app < 0 && S.py >= mo->dock_panel.y - 40;
 	double target = on ? 1 : 0, km = dt / 0.10 > 1 ? 1 : dt / 0.10;
 	double v = S.mag + (target - S.mag) * km;
 	if (fabs(v - target) < 0.01)
@@ -998,13 +1094,23 @@ static bool animate(double dt)
 		S.mag = v;
 		moving = true;
 	}
+	encore = encore || v != target;
 	for (int i = 0; i < S.napps; i++)
 		if (S.apps[i].bounce_t > 0)
-			moving = true;
+			moving = encore = true;
 #endif
 	if (moving)
 		mark_dirty(SURF_DOCK);
-	return moving;
+	return encore;
+}
+
+static bool a_dessiner(void)
+{
+	struct output *o;
+	wl_list_for_each(o, &S.outputs, link)
+		if ((o->bar.dirty && o->bar.configured) || (o->dock.dirty && o->dock.configured))
+			return true;
+	return A.surf.dirty && A.surf.configured;
 }
 
 static void handle_ipc_event(void)
@@ -1033,14 +1139,22 @@ static void handle_ipc_event(void)
 		const char *cmd = j ? json_str(json_get(j, "binding"), "command") : "";
 		if (!strncmp(cmd, "nop plume-alttab", 16))
 			alttab_binding(cmd);
+		else if (strstr(cmd, "wpctl") || strstr(cmd, "plume-touches son") || strstr(cmd, "pinyin"))
+			relire(0.4); /* le temps que ce soit fait */
 		json_free(j);
 	} else if (type == 7) {        /* tick : « swaymsg -t send_tick plume-vue » (geste à trois doigts, scripts) */
 		struct json *j = json_parse(ev);
 		if (j && !strcmp(json_str(j, "payload"), "plume-vue"))
 			vue_ouvrir();
+		if (j && !strcmp(json_str(j, "payload"), "plume-etat")) /* un panneau vient de régler le son, la saisie… */
+			relire(0.1);
+#ifdef PLUME_VOID
+		if (j && !strcmp(json_str(j, "payload"), "plume-style"))
+			style_relire();
+#endif
 		json_free(j);
 	} else if (type == 15) {       /* input */
-		ipc_refresh_inputs();
+		relire(0.1);
 	}
 	free(ev);
 }
@@ -1053,8 +1167,9 @@ int main(int argc, char **argv)
 	S.hover_app = -1;
 	S.vol = -1;
 #ifdef PLUME_VOID
-	S.press_app = S.drag_app = S.drop_app = -1;
+	S.press_app = S.drag_app = S.drop_app = S.hover_zone = -1;
 	S.drop_fd = -1;
+	S.taches = style_taches();
 #endif
 
 	S.display = wl_display_connect(NULL);
@@ -1101,10 +1216,6 @@ int main(int argc, char **argv)
 	wl_list_for_each(o, &S.outputs, link)
 		create_output_surfaces(o);
 
-	int tick = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
-	struct itimerspec its = { { 0, 33000000 }, { 0, 33000000 } };
-	timerfd_settime(tick, 0, &its, NULL);
-
 	double last = now_s(), last_sys = last;
 	int last_min = -1;
 	S.running_loop = true;
@@ -1112,9 +1223,17 @@ int main(int argc, char **argv)
 		while (wl_display_prepare_read(S.display) != 0)
 			wl_display_dispatch_pending(S.display);
 		wl_display_flush(S.display);
-		struct pollfd fds[4] = {
+		/* 30 images par seconde quand quelque chose bouge ; sinon la barre dort jusqu'aux prochaines mesures, ou
+		 * jusqu'à la minute suivante */
+		struct timespec h;
+		clock_gettime(CLOCK_REALTIME, &h);
+		double t = now_s(), quand = fmin(last_sys + 2, t + 60 - h.tv_sec % 60 - h.tv_nsec / 1e9);
+		if (S.relire_a > 0)
+			quand = fmin(quand, S.relire_a);
+		if (A.open || animate(0) || a_dessiner())
+			quand = fmin(quand, last + 0.033);
+		struct pollfd fds[3] = {
 			{ .fd = wl_display_get_fd(S.display), .events = POLLIN },
-			{ .fd = tick, .events = POLLIN },
 			{ .fd = S.ipc_ev, .events = POLLIN },
 #ifdef PLUME_VOID
 			{ .fd = S.drop_fd, .events = POLLIN },
@@ -1122,7 +1241,7 @@ int main(int argc, char **argv)
 			{ .fd = -1, .events = 0 },
 #endif
 		};
-		if (poll(fds, 4, -1) < 0) {
+		if (poll(fds, 3, quand > t ? (int)ceil((quand - t) * 1000) : 0) < 0) {
 			wl_display_cancel_read(S.display);
 			if (errno == EINTR)
 				continue;
@@ -1138,41 +1257,42 @@ int main(int argc, char **argv)
 			break;
 		if (wl_display_dispatch_pending(S.display) < 0)
 			break;
-		if (S.ipc_ev >= 0 && (fds[2].revents & (POLLIN | POLLHUP)))
+		if (S.ipc_ev >= 0 && (fds[1].revents & (POLLIN | POLLHUP)))
 			handle_ipc_event();
 		alttab_poll();
 #ifdef PLUME_VOID
-		if (S.drop_fd >= 0 && (fds[3].revents & (POLLIN | POLLHUP | POLLERR)))
+		if (S.drop_fd >= 0 && (fds[2].revents & (POLLIN | POLLHUP | POLLERR)))
 			dock_drop_read();
 #endif
-		if (fds[1].revents & POLLIN) {
-			uint64_t exp;
-			if (read(tick, &exp, sizeof exp) < 0)
-				continue;
-			double t = now_s();
-			animate(t - last);
-			alttab_tick();
-			last = t;
-			if (t - last_sys >= 2.0) {
-				sys_update();
+		t = now_s();
+		if (t < quand) /* réveillée par un événement : ce qu'il a changé est dessiné au tour suivant */
+			continue;
+		animate(t - last > 0.1 ? 0.033 : t - last); /* (elle dormait : l'animation commence) */
+		alttab_tick();
+		last = t;
+		if (t - last_sys >= 2.0) {
+			sys_update();
 #ifdef PLUME_VOID
-				jeu_signaler();
+			jeu_signaler();
 #endif
-				last_sys = t;
-			}
-			time_t wall = time(NULL);
-			struct tm tm;
-			localtime_r(&wall, &tm);
-			if (tm.tm_min != last_min) {
-				last_min = tm.tm_min;
-				mark_dirty(SURF_BAR);
-			}
-			wl_list_for_each(o, &S.outputs, link) {
-				if (o->bar.dirty) render(&o->bar);
-				if (o->dock.dirty) render(&o->dock);
-			}
-			if (A.surf.dirty) render(&A.surf);
+			last_sys = t;
 		}
+		if (S.relire_a > 0 && t >= S.relire_a) {
+			S.relire_a = 0;
+			sys_relire();
+		}
+		time_t wall = time(NULL);
+		struct tm tm;
+		localtime_r(&wall, &tm);
+		if (tm.tm_min != last_min) {
+			last_min = tm.tm_min;
+			mark_dirty(SURF_BAR);
+		}
+		wl_list_for_each(o, &S.outputs, link) {
+			if (o->bar.dirty) render(&o->bar);
+			if (o->dock.dirty) render(&o->dock);
+		}
+		if (A.surf.dirty) render(&A.surf);
 	}
 	return 0;
 }

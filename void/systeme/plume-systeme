@@ -2,7 +2,7 @@
 """
 plume-systeme — réglages du système de Plume Linux (Void), au même endroit que sous Windows ou Mac.
 
-  plume-systeme [comptes | defaut | demarrage | stockage | clavier | souris | energie | partage | parefeu |
+  plume-systeme [comptes | defaut | demarrage | stockage | bureau | clavier | souris | energie | partage | parefeu |
                  apropos]
   plume-systeme --appliquer      remet les réglages clavier / souris enregistrés
 
@@ -11,6 +11,7 @@ Ouvert depuis Paramètres. Ce qui touche au système passe par systeme-admin (mo
 import functools
 import glob
 import json
+import math
 import os
 import pwd
 import grp
@@ -24,7 +25,7 @@ import unicodedata
 ICI = os.path.dirname(os.path.realpath(__file__))
 LIB = os.environ.get("PLUME_LIB") or (ICI if os.path.exists(os.path.join(ICI, "plume_gtk.py")) else "/usr/lib/plume")
 sys.path.insert(0, LIB)
-from plume_gtk import (CONF, Fenetre, GLib, Gtk, admin, application, bouton, commande, en_fond, lancer, style,  # noqa: E402
+from plume_gtk import (CONF, Fenetre, Gdk, GLib, Gtk, accent, admin, application, bouton, commande, en_fond, lancer, style,  # noqa: E402
                        texte)
 from gi.repository import Gio  # noqa: E402
 
@@ -201,7 +202,7 @@ def sans_accents(s):
 # ------------------------------------------------------------ fenêtre
 
 PAGES = [("comptes", "Comptes", "system-users"), ("defaut", "Applications par défaut", ""), ("demarrage", "Au démarrage", ""),
-         ("stockage", "Stockage", ""), ("clavier", "Langue et clavier", ""), ("souris", "Souris et pavé tactile", ""), ("energie", "Énergie", ""),
+         ("stockage", "Stockage", ""), ("bureau", "Style du bureau", ""), ("clavier", "Langue et clavier", ""), ("souris", "Souris et pavé tactile", ""), ("energie", "Énergie", ""),
          ("partage", "Partage de connexion", ""), ("parefeu", "Pare-feu", ""), ("apropos", "À propos", "")]
 
 DEFAUTS = [
@@ -897,6 +898,73 @@ class Systeme(Fenetre):
                    "vide, ou pour plusieurs jours. Prend sur le disque autant de place que ta mémoire.",
                    self.inter(actif, lambda a: (self.dire("En cours… (une minute)"),
                                                 admin("plume-veille-prolongee", "activer" if a else "desactiver", fini=self.fait("energie")))))
+
+    # -------------------------------------------------------- style du bureau
+
+    def page_bureau(self, v):
+        v.add(style(texte("Le changement est immédiat. Au clavier, Win + Ctrl + 9 passe d'un style à l'autre."), "doux"))
+        actuel = commande("plume-style")[1].strip()
+        ligne = Gtk.Box(spacing=14, homogeneous=True)
+        for cle, nom, detail in (
+                ("plume", "Barre et dock", "Une barre en haut, les applications en bas, comme sur Mac. Win + Ctrl + flèche range la fenêtre."),
+                ("windows", "Barre des tâches", "Menu, applications et heure au même endroit, en bas, comme sous Windows. Win + flèche range la "
+                                                "fenêtre, Win + D montre le bureau.")):
+            c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
+            dessin = Gtk.DrawingArea(height_request=150)
+            dessin.connect("draw", self.dessin_style, cle == "windows")
+            c.add(dessin)
+            c.add(texte(nom + (" (en service)" if cle == actuel else ""), "section"))
+            c.add(style(texte(detail), "doux"))
+            b = style(Gtk.Button(valign=Gtk.Align.START), "plat", *(("principal",) if cle == actuel else ()))
+            b.add(c)
+            b.connect("clicked", lambda _, cle=cle: cle != actuel and self.choisir_style(cle))
+            ligne.add(b)
+        v.add(ligne)
+
+    def choisir_style(self, cle):
+        def fini(r):
+            if self.page == "bureau":
+                self.ouvrir("bureau")
+            self.dire("" if r[0] == 0 else r[1], r[0] != 0)
+        en_fond(lambda: commande("plume-style", cle), fini)
+
+    @staticmethod
+    def dessin_style(zone, cr, windows):
+        """le bureau en petit : fond, deux fenêtres, et ses barres"""
+        w, h = zone.get_allocated_width(), zone.get_allocated_height()
+        coul = Gdk.RGBA()
+        coul.parse(accent())
+
+        def bloc(x, y, bw, bh, r, *c):
+            cr.new_sub_path()
+            for cx, cy, a in ((x + bw - r, y + r, -1), (x + bw - r, y + bh - r, 0), (x + r, y + bh - r, 1), (x + r, y + r, 2)):
+                cr.arc(cx, cy, r, a * math.pi / 2, (a + 1) * math.pi / 2)
+            cr.close_path()
+            cr.set_source_rgba(*c)
+            cr.fill()
+
+        bloc(0, 0, w, h, 8, coul.red * .30, coul.green * .30, coul.blue * .34, 1)
+        haut, bas = (6, h - 26) if windows else (18, h - 32)
+        for x, y, bw, bh, gris in ((.10, .10, .50, .62, .16), (.42, .30, .48, .62, .10)):
+            x, y, bw, bh = w * x, haut + (bas - haut) * y, w * bw, (bas - haut) * bh
+            bloc(x, y, bw, bh, 5, gris, gris + .03, gris + .06, 1)
+            for i, c in enumerate(((1, .37, .34), (1, .74, .18), (.16, .78, .25))):
+                bloc(x + 6 + i * 8, y + 5, 5, 5, 2.5, *c, 1)
+        icones = ((.99, .49, .19), (.31, .72, .88), (.98, .83, .35), (.37, .83, .55), (.69, .5, .95))
+        if windows:
+            bloc(0, h - 20, w, 20, 4, .03, .07, .11, .96)
+            bloc(6, h - 15, 10, 10, 2, coul.red, coul.green, coul.blue, 1)
+            for i, c in enumerate(icones):
+                bloc(26 + i * 16, h - 15, 10, 10, 3, *c, 1)
+            bloc(w - 40, h - 12, 32, 4, 2, .8, .93, 1, .8)
+        else:
+            bloc(0, 0, w, 12, 4, .03, .07, .11, .96)
+            bloc(w - 40, 4, 32, 4, 2, .8, .93, 1, .8)
+            large = len(icones) * 16 + 10
+            bloc((w - large) / 2, h - 26, large, 20, 7, .03, .07, .11, .9)
+            for i, c in enumerate(icones):
+                bloc((w - large) / 2 + 8 + i * 16, h - 21, 10, 10, 3, *c, 1)
+        return False
 
     # -------------------------------------------------------- partage de connexion
 

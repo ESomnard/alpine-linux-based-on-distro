@@ -1,0 +1,48 @@
+#!/bin/sh
+# Plume (Void) — le style du bureau, au choix :
+#   plume      barre en haut et dock en bas, comme sur Mac (par défaut)
+#   windows    une seule barre des tâches en bas, et les raccourcis de Windows : Win + flèches range la fenêtre,
+#              Win + D montre le bureau, Win + A les réglages rapides, Win + S, Q ou R la recherche
+#
+#   plume-style                    dit le style en cours
+#   plume-style plume | windows    le change tout de suite (aussi : Paramètres > Style du bureau)
+#   plume-style basculer           passe à l'autre (Win + Ctrl + 9)
+#   plume-style --demarrage        (sway) à l'ouverture de la session, et quand il relit sa configuration
+set -u
+CONF=$HOME/.config/plume/bureau.conf
+style=plume
+grep -qsx 'style=windows' "$CONF" && style=windows
+
+raccourcis() { # ceux de Windows, à la place de ce que Plume met sur les mêmes touches
+	B='bindsym --no-warn $mod+' T='exec swaymsg -q -t send_tick plume-aimant'
+	swaymsg -q -- "${B}Left $T-gauche; ${B}Right $T-droite; ${B}Up $T-haut; ${B}Down $T-bas; ${B}d $T-bureau;
+		${B}a exec plume-centre; ${B}n exec plume-centre; ${B}s exec plume-menu; ${B}q exec plume-menu; ${B}r exec plume-menu"
+}
+
+choisir() {
+	mkdir -p "${CONF%/*}"
+	{ grep -vs '^style=' "$CONF"; echo "style=$1"; } > "$CONF.neuf" && mv "$CONF.neuf" "$CONF" || exit 1
+	[ -n "${SWAYSOCK:-}" ] || return 0        # hors du bureau : servira à la prochaine session
+	swaymsg -q -t send_tick plume-style       # barre et dock, ou barre des tâches (plume-shell)
+	if [ "$1" = windows ]; then
+		raccourcis
+	else
+		sleep 1.5                             # le temps que plume-aimant range les fenêtres dans la nouvelle place
+		swaymsg -q reload                     # les raccourcis de Plume, avec ceux que l'on s'est ajoutés
+	fi
+}
+
+case "${1:-}" in
+"") echo "$style" ;;
+plume | windows) choisir "$1" ;;
+--demarrage) [ "$style" = plume ] || raccourcis ;;
+basculer)
+	if [ "$style" = windows ]; then
+		choisir plume
+		notify-send -a Plume "Style Plume" "Barre en haut, dock en bas. Win + Ctrl + 9 : barre des tâches en bas." 2>/dev/null || true
+	else
+		choisir windows
+		notify-send -a Plume "Style Windows" "Barre des tâches en bas, raccourcis de Windows. Win + Ctrl + 9 : revenir au style Plume." 2>/dev/null || true
+	fi ;;
+*) echo "Usage : plume-style [plume | windows | basculer]" >&2; exit 2 ;;
+esac

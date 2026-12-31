@@ -15,8 +15,11 @@ MOI=$(command -v plume-raccourcis || echo "$0")
 ACTIONS='fermer|1|✕  Fermer la fenêtre|Alt+F4 · Win+Maj+Q|kill
 plein|1|▣  Plein écran (agrandir / revenir)|Win+F|fullscreen toggle
 libre|1|❐  Fenêtre libre / fixée|Win+Maj+Espace|floating toggle
-mgauche|1|◧  Moitié gauche de l'"'"'écran|Win+Ctrl+←|layout splith, move left
-mdroite|1|◨  Moitié droite de l'"'"'écran|Win+Ctrl+→|layout splith, move right
+mgauche|1|◧  Moitié gauche de l'"'"'écran|Win+Ctrl+←|exec swaymsg -q -t send_tick plume-aimant-gauche
+mdroite|1|◨  Moitié droite de l'"'"'écran|Win+Ctrl+→|exec swaymsg -q -t send_tick plume-aimant-droite
+mhaut|1|▣  Tout l'"'"'écran, barre visible (moitié rangée : un quart)|Win+Ctrl+↑|exec swaymsg -q -t send_tick plume-aimant-haut
+mbas|1|▁  Taille d'"'"'avant, puis réduite dans le dock|Win+Ctrl+↓|exec swaymsg -q -t send_tick plume-aimant-bas
+voirbureau|1|▭  Voir le bureau (une 2e fois : tout revient)|Win+M|exec swaymsg -q -t send_tick plume-aimant-bureau
 cote|1|◫  Côte à côte (partager l'"'"'écran)|bouton ici seulement|layout splith
 dessous|1|⊟  L'"'"'une sous l'"'"'autre|bouton ici seulement|layout splitv
 onglets|1|▭  Fenêtres en onglets|Win+W|layout tabbed
@@ -28,22 +31,24 @@ fg|1|←  Aller à la fenêtre de gauche|Win+←|focus left
 fd|1|→  Aller à la fenêtre de droite|Win+→|focus right
 fh|1|↑  Aller à la fenêtre du haut|Win+↑|focus up
 fb|1|↓  Aller à la fenêtre du bas|Win+↓|focus down
-dg|1|⇐  Déplacer la fenêtre à gauche|Win+Maj+←|move left
-dd|1|⇒  Déplacer la fenêtre à droite|Win+Maj+→|move right
-dh|1|⇑  Déplacer la fenêtre en haut|Win+Maj+↑|move up
-db|1|⇓  Déplacer la fenêtre en bas|Win+Maj+↓|move down
+dg|1|⇐  Sur l'"'"'écran de gauche|Win+Maj+←|exec swaymsg -q -t send_tick plume-aimant-ecran-gauche
+dd|1|⇒  Sur l'"'"'écran de droite|Win+Maj+→|exec swaymsg -q -t send_tick plume-aimant-ecran-droite
+dh|1|⇑  Sur l'"'"'écran du haut|Win+Maj+↑|exec swaymsg -q -t send_tick plume-aimant-ecran-haut
+db|1|⇓  Sur l'"'"'écran du bas|Win+Maj+↓|exec swaymsg -q -t send_tick plume-aimant-ecran-bas
 terminal|2|>_  Terminal|Win+Entrée|exec plume-terminal
 foot|2|>_  Terminal simple (foot)|Win+Maj+Entrée|exec foot
 menu|2|⣿  Toutes les applications|Win+D · Win+A|exec plume-menu
 firefox|2|◎  Firefox|Win+B|exec firefox
 fichiers|2|▤  Fichiers|Win+E|exec pcmanfm
 pilotage|2|◈  Poste de pilotage|Win+X|exec plume-term --hud -a plume-pilotage
-verrou|2|⚷  Verrouiller l'"'"'écran|Win+Échap|exec plume-hud -f || swaylock -f -c 1e1e2e
-taches|2|▦  Gestionnaire des tâches|Ctrl+Maj+Échap|exec plume-taches
+parametres|2|⚙  Paramètres|Win+I|exec plume-parametres
+verrou|2|⚷  Verrouiller l'"'"'écran|Win+L · Win+Échap|exec plume-hud -f || swaylock -f -c 1e1e2e
+taches|2|▦  Gestionnaire des tâches|Ctrl+Maj+Échap · Ctrl+Alt+Suppr|exec plume-taches
 centre|2|◫  Centre de contrôle (réglages rapides, notifications)|Win+C|exec plume-centre
 copies|2|❏  Historique du presse-papiers|Win+V|exec plume-presse-papiers
 emojis|2|☺  Émojis|Win+;|exec plume-emojis
 eteindre|2|◍  Éteindre / redémarrer / veille / déconnexion|Win+Maj+E|exec plume-alimentation
+style|2|▂  Style du bureau : barre et dock, ou barre des tâches|Win+Ctrl+9|exec plume-style basculer
 recharger|2|↻  Recharger la configuration|Win+Maj+C|reload
 vue|3|❖  Vue d'"'"'ensemble : fenêtres et bureaux|Win+Tab|exec swaymsg -q -t send_tick plume-vue
 b1|3|Aller au bureau 1|Win+1|workspace number 1
@@ -89,6 +94,14 @@ nuit|4|☾  Lumière du soir|Win+N|exec plume-nuit
 loupe|4|⊕  Loupe|Win+Alt+Z|exec plume-accessibilite loupe
 lecteur|4|◌  Lecteur d'"'"'écran|Win+Alt+S|exec plume-accessibilite lecteur
 clavierecran|4|⌨  Clavier à l'"'"'écran|Win+Alt+K|exec plume-accessibilite clavier'
+# style Windows (plume-style) : certaines touches changent
+if [ "$(plume-style 2>/dev/null)" = windows ]; then
+	ACTIONS=$(printf '%s\n' "$ACTIONS" | awk -F'|' -v OFS='|' 'BEGIN {
+			t["mgauche"] = "Win+←"; t["mdroite"] = "Win+→"; t["mhaut"] = "Win+↑"; t["mbas"] = "Win+↓"; t["voirbureau"] = "Win+D · Win+M"
+			t["menu"] = "Win · Win+S · Win+R"; t["centre"] = "Win+A · Win+N · Win+C"
+			t["fg"] = t["fd"] = t["fh"] = t["fb"] = t["taille"] = t["nuit"] = "bouton ici seulement"
+		} $1 in t { $4 = t[$1] } $1 == "mbas" { sub(/dans le dock/, "dans la barre", $3) } { print }')
+fi
 
 fermer_panneau() {
 	[ -r "$PIDS" ] && kill $(cat "$PIDS") 2>/dev/null

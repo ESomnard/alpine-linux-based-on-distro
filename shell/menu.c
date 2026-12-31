@@ -79,8 +79,30 @@ static void resize_dock(struct output *o, bool big)
 {
 	if (!o || !o->dock.layer)
 		return;
-	zwlr_layer_surface_v1_set_size(o->dock.layer, 0, DOCK_SURF_H + (big ? MENU_EXTRA : 0));
+	zwlr_layer_surface_v1_set_size(o->dock.layer, 0, (S.taches ? TASK_SURF_H : DOCK_SURF_H) + (big ? MENU_EXTRA : 0));
 	wl_surface_commit(o->dock.surface);
+}
+
+/* les fenêtres de cette appli, au début du menu */
+static void fenetres(const char *app_id)
+{
+	M.n = M.nwin = M.nhidden = 0;
+	char *r = ipc_query(4, NULL); /* GET_TREE */
+	struct json *j = json_parse(r);
+	free(r);
+	collect(j, app_id, false);
+	json_free(j);
+}
+
+/* comme sous Windows : la fenêtre s'affiche, ou se réduit si elle est déjà devant ; s'il y en a
+ * plusieurs, leur liste */
+void appli_clic(struct output *o, int app)
+{
+	fenetres(S.apps[app].app_id);
+	if (M.nwin > 1)
+		menu_open(o, app);
+	else if (M.nwin == 1)
+		ipc_command(M.it[0].check ? "[con_id=%ld] move scratchpad" : "[con_id=%ld] focus", M.it[0].arg);
 }
 
 void menu_open(struct output *o, int app)
@@ -100,11 +122,7 @@ void menu_open(struct output *o, int app)
 		add("Ouvrir", M_OPEN, false);
 		add("Vider la corbeille…", M_EMPTY_TRASH, true);
 	} else if (app_is_running(a)) {
-		char *r = ipc_query(4, NULL); /* GET_TREE */
-		struct json *j = json_parse(r);
-		free(r);
-		collect(j, a->app_id, false);
-		json_free(j);
+		fenetres(a->app_id);
 		if (a->cmd[0])
 			add("Nouvelle fenêtre", M_NEW, true);
 		if (M.nhidden > 0 && M.nhidden >= M.nwin)
@@ -112,13 +130,13 @@ void menu_open(struct output *o, int app)
 		else
 			add("Masquer", M_HIDE, !a->cmd[0]);
 		if (a->extra)
-			add("Garder dans le Dock", M_KEEP, false);
+			add(S.taches ? "Épingler à la barre des tâches" : "Garder dans le Dock", M_KEEP, false);
 		else
-			add("Retirer du Dock", M_REMOVE, false);
+			add(S.taches ? "Détacher de la barre des tâches" : "Retirer du Dock", M_REMOVE, false);
 		add("Quitter", M_QUIT, true);
 	} else {
 		add("Ouvrir", M_OPEN, false);
-		add("Retirer du Dock", M_REMOVE, true);
+		add(S.taches ? "Détacher de la barre des tâches" : "Retirer du Dock", M_REMOVE, true);
 	}
 	M.open = true;
 	S.hover_app = -1; /* pas d'info-bulle par-dessus le menu */

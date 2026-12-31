@@ -7,6 +7,7 @@
  *           agrandissement au survol, info-bulle, clic = lancer ou afficher
  *
  * Lancé par sway via `swaybar_command` (une barre + un dock par écran).
+ * Plume Void, style « Windows » (plume-style) : une barre des tâches en bas à la place des deux.
  */
 #ifndef PLUME_SHELL_H
 #define PLUME_SHELL_H
@@ -31,6 +32,8 @@
 #endif
 #define DOCK_MARGIN 10
 #define DOCK_SURF_H (DOCK_PANEL_H + DOCK_TIP_H + DOCK_MARGIN)
+#define TASK_H 48       /* barre des tâches */
+#define TASK_SURF_H (TASK_H + DOCK_TIP_H)
 #define MAX_WS 16
 #ifdef PLUME_VOID
 #define MAX_APPS 28 /* épinglées + ouvertes (zone du milieu, comme sur Mac) */
@@ -81,6 +84,9 @@ struct surf {
 	struct buffer buffers[2];
 };
 
+/* éléments de la barre du haut et de la barre des tâches */
+enum zone { Z_MENU, Z_VUE, Z_MAJ, Z_CLAVIER, Z_BT, Z_RESEAU, Z_SON, Z_BATTERIE, Z_HEURE, Z_ETEINDRE, Z_BUREAU, Z_NB };
+
 struct output {
 	struct wl_list link;
 	struct wl_output *wl_output;
@@ -89,12 +95,12 @@ struct output {
 	char name[32];
 	struct surf bar, dock;
 	/* zones cliquables (coordonnées logiques de chaque surface) */
-	struct rect hit_logo, hit_ws[MAX_WS], hit_kb, hit_net, hit_vol, hit_power, hit_maj, hit_bt;
+	struct rect zone[Z_NB], hit_ws[MAX_WS];
 	struct rect hit_app[MAX_APPS];
 	struct rect dock_panel;
 #ifdef PLUME_VOID
-	struct rect hit_clock;  /* heure et date : notifications (comme sur Mac) */
 	double panel_w_drawn;   /* largeur du dock au dernier dessin (loupe : zone cliquable à refaire) */
+	double task_fin;        /* barre des tâches : où s'arrête la place des applis */
 #endif
 };
 
@@ -150,6 +156,8 @@ struct shell {
 #ifdef PLUME_VOID
 	struct app cfg[MAX_APPS]; /* le dock tel qu'écrit dans dock.conf (épinglées + ⏻) */
 	int ncfg;
+	bool taches;              /* style « Windows » : une barre des tâches en bas */
+	int hover_zone;           /* son élément sous la souris, -1 = aucun */
 	/* loupe façon Mac */
 	double mag;               /* 0..1, animé quand la souris entre / sort du dock */
 	double mag_x;             /* position de la souris le long du dock */
@@ -181,6 +189,7 @@ struct shell {
 	bool charging, online, wifi, muted, bt;
 	int wifi_dbm;       /* force du wifi, 0 = inconnue */
 	int cpu_hist[CPU_HIST];
+	double relire_a;          /* quand relire le volume et la saisie, 0 : rien de prévu */
 	unsigned long long prev_idle, prev_total;
 
 	bool running_loop;
@@ -201,6 +210,8 @@ void jeu_signaler(void); /* Plume Void : un jeu remplit l'écran, ou plus */
 
 /* sys.c */
 void sys_update(void);
+void sys_relire(void);             /* volume et saisie (lance deux programmes) */
+void volume(const char *regler);
 void apps_load(void);
 bool app_is_running(const struct app *a);
 
@@ -232,12 +243,14 @@ struct menu {
 };
 extern struct menu M;
 void menu_open(struct output *o, int app);
+void appli_clic(struct output *o, int app); /* barre des tâches : clic sur une appli ouverte */
 void menu_close(void);
 void menu_click(double x, double y);
 void menu_motion(double x, double y);
 void draw_menu(struct output *o, cairo_t *cr, int W, int H);
 /* sys.c : dock = épinglées | ouvertes non épinglées | ⏻ (refait à chaque changement de fenêtres) */
 void dock_compose(void);
+bool style_taches(void); /* style « Windows » choisi (plume-style) */
 void desktop_info(const char *id, char *name, char *cmd, char *icon);
 bool desktop_jeu(const char *id); /* un jeu ou un émulateur, d'après son fichier .desktop */
 /* menu.c : réécrire le dock (glisser une icône pour la déplacer ou la retirer) */

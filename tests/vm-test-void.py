@@ -280,6 +280,27 @@ ok &= vm.check("pavé tactile : trois doigts vers la gauche, bureau suivant ; ve
 ok &= vm.check("pavé tactile : trois doigts vers le haut, vue d'ensemble",
                "timeout 9 swaymsg -t subscribe -m '[\"tick\"]' > /tmp/tick.json & sleep 1; sudo python3 -I /tmp/pave.py haut; cat /tmp/tick.json; "
                "wtype -k Escape; swaymsg -q '[app_id=plume-calc] kill'; swaymsg -q '[app_id=plume-notes] kill'", r"plume-vue", 60)
+# fenêtre glissée contre un bord, avec une souris simulée (uinput) ; plume-aimant voit le bouton, et dort quand rien ne bouge
+vm.fichier("/tmp/souris.py", open("/tests/souris.py").read())
+CALC = "place() { swaymsg -t get_tree | jq -r '(first(.nodes[] | select(.name != \"__i3\")).rect) as $e | first(.. | objects | select(.app_id? == \"plume-calc\")).rect | \"'$1' : \\(.x) \\(.width * 2 - $e.width)\"'; }; "
+vm.run("swaymsg -q 'workspace 1; exec plume-calc'; sleep 4; swaymsg -q 'input type:pointer accel_profile flat; input type:pointer pointer_accel 0; [app_id=plume-calc] move absolute position 500 200'; sleep 1")
+ok &= vm.check("fenêtre glissée à la souris contre le bord gauche : moitié de l'écran",
+               CALC + "place avant; set -- $(swaymsg -t get_tree | jq -r 'first(.. | objects | select(.app_id? == \"plume-calc\")).rect | \"\\(.x + .width / 2 | floor) \\(.y + 14)\"'); "
+               "swaymsg -q \"seat seat0 cursor set $1 $2\"; sudo python3 -I /tmp/souris.py -$1 0; place apres", r"avant : 500 [\s\S]*apres : 0 0\b", 60)
+ok &= vm.check("plume-aimant dort quand rien ne bouge",
+               "sleep 3; f=/proc/$(pgrep -u $(id -u) -f 'python3 .*plume-aimant')/status; a=$(awk '/^voluntary/ { print $2 }' $f); sleep 10; echo \"reveils : $(($(awk '/^voluntary/ { print $2 }' $f) - a))\"",
+               r"reveils : \d{1,2}\s", 60)
+vm.run("swaymsg -q '[app_id=plume-calc] kill'")
+# style Windows : la barre passe en bas, les vraies touches Win + flèche rangent la fenêtre ; puis retour au style Plume
+PLACE = ("place() { swaymsg -t get_tree | jq -r 'first(.nodes[] | select(.name != \"__i3\")).rect as $e | first(.. | objects | select(.type? == \"workspace\" and .name == \"1\")).rect as $b | "
+         "first(.. | objects | select(.app_id? == \"plume-calc\")).rect as $f | \"'$1' : haut \\($b.y) bas \\($e.height - $b.height - $b.y) fenetre \\($f.x) \\($f.width * 2 - $e.width)\"'; }; ")
+vm.run("swaymsg -q 'workspace 1; exec plume-calc'; sleep 5; plume-style windows; sleep 3")
+vm.moniteur("sendkey meta_l-left")
+ok &= vm.check("style Windows : barre des tâches en bas, Win + ← range la fenêtre à gauche",
+               PLACE + "sleep 1.5; plume-style; place windows", r"windows\s+windows : haut 0 bas 48 fenetre 0 0\b")
+vm.run("grim /tmp/w.png; echo ===B64START windows===; base64 /tmp/w.png; echo ===B64END===", 120)
+ok &= vm.check("retour au style Plume : barre en haut, dock en bas",
+               PLACE + "plume-style plume; sleep 3; plume-style; place plume; swaymsg -q '[app_id=plume-calc] kill'", r"plume\s+plume : haut [1-9]\d* bas \d+ fenetre", 60)
 ok &= vm.check("pas de deuxième verrou de veille : elogind laisse le capot et le bouton à Plume",
                "busctl --system get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager HandleLidSwitch 2>/dev/null || "
                "gdbus call --system -d org.freedesktop.login1 -o /org/freedesktop/login1 -m org.freedesktop.DBus.Properties.Get org.freedesktop.login1.Manager HandleLidSwitch", r"ignore")

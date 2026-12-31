@@ -174,6 +174,13 @@ static double seg_key(cairo_t *cr, double *x, double cy, const char *s)
 	return w + 6;
 }
 
+/* force du wifi de 1 (faible) à 4, mêmes seuils que plume-wifi */
+static int wifi_niveau(void)
+{
+	int f = S.wifi_dbm;
+	return !f || f >= -60 ? 4 : f >= -67 ? 3 : f >= -75 ? 2 : 1;
+}
+
 void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 {
 	double cy = H / 2.0;
@@ -197,7 +204,7 @@ void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 	double x = 16;
 	double lw = txt(cr, FONT_SYM, 13, PANGO_WEIGHT_NORMAL, 0, C_LINE, 1, x, cy, 0, 0, "◆");
 	double lw2 = txt(cr, FONT, 12, PANGO_WEIGHT_BOLD, 0.32, C_BRIGHT, 1, x + lw + 8, cy, 0, 0, "PLUME");
-	o->hit_logo = (struct rect){ x - 6, 0, lw + 8 + lw2 + 12, H };
+	o->zone[Z_MENU] = (struct rect){ x - 6, 0, lw + 8 + lw2 + 12, H };
 	x += lw + 8 + lw2 + 20;
 
 	/* bureaux de cet écran (tous si les noms ne correspondent pas) */
@@ -241,7 +248,7 @@ void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 	/* ----- côté droit, de droite à gauche ----- */
 	double rx = W - 16;
 	power_icon(cr, rx - 8, cy, 6.5, C_MUTED, 1);
-	o->hit_power = (struct rect){ rx - 22, 0, 30, H };
+	o->zone[Z_ETEINDRE] = (struct rect){ rx - 22, 0, 30, H };
 	rx -= 16;
 	sep(cr, &rx, cy);
 
@@ -258,15 +265,21 @@ void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 	rx -= cw + 10;
 	rx -= txt(cr, FONT, 11, PANGO_WEIGHT_NORMAL, 0.08, C_MUTED, 1, rx, cy, 2, 0, day);
 #ifdef PLUME_VOID
-	o->hit_clock = (struct rect){ rx - 4, 0, clock_end - rx + 4, H };
+	o->zone[Z_HEURE] = (struct rect){ rx - 4, 0, clock_end - rx + 4, H };
 #endif
 	sep(cr, &rx, cy);
 
 	char buf[48];
 	if (S.bat >= 0) {
+#ifdef PLUME_VOID
+		double bat_fin = rx + 4;
+#endif
 		snprintf(buf, sizeof buf, "%s%d%%", S.charging ? "⚡" : "", S.bat);
 		seg_text(cr, &rx, cy, S.bat <= 15 && !S.charging ? C_ERR : C_TEXT, buf);
 		seg_key(cr, &rx, cy, "BAT");
+#ifdef PLUME_VOID
+		o->zone[Z_BATTERIE] = (struct rect){ rx - 4, 0, bat_fin - rx + 4, H };
+#endif
 		sep(cr, &rx, cy);
 	}
 
@@ -278,10 +291,10 @@ void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 			snprintf(buf, sizeof buf, "%d%%", S.vol);
 		seg_text(cr, &rx, cy, S.muted ? C_MUTED : C_TEXT, buf);
 		seg_key(cr, &rx, cy, "SON");
-		o->hit_vol = (struct rect){ rx - 4, 0, vx0 - rx + 8, H };
+		o->zone[Z_SON] = (struct rect){ rx - 4, 0, vx0 - rx + 8, H };
 		sep(cr, &rx, cy);
 	} else {
-		o->hit_vol = (struct rect){ 0 };
+		o->zone[Z_SON] = (struct rect){ 0 };
 	}
 
 	if (S.maj > 0 || S.maj_version[0]) {
@@ -292,10 +305,10 @@ void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 			snprintf(buf, sizeof buf, "★ %s", S.maj_version);
 		seg_text(cr, &rx, cy, C_CORNER, buf);
 		seg_key(cr, &rx, cy, "MAJ");
-		o->hit_maj = (struct rect){ rx - 4, 0, mx0 - rx + 8, H };
+		o->zone[Z_MAJ] = (struct rect){ rx - 4, 0, mx0 - rx + 8, H };
 		sep(cr, &rx, cy);
 	} else {
-		o->hit_maj = (struct rect){ 0 };
+		o->zone[Z_MAJ] = (struct rect){ 0 };
 	}
 
 	if (S.bt) {
@@ -303,18 +316,18 @@ void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 		bt_icon(cr, rx - 4, cy, 14, C_TEXT);
 		rx -= 8;
 		seg_key(cr, &rx, cy, "BT");
-		o->hit_bt = (struct rect){ rx - 4, 0, bx0 - rx + 8, H };
+		o->zone[Z_BT] = (struct rect){ rx - 4, 0, bx0 - rx + 8, H };
 		sep(cr, &rx, cy);
 	} else {
-		o->hit_bt = (struct rect){ 0 };
+		o->zone[Z_BT] = (struct rect){ 0 };
 	}
 
 	double nx0 = rx;
 	seg_text(cr, &rx, cy, S.online ? C_TEXT : C_ERR, S.online ? (S.wifi ? "WIFI" : "ETH") : "HORS LIGNE");
 	rx -= 8;
 	if (S.wifi && S.wifi_dbm) {
-		/* force du wifi, mêmes seuils que plume-wifi ; orange puis rouge : trop faible, la connexion coupe */
-		int f = S.wifi_dbm, lvl = f >= -60 ? 4 : f >= -67 ? 3 : f >= -75 ? 2 : 1;
+		/* orange puis rouge : trop faible, la connexion coupe */
+		int f = S.wifi_dbm, lvl = wifi_niveau();
 		for (int i = 3; i >= 0; i--) {
 			double h = 4 + i * 3;
 			cairo_rectangle(cr, rx - 3, cy + 6.5 - h, 3, h);
@@ -331,7 +344,7 @@ void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 		cairo_fill(cr);
 		rx -= 6;
 	}
-	o->hit_net = (struct rect){ rx - 4, 0, nx0 - rx + 8, H };
+	o->zone[Z_RESEAU] = (struct rect){ rx - 4, 0, nx0 - rx + 8, H };
 	sep(cr, &rx, cy);
 
 	snprintf(buf, sizeof buf, "%d%%", S.ram);
@@ -357,7 +370,7 @@ void draw_bar(struct output *o, cairo_t *cr, int W, int H)
 	if (S.kb[0]) {
 		double kx0 = rx;
 		seg_text(cr, &rx, cy, C_LINE, S.kb);
-		o->hit_kb = (struct rect){ rx - 4, 0, kx0 - rx + 8, H };
+		o->zone[Z_CLAVIER] = (struct rect){ rx - 4, 0, kx0 - rx + 8, H };
 		sep(cr, &rx, cy);
 	}
 
@@ -524,8 +537,25 @@ static void dock_base(int W, double *cx, double *base_w)
 	*base_w = bw;
 }
 
+#define TASK_MENU_W 54 /* ◆ */
+#define TASK_VUE_W 42  /* vue d'ensemble */
+#define TASK_TILE 46
+#define TASK_ICON 30
+
 void dock_layout(struct output *o, int W, int H, double *panel_x, double *panel_w)
 {
+	if (S.taches) { /* sur toute la largeur ; les cases rétrécissent quand il y a trop d'applis */
+		double x = TASK_MENU_W + TASK_VUE_W + 6, y = H - TASK_H;
+		double w = S.napps ? ((o->task_fin > 0 ? o->task_fin : W - 340) - x) / S.napps : 0;
+		if (w > TASK_TILE) w = TASK_TILE;
+		if (w < 8) w = 8;
+		o->dock_panel = (struct rect){ 0, y, W, TASK_H };
+		for (int i = 0; i < S.napps; i++)
+			o->hit_app[i] = (struct rect){ x + i * w, y, w, TASK_H };
+		if (panel_x) *panel_x = 0;
+		if (panel_w) *panel_w = W;
+		return;
+	}
 	double cx[MAX_APPS], base_w, sc[MAX_APPS], extra = 0;
 	dock_base(W, cx, &base_w);
 	for (int i = 0; i < S.napps; i++) {
@@ -603,6 +633,26 @@ static void dock_icon(cairo_t *cr, struct app *a, double tx, double ty, double t
 	cairo_paint_with_alpha(cr, alpha);
 }
 
+/* info-bulle centrée sur cx, posée sur « bas » */
+static void bulle(cairo_t *cr, int W, double cx, double bas, double al, const char *s)
+{
+	double lw = txt_w(cr, FONT, 12, PANGO_WEIGHT_SEMIBOLD, 0.08, s);
+	if (lw > 360)
+		lw = 360;
+	double bw = lw + 24, bh = 26, bx = cx - bw / 2, by = bas - bh;
+	if (bx + bw > W - 4) bx = W - 4 - bw;
+	if (bx < 4) bx = 4;
+	if (by < 2) by = 2;
+	cairo_push_group(cr);
+	rrect(cr, bx, by, bw, bh, 7);
+	cairo_set_source_rgba(cr, 3 / 255.0, 8 / 255.0, 14 / 255.0, 0.96);
+	cairo_fill_preserve(cr);
+	glow_stroke(cr, C_LINE, 1, 0.8);
+	txt(cr, FONT, 12, PANGO_WEIGHT_SEMIBOLD, 0.08, C_BRIGHT, 1, bx + bw / 2, by + bh / 2, 1, 360, s);
+	cairo_pop_group_to_source(cr);
+	cairo_paint_with_alpha(cr, al);
+}
+
 /* où une icône glissée irait (parmi les épinglées) : index de l'appli devant laquelle on l'insère */
 int dock_insert_index(struct output *o)
 {
@@ -617,28 +667,279 @@ int dock_insert_index(struct output *o)
 	return -1; /* à la fin des épinglées */
 }
 
+/* ---------- barre des tâches (style « Windows ») : tout sauf les applis ---------- */
+
+static void croix(cairo_t *cr, double cx, double cy, double r, uint32_t col)
+{
+	cairo_move_to(cr, cx - r, cy - r);
+	cairo_line_to(cr, cx + r, cy + r);
+	cairo_move_to(cr, cx + r, cy - r);
+	cairo_line_to(cr, cx - r, cy + r);
+	rgba(cr, col, 1);
+	cairo_set_line_width(cr, 1.8);
+	cairo_stroke(cr);
+}
+
+static void reseau_icon(cairo_t *cr, double cx, double cy)
+{
+	cairo_new_path(cr);
+	if (S.online && !S.wifi) { /* câble : un écran sur son pied */
+		rrect(cr, cx - 8, cy - 7, 16, 11, 2);
+		cairo_move_to(cr, cx, cy + 4);
+		cairo_line_to(cr, cx, cy + 7.5);
+		cairo_move_to(cr, cx - 4.5, cy + 7.5);
+		cairo_line_to(cr, cx + 4.5, cy + 7.5);
+		rgba(cr, C_TEXT, 1);
+		cairo_set_line_width(cr, 1.6);
+		cairo_stroke(cr);
+		return;
+	}
+	int niveau = S.online ? wifi_niveau() : 0;
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_set_line_width(cr, 2);
+	for (int i = 0; i < 4; i++) { /* le point, puis trois arcs */
+		cairo_new_path(cr);
+		if (i)
+			cairo_arc(cr, cx, cy + 6, 1 + 4.2 * i, -0.76 * M_PI, -0.24 * M_PI);
+		else
+			cairo_arc(cr, cx, cy + 6, 0.8, 0, 2 * M_PI);
+		rgba(cr, i < niveau ? C_TEXT : C_LINEDIM, 1);
+		cairo_stroke(cr);
+	}
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+	if (!S.online)
+		croix(cr, cx + 7, cy + 4, 3, C_ERR);
+}
+
+static void son_icon(cairo_t *cr, double cx, double cy)
+{
+	uint32_t col = S.muted ? C_MUTED : C_TEXT;
+	cairo_new_path(cr);
+	cairo_move_to(cr, cx - 10, cy - 3);
+	cairo_line_to(cr, cx - 6.5, cy - 3);
+	cairo_line_to(cr, cx - 2, cy - 7);
+	cairo_line_to(cr, cx - 2, cy + 7);
+	cairo_line_to(cr, cx - 6.5, cy + 3);
+	cairo_line_to(cr, cx - 10, cy + 3);
+	cairo_close_path(cr);
+	rgba(cr, col, 1);
+	cairo_fill(cr);
+	if (S.muted || !S.vol) {
+		croix(cr, cx + 5, cy, 3, C_ERR);
+		return;
+	}
+	for (int i = 0; i < 1 + (S.vol > 33) + (S.vol > 66); i++) {
+		cairo_new_path(cr);
+		cairo_arc(cr, cx - 1.5, cy, 4 + 3.4 * i, -M_PI / 4, M_PI / 4);
+		rgba(cr, col, 1);
+		cairo_set_line_width(cr, 1.6);
+		cairo_stroke(cr);
+	}
+}
+
+static void batterie_icon(cairo_t *cr, double cx, double cy)
+{
+	uint32_t col = S.bat <= 15 && !S.charging ? C_ERR : C_TEXT;
+	rrect(cr, cx - 11, cy - 5.5, 19, 11, 3);
+	rgba(cr, col, 0.9);
+	cairo_set_line_width(cr, 1.4);
+	cairo_stroke(cr);
+	cairo_rectangle(cr, cx + 9, cy - 2, 2, 4);
+	cairo_fill(cr);
+	rrect(cr, cx - 9, cy - 3.5, 15 * (S.bat > 100 ? 100 : S.bat) / 100.0, 7, 1.5);
+	rgba(cr, S.charging ? C_OK : col, 1);
+	cairo_fill(cr);
+	if (S.charging) { /* éclair */
+		cairo_move_to(cr, cx + 0.5, cy - 7);
+		cairo_line_to(cr, cx - 4.5, cy + 1);
+		cairo_line_to(cr, cx - 1.5, cy + 1);
+		cairo_line_to(cr, cx - 3, cy + 7);
+		cairo_line_to(cr, cx + 2, cy - 1);
+		cairo_line_to(cr, cx - 1, cy - 1);
+		cairo_close_path(cr);
+		rgba(cr, C_BG, 1);
+		cairo_set_line_width(cr, 1.6);
+		cairo_stroke_preserve(cr);
+		rgba(cr, C_BRIGHT, 1);
+		cairo_fill(cr);
+	}
+}
+
+/* le nom d'un élément, pour son info-bulle : les icônes seules ne disent pas tout */
+static const char *zone_nom(enum zone z, char *buf, size_t cap)
+{
+	static const char *jours[] = { "dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi" };
+	static const char *mois[] = { "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
+				      "septembre", "octobre", "novembre", "décembre" };
+	static const char *signal[] = { "faible", "moyen", "bon", "très bon" };
+	time_t t = time(NULL);
+	struct tm tm;
+	switch (z) {
+	case Z_MENU:
+		return "Toutes les applications";
+	case Z_VUE:
+		return "Vue d'ensemble : fenêtres et bureaux";
+	case Z_MAJ:
+		snprintf(buf, cap, S.maj > 1 ? "%d mises à jour" : "%d mise à jour", S.maj);
+		return S.maj > 0 ? buf : "Nouvelle version";
+	case Z_CLAVIER:
+		snprintf(buf, cap, "Clavier : %s", S.kb);
+		return buf;
+	case Z_BT:
+		return "Bluetooth";
+	case Z_RESEAU:
+		if (!S.online)
+			return "Hors ligne";
+		if (!S.wifi)
+			return "Connecté par câble";
+		snprintf(buf, cap, "Wifi : signal %s", signal[wifi_niveau() - 1]);
+		return buf;
+	case Z_SON:
+		snprintf(buf, cap, "Son : %d %%", S.vol);
+		return S.muted ? "Son coupé" : buf;
+	case Z_BATTERIE:
+		snprintf(buf, cap, "Batterie : %d %%%s", S.bat, S.charging ? ", en charge" : "");
+		return buf;
+	case Z_HEURE:
+		localtime_r(&t, &tm);
+		snprintf(buf, cap, "%s %d%s %s %d", jours[tm.tm_wday], tm.tm_mday, tm.tm_mday == 1 ? "er" : "", mois[tm.tm_mon],
+			 tm.tm_year + 1900);
+		return buf;
+	case Z_ETEINDRE:
+		return "Éteindre, redémarrer, se déconnecter";
+	case Z_BUREAU:
+		return "Afficher le bureau";
+	case Z_NB:
+		break;
+	}
+	return "";
+}
+
+/* un élément de largeur w qui finit à *x ; renvoie son milieu */
+static double element(struct output *o, cairo_t *cr, enum zone z, double *x, double w, double y)
+{
+	*x -= w;
+	o->zone[z] = (struct rect){ *x, y, w, TASK_H };
+	if (S.hover_zone == (int)z && S.ptr_surf && S.ptr_surf->out == o) {
+		rrect(cr, *x + 2, y + 5, w - 4, TASK_H - 10, 6);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.09);
+		cairo_fill(cr);
+	}
+	return *x + w / 2;
+}
+
+static void draw_taches(struct output *o, cairo_t *cr, int W, int H)
+{
+	double y = H - TASK_H, cy = y + TASK_H / 2.0, x, c, w;
+	char buf[48], date[16];
+	memset(o->zone, 0, sizeof o->zone);
+	memset(o->hit_ws, 0, sizeof o->hit_ws);
+	/* comme la barre du haut : fond translucide, filet lumineux */
+	cairo_rectangle(cr, 0, y, W, TASK_H);
+	cairo_set_source_rgba(cr, 2 / 255.0, 6 / 255.0, 11 / 255.0, 0.92);
+	cairo_fill(cr);
+	cairo_pattern_t *g = cairo_pattern_create_linear(0, 0, W, 0);
+	cairo_pattern_add_color_stop_rgba(g, 0, ACC_RGB, 0.0);
+	cairo_pattern_add_color_stop_rgba(g, 0.5, ACC_RGB, 0.55);
+	cairo_pattern_add_color_stop_rgba(g, 1, ACC_RGB, 0.0);
+	cairo_set_source(cr, g);
+	cairo_rectangle(cr, 0, y, W, 1);
+	cairo_fill(cr);
+	cairo_pattern_destroy(g);
+
+	/* à gauche : toutes les applications, vue d'ensemble (avec le numéro du bureau s'il y en a plusieurs) */
+	x = TASK_MENU_W;
+	c = element(o, cr, Z_MENU, &x, TASK_MENU_W, y);
+	txt(cr, FONT_SYM, 24, PANGO_WEIGHT_NORMAL, 0, S.hover_zone == Z_MENU ? C_BRIGHT : C_LINE, 1, c, cy, 1, 0, "◆");
+	x = TASK_MENU_W + TASK_VUE_W;
+	c = element(o, cr, Z_VUE, &x, TASK_VUE_W, y);
+	rgba(cr, C_MUTED, 1);
+	cairo_set_line_width(cr, 1.4);
+	rrect(cr, c - 5, cy - 9, 15, 12, 2);
+	cairo_stroke(cr);
+	rrect(cr, c - 10, cy - 4, 15, 12, 2);
+	rgba(cr, C_BG, 1);
+	cairo_fill_preserve(cr);
+	rgba(cr, C_TEXT, 1);
+	cairo_stroke(cr);
+	for (int i = 0; i < S.nws && S.nws > 1; i++)
+		if (S.ws[i].visible && (!o->name[0] || !strcmp(S.ws[i].output, o->name))) {
+			txt(cr, FONT, 9, PANGO_WEIGHT_BOLD, 0, C_BRIGHT, 1, c - 2.5, cy + 2, 1, 0, S.ws[i].name);
+			break;
+		}
+
+	/* à droite, en partant du bout : afficher le bureau, ⏻, heure et date, état */
+	x = W;
+	element(o, cr, Z_BUREAU, &x, 12, y);
+	rgba(cr, S.hover_zone == Z_BUREAU ? C_LINE : C_LINEDIM, 1);
+	cairo_rectangle(cr, x + 1, cy - 9, 1, 18);
+	cairo_fill(cr);
+	c = element(o, cr, Z_ETEINDRE, &x, 36, y);
+	power_icon(cr, c, cy, 6.5, S.hover_zone == Z_ETEINDRE ? C_ERR : C_MUTED, 1);
+
+	time_t now = time(NULL);
+	struct tm tm;
+	localtime_r(&now, &tm);
+	strftime(buf, sizeof buf, "%H:%M", &tm);
+	strftime(date, sizeof date, "%d/%m/%Y", &tm);
+	c = element(o, cr, Z_HEURE, &x, txt_w(cr, FONT, 11, PANGO_WEIGHT_NORMAL, 0, date) + 18, y);
+	txt(cr, FONT, 13, PANGO_WEIGHT_BOLD, 0.05, C_BRIGHT, 1, c, cy - 8, 1, 0, buf);
+	txt(cr, FONT, 11, PANGO_WEIGHT_NORMAL, 0, C_MUTED, 1, c, cy + 9, 1, 0, date);
+
+	if (S.bat >= 0) {
+		snprintf(buf, sizeof buf, "%d%%", S.bat);
+		w = txt_w(cr, FONT, 11.5, PANGO_WEIGHT_NORMAL, 0, buf);
+		c = element(o, cr, Z_BATTERIE, &x, w + 44, y);
+		batterie_icon(cr, x + 20, cy);
+		txt(cr, FONT, 11.5, PANGO_WEIGHT_NORMAL, 0, S.bat <= 15 && !S.charging ? C_ERR : C_TEXT, 1, x + 36, cy, 0, 0, buf);
+	}
+	if (S.vol >= 0)
+		son_icon(cr, element(o, cr, Z_SON, &x, 38, y), cy);
+	reseau_icon(cr, element(o, cr, Z_RESEAU, &x, 38, y), cy);
+	if (S.bt)
+		bt_icon(cr, element(o, cr, Z_BT, &x, 30, y), cy, 16, C_TEXT);
+	if (S.kb[0]) {
+		w = txt_w(cr, FONT, 11.5, PANGO_WEIGHT_SEMIBOLD, 0, S.kb);
+		c = element(o, cr, Z_CLAVIER, &x, w + 18, y);
+		txt(cr, FONT, 11.5, PANGO_WEIGHT_SEMIBOLD, 0, C_TEXT, 1, c, cy, 1, 0, S.kb);
+	}
+	if (S.maj > 0 || S.maj_version[0]) {
+		if (S.maj > 0)
+			snprintf(buf, sizeof buf, "⬆ %d", S.maj);
+		else
+			snprintf(buf, sizeof buf, "★ %s", S.maj_version);
+		w = txt_w(cr, FONT_SYM, 12, PANGO_WEIGHT_NORMAL, 0, buf);
+		c = element(o, cr, Z_MAJ, &x, w + 18, y);
+		txt(cr, FONT_SYM, 12, PANGO_WEIGHT_NORMAL, 0, C_CORNER, 1, c, cy, 1, 0, buf);
+	}
+	o->task_fin = x - 8;
+}
+
 void draw_dock(struct output *o, cairo_t *cr, int W, int H)
 {
 	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
+	if (S.taches)
+		draw_taches(o, cr, W, H); /* d'abord : la place des applis dépend de ce qu'il y a à droite */
 	double px, pw;
 	dock_layout(o, W, H, &px, &pw);
 	o->panel_w_drawn = pw;
 	struct rect p = o->dock_panel;
 
-	/* panneau HUD */
-	rrect(cr, p.x, p.y, p.w, p.h, 18);
-	cairo_pattern_t *g = cairo_pattern_create_linear(0, p.y, 0, p.y + p.h);
-	cairo_pattern_add_color_stop_rgba(g, 0, 8 / 255.0, 20 / 255.0, 30 / 255.0, 0.78);
-	cairo_pattern_add_color_stop_rgba(g, 1, 3 / 255.0, 8 / 255.0, 14 / 255.0, 0.94);
-	cairo_set_source(cr, g);
-	cairo_fill_preserve(cr);
-	cairo_pattern_destroy(g);
-	glow_stroke(cr, C_LINE, 1.5, 0.9);
-	bracket(cr, p.x + 5, p.y + 5, 1, 1, 18);
-	bracket(cr, p.x + p.w - 5, p.y + p.h - 5, -1, -1, 18);
+	if (!S.taches) { /* panneau HUD */
+		rrect(cr, p.x, p.y, p.w, p.h, 18);
+		cairo_pattern_t *g = cairo_pattern_create_linear(0, p.y, 0, p.y + p.h);
+		cairo_pattern_add_color_stop_rgba(g, 0, 8 / 255.0, 20 / 255.0, 30 / 255.0, 0.78);
+		cairo_pattern_add_color_stop_rgba(g, 1, 3 / 255.0, 8 / 255.0, 14 / 255.0, 0.94);
+		cairo_set_source(cr, g);
+		cairo_fill_preserve(cr);
+		cairo_pattern_destroy(g);
+		glow_stroke(cr, C_LINE, 1.5, 0.9);
+		bracket(cr, p.x + 5, p.y + 5, 1, 1, 18);
+		bracket(cr, p.x + p.w - 5, p.y + p.h - 5, -1, -1, 18);
+	}
 
 	bool dragging = S.drag_app >= 0 && S.drag_outp == o;
 	int ins = dragging && !S.drag_out ? dock_insert_index(o) : -2;
@@ -654,14 +955,25 @@ void draw_dock(struct output *o, cairo_t *cr, int W, int H)
 				 (a->extra || a->trash || a->power))) {
 			/* là où l'icône glissée va se placer */
 			rgba(cr, C_LINE, 1);
-			cairo_rectangle(cr, t.x - DOCK_GAP / 2.0 - 1, p.y + DOCK_PAD, 2, DOCK_TILE);
+			if (S.taches)
+				cairo_rectangle(cr, t.x - 1, p.y + 7, 2, p.h - 14);
+			else
+				cairo_rectangle(cr, t.x - DOCK_GAP / 2.0 - 1, p.y + DOCK_PAD, 2, DOCK_TILE);
 			cairo_fill(cr);
 		}
 		if (dragging && i == S.drag_app)
 			continue; /* dessinée sous la souris, plus bas */
 		double hv = a->hover;
 		double tw = t.w, tx = t.x, ty = t.y - bounce_off(a);
-		bool run = app_is_running(a);
+		bool run = app_is_running(a), foc = run && S.focused_app[0] && !strcasecmp(S.focused_app, a->app_id);
+		if (S.taches) { /* l'icône au milieu de sa case, éclairée au survol et quand l'appli est devant */
+			tw = t.w - 6 < TASK_ICON ? t.w - 6 : TASK_ICON;
+			tx = t.x + (t.w - tw) / 2;
+			ty = t.y + (t.h - tw) / 2 - 2 - bounce_off(a) * 0.35;
+			rrect(cr, t.x + 2, t.y + 5, t.w - 4, t.h - 10, 6);
+			cairo_set_source_rgba(cr, 1, 1, 1, 0.09 * hv + (foc ? 0.10 : 0));
+			cairo_fill(cr);
+		}
 		if (i == S.drop_app) { /* un fichier glissé au-dessus : l'appli s'éclaire */
 			rrect(cr, tx - 4, ty - 4, tw + 8, tw + 8, 14);
 			cairo_set_source_rgba(cr, ACC_RGB, 0.30);
@@ -669,9 +981,13 @@ void draw_dock(struct output *o, cairo_t *cr, int W, int H)
 			glow_stroke(cr, C_LINE, 1.5, 1);
 		}
 		dock_icon(cr, a, tx, ty, tw, hv, run, 1);
-		/* point « ouvert » */
-		if (run) {
-			bool foc = S.focused_app[0] && !strcasecmp(S.focused_app, a->app_id);
+		/* « ouvert » : un trait sous l'icône (barre des tâches), un point (dock) */
+		if (run && S.taches) {
+			double l = foc ? 18 : 7;
+			rrect(cr, t.x + (t.w - l) / 2, p.y + p.h - 6, l, 3, 1.5);
+			rgba(cr, foc ? C_LINE : C_MUTED, 1);
+			cairo_fill(cr);
+		} else if (run) {
 			double dx = t.x + t.w / 2.0, dy = p.y + p.h - 7;
 			cairo_arc(cr, dx, dy, foc ? 5 : 4, 0, 2 * M_PI);
 			rgba(cr, foc ? C_OK : C_LINE, 0.25);
@@ -684,11 +1000,11 @@ void draw_dock(struct output *o, cairo_t *cr, int W, int H)
 	/* l'icône qu'on glisse suit la souris ; tirée hors du dock, elle va disparaître */
 	if (dragging && S.drag_app < S.napps) {
 		struct app *a = &S.apps[S.drag_app];
-		double tw = DOCK_TILE * 1.1;
+		double tw = S.taches ? TASK_ICON * 1.2 : DOCK_TILE * 1.1;
 		dock_icon(cr, a, S.px - tw / 2, S.py - tw / 2, tw, 1, false, S.drag_out ? 0.45 : 0.9);
 		if (S.drag_out)
 			txt(cr, FONT, 12, PANGO_WEIGHT_SEMIBOLD, 0.06, C_BRIGHT, 1, S.px, S.py - tw / 2 - 12, 1, 0,
-			    "Retirer du Dock");
+			    S.taches ? "Détacher de la barre" : "Retirer du Dock");
 	}
 
 	if (M.open && M.out == o) {
@@ -697,25 +1013,12 @@ void draw_dock(struct output *o, cairo_t *cr, int W, int H)
 	}
 	/* info-bulle, au-dessus de l'icône agrandie */
 	if (!dragging && S.hover_app >= 0 && S.hover_app < S.napps && S.apps[S.hover_app].hover > 0.2) {
-		struct app *a = &S.apps[S.hover_app];
 		struct rect t = o->hit_app[S.hover_app];
-		double al = a->hover;
-		double lw = txt_w(cr, FONT, 12, PANGO_WEIGHT_SEMIBOLD, 0.08, a->label);
-		if (lw > 360)
-			lw = 360;
-		double bw = lw + 24, bh = 26, cx = t.x + t.w / 2.0;
-		double bx = cx - bw / 2, by = t.y - 14 - bh;
-		if (bx < 4) bx = 4;
-		if (bx + bw > W - 4) bx = W - 4 - bw;
-		if (by < 2) by = 2;
-		cairo_push_group(cr);
-		rrect(cr, bx, by, bw, bh, 7);
-		cairo_set_source_rgba(cr, 3 / 255.0, 8 / 255.0, 14 / 255.0, 0.96);
-		cairo_fill_preserve(cr);
-		glow_stroke(cr, C_LINE, 1, 0.8);
-		txt(cr, FONT, 12, PANGO_WEIGHT_SEMIBOLD, 0.08, C_BRIGHT, 1, bx + bw / 2, by + bh / 2, 1, 360, a->label);
-		cairo_pop_group_to_source(cr);
-		cairo_paint_with_alpha(cr, al);
+		bulle(cr, W, t.x + t.w / 2.0, t.y - 14, S.apps[S.hover_app].hover, S.apps[S.hover_app].label);
+	} else if (!dragging && S.hover_zone >= 0 && S.ptr_surf && S.ptr_surf->out == o) {
+		char buf[64];
+		struct rect t = o->zone[S.hover_zone];
+		bulle(cr, W, t.x + t.w / 2.0, t.y - 14, 1, zone_nom(S.hover_zone, buf, sizeof buf));
 	}
 }
 #endif
@@ -778,24 +1081,6 @@ void draw_dock(struct output *o, cairo_t *cr, int W, int H)
 		double tx = t.x + (DOCK_TILE - tw) / 2, ty = t.y + DOCK_TILE - tw - lift;
 		bool run = app_is_running(a);
 
-#ifdef PLUME_VOID
-		cairo_surface_t *ic = a->power ? NULL : plume_icon(a->app_id);
-		if (ic) {
-			/* le logo (carré arrondi de 112 sur 128) remplit la case ; halo au survol */
-			double full = tw * 128.0 / 112.0, off = tw * 8.0 / 112.0;
-			if (hv > 0.05) {
-				rrect(cr, tx, ty, tw, tw, 12 * sc);
-				glow_stroke(cr, C_LINE, 1.2, hv);
-			}
-			cairo_save(cr);
-			cairo_translate(cr, tx - off, ty - off);
-			cairo_scale(cr, full / ICON_PX, full / ICON_PX);
-			cairo_set_source_surface(cr, ic, 0, 0);
-			cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
-			cairo_paint(cr);
-			cairo_restore(cr);
-		} else {
-#endif
 		rrect(cr, tx, ty, tw, tw, 12 * sc);
 		cairo_set_source_rgba(cr, ACC_RGB, 0.05 + 0.10 * hv + (run ? 0.04 : 0));
 		cairo_fill_preserve(cr);
@@ -814,9 +1099,6 @@ void draw_dock(struct output *o, cairo_t *cr, int W, int H)
 			txt(cr, FONT_SYM, (ascii ? 17 : 22) * sc, ascii ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL,
 			    0, gc, 1, tx + tw / 2, ty + tw / 2, 1, 0, a->glyph);
 		}
-#ifdef PLUME_VOID
-		}
-#endif
 		/* point « ouvert » */
 		if (run) {
 			bool foc = S.focused_app[0] && !strcasecmp(S.focused_app, a->app_id);
@@ -830,12 +1112,6 @@ void draw_dock(struct output *o, cairo_t *cr, int W, int H)
 		}
 	}
 
-#ifdef PLUME_VOID
-	if (M.open && M.out == o) {
-		draw_menu(o, cr, W, H);
-		return; /* pas d'info-bulle sous le menu */
-	}
-#endif
 	/* info-bulle */
 	if (S.hover_app >= 0 && S.hover_app < S.napps && S.apps[S.hover_app].hover > 0.2) {
 		struct app *a = &S.apps[S.hover_app];
@@ -884,7 +1160,7 @@ void draw_menu(struct output *o, cairo_t *cr, int W, int H)
 	if (w > 380)
 		w = 380;
 	struct rect t = o->hit_app[M.app];
-	double x = t.x + DOCK_TILE / 2.0 - w / 2, y = o->dock_panel.y - 14 - h;
+	double x = t.x + t.w / 2.0 - w / 2, y = o->dock_panel.y - 14 - h;
 	if (x < 8) x = 8;
 	if (x + w > W - 8) x = W - 8 - w;
 	if (y < 4) y = 4;
@@ -895,7 +1171,7 @@ void draw_menu(struct output *o, cairo_t *cr, int W, int H)
 	cairo_fill_preserve(cr);
 	glow_stroke(cr, C_LINE, 1.2, 0.8);
 	/* petite pointe vers l'icône */
-	double cx = t.x + DOCK_TILE / 2.0;
+	double cx = t.x + t.w / 2.0;
 	cairo_move_to(cr, cx - 7, y + h);
 	cairo_line_to(cr, cx, y + h + 7);
 	cairo_line_to(cr, cx + 7, y + h);

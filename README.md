@@ -183,7 +183,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Session sway ouverte : barre, dock, son (PipeWire), terminal, lanceur | ✅ Vue en VM (captures d'écran) : sway 1.12, ~420 Mo de RAM avec le terminal ouvert ; texte du fond d'écran (« VOID LINUX ») et raccourcis Foot en double corrigés |
 | Profils AppArmor Plume : Firefox, mpv, imv, Zathura | ✅ Testé en VM : 4 profils en mode enforce ; Firefox démarre confiné ; une appli confinée lit tes documents mais pas `~/.ssh`, ne peut ni modifier `.bashrc` ni exécuter un fichier téléchargé ; Zathura (PDF) n'a pas Internet |
 | Secure Boot (`plume-secureboot`, noyau signé avec tes clés) | ✅ Testé en VM UEFI (`tests/vm-windows-void.sh`), Secure Boot vraiment actif : clés inscrites, Plume démarre, GRUB non signé est refusé, Windows se choisit dans un menu signé. Pas encore essayé sur un vrai PC |
-| Pack émulation | 🟡 Codé, pas testé |
+| Pack émulation | 🟡 Chaque nom, Flathub compris, est vérifié dans les vrais dépôts (`tests/catalogues.sh`) ; vrais jeux non testés |
 | Pack jeux (`plume-jeux`) : Steam natif + 32 bits, Heroic (Epic, GOG), Vulkan ; manettes (`plume-manette`) ; émulateurs Switch et PS4 | 🟡 Testé dans un Void vierge : tous les paquets existent (plus de 200 à installer avec le 32 bits), applis Flathub vérifiées (Heroic, ProtonUp-Qt, Ryujinx, shadPS4), règles manettes et groupe `input` posés ; vrais jeux et vraies manettes non testés |
 | Clés USB et disques externes (udisks2, polkit, udiskie) | ✅ Testé en VM : une clé USB est montée et lue sans mot de passe ; disque interne et formatage refusés sans mot de passe |
 | Portails Wayland (partage d'écran, fichiers) | ✅ Testé en VM (session sway sans écran) : portails ScreenCast (wlr) et FileChooser (gtk) répondent ; vrai partage en réunion non testé |
@@ -200,7 +200,7 @@ Activables en une ligne dans `desktop.list` : Xwayland, Bluetooth, partage d'éc
 | Démarrage UEFI, installation à côté de Windows | ✅ Testé en VM (`tests/vm-windows-void.sh`), avec un faux Windows (mêmes partitions, faux chargeur) : intact au bit près, proposé au menu, heure juste des deux côtés, disque en lecture seule s'il est en « démarrage rapide ». Pas encore essayé avec un vrai Windows |
 | Veille, veille prolongée, batterie presque vide | ✅ Testé en VM (`tests/vm-energie-void.sh`) : session retrouvée et verrouillée, disque chiffré ou non ; image périmée ou disque Windows ouvert : refusé proprement. Pas essayé avec le pilote officiel NVIDIA |
 | Partage de connexion en wifi | ✅ Testé en VM avec deux cartes wifi simulées (`tests/vm-wifi-void.sh`) : WPA2, adresse, Internet, pare-feu, arrêt propre |
-| Réglages, centre de contrôle, calculatrice, horloge, notes, presse-papiers, émojis, recherche, vue d'ensemble, touches volume et lecture, 2e écran, installateur graphique | ✅ Testés dans un sway virtuel sous Void (`tests/systeme-preview.sh`, 20 parties) : chaque commande est cliquée et son effet vérifié, avec captures d'écran |
+| Réglages, centre de contrôle, calculatrice, horloge, notes, presse-papiers, émojis, recherche, vue d'ensemble, touches volume et lecture, 2e écran, fenêtres rangées au clavier, style Windows, installateur graphique | ✅ Testés dans un sway virtuel sous Void (`tests/systeme-preview.sh`, 21 parties) : chaque commande est cliquée et son effet vérifié, avec captures d'écran |
 | Empreinte digitale (déverrouiller l'écran) | ✅ Testé avec un lecteur virtuel, dans un sway virtuel et en VM : doigt enregistré, bon doigt accepté, autres refusés, mot de passe obligatoire après 5 refus. Pas encore essayé avec un vrai lecteur |
 | Contrôle parental (`plume-temps`) | ✅ Testé en VM : une vraie session comptée, prévenue, puis fermée à la fin du temps, connexion refusée ensuite avec la raison, « encore 15 min » ; sites pour adultes bloqués pour l'enfant seulement |
 | Santé des disques | ✅ Testé en VM avec un SSD simulé qui annonce sa panne |
@@ -646,21 +646,44 @@ La touche `Super` est la touche Windows (⌘ sur Mac).
 | `Super + 1…0` | Changer de bureau |
 | `Super + Maj + 1…0` | Envoyer la fenêtre sur un bureau |
 | `Super + flèches` | Changer de fenêtre |
+| `Super + Ctrl + flèches` | Ranger la fenêtre : moitié gauche ou droite, puis un quart avec ↑ ou ↓ ; ↑ seule : tout l'écran ; ↓ : taille d'avant, puis réduite dans le dock (Plume Void) |
+| `Super + Maj + flèches` | Envoyer la fenêtre sur l'écran d'à côté (Plume Void) |
+| `Super + m` | Voir le bureau ; une 2e fois, les fenêtres reviennent (Plume Void) |
+| `Super + Ctrl + 9` | Passer au **style Windows** (barre des tâches en bas), et revenir (Plume Void) |
+| `Super + i` | Paramètres (Plume Void) |
 | `Super + f` | Plein écran |
 | `Alt + Maj` | Basculer **AZERTY ⇄ QWERTY** |
 | `Super + Espace` | Saisie chinoise **pinyin** activée / désactivée |
 | `Super + Maj + Espace` | Fenêtre flottante |
 | `Super + w` | Fenêtres en onglets |
 | `Super + r` | Redimensionner (flèches, puis Échap) |
-| `Super + Échap` | **Verrouiller l'écran** |
+| `Super + Échap` (Plume Void : aussi `Super + l`) | **Verrouiller l'écran** |
+| `Ctrl + Maj + Échap`, `Ctrl + Alt + Suppr` | Gestionnaire des tâches (Plume Void) |
 | `Super + Maj + e`, bouton marche du PC | Éteindre, redémarrer, veille ou déconnexion |
 | `Impr` | Capture d'une zone dans le presse-papiers |
 | `Maj + Impr` | Capture d'écran dans un fichier de ton dossier |
 | `Super + Maj + t` | Copier le **texte** d'une zone de l'écran : photo, vidéo, document scanné (Plume Void) |
 | Touches volume, luminosité, micro, lecture, clavier éclairé, pavé tactile, mode avion | Fonctionnent directement. Plume Void montre un repère à l'écran, et elles marchent aussi écran verrouillé |
 
+Sur Plume Void, `Super + F1` montre tous les raccourcis en boutons.
+
 Fermer le capot = mise en veille, écran verrouillé sur Plume Void (sauf si un écran externe est branché : le PC
 continue alors dessus). L'écran se verrouille après 5 min et s'éteint après 10.
+
+### Style du bureau : Plume ou Windows (Plume Void)
+
+**Paramètres** → Style du bureau, `Super + Ctrl + 9`, ou `plume-style windows` / `plume-style plume`.
+Le changement est immédiat, et gardé d'une session à l'autre. La fenêtre de bienvenue, à la première session, le propose aussi.
+
+| | Style Plume (par défaut) | Style Windows |
+|---|---|---|
+| Barre | en haut, avec un dock en bas | une seule barre des tâches, en bas : menu `◆`, applications, état du PC, heure |
+| Clic sur une appli ouverte | l'affiche | l'affiche ; encore un clic : la réduit ; plusieurs fenêtres : leur liste |
+| Clic tout au bout à droite | — | montre le bureau |
+| `Super + flèches` | changer de fenêtre | ranger la fenêtre : moitié, quart, tout l'écran |
+| `Super + d` | toutes les applications | montre le bureau |
+| `Super + a`, `Super + n` | toutes les applications, lumière du soir | centre de contrôle |
+| `Super + s`, `Super + r` | —, redimensionner | menu et recherche |
 
 ### Écran de connexion et de verrouillage (plume-hud)
 
@@ -821,11 +844,14 @@ pour configurer les boutons : AntiMicroX.
 ```sh
 plume-emulation --liste        # quel émulateur pour quelle console
 sudo plume-emulation           # paquets de la distribution : NES, Game Boy/GBA, DS, PS1, N64, GameCube/Wii, PSP (~1 Go)
-sudo plume-emulation --tout    # + Flathub : SNES, PS2, PS3, Wii U, 3DS, Xbox, Dreamcast (+ PS4 et Switch sur Plume Void)
+sudo plume-emulation --tout    # + Flathub : SNES, Mega Drive, PS2, PS3, Wii U, 3DS, Xbox, Dreamcast (+ PS4 et Switch sur Plume Void)
 ```
 
 | Console | Émulateur |
 |---|---|
+| NES | Nestopia |
+| Super Nintendo | Snes9x |
+| Mega Drive, PC Engine, Neo Geo | ares |
 | Game Boy / Color / Advance | mGBA |
 | Wii / GameCube | Dolphin |
 | Nintendo 3DS | Azahar |
@@ -1050,6 +1076,9 @@ Comparaison avec Ubuntu : ce qui manque vraiment au quotidien.
 | ✅ fait| **Disques Windows** (NTFS, exFAT), dossiers partagés, **téléphones en USB**, formatage d'une clé | ntfs-3g, exfatprogs, gvfs, Disques |
 | ✅ fait| **Entretien automatique** (SSD, paquets téléchargés), **journal du système**, **mémoire pleine** | `plume-entretien`, socklog, earlyoom |
 | ✅ fait| **Vue d'ensemble** des fenêtres et des bureaux (Win + Tab, Mission Control), **gestes à trois doigts** | `Super + Tab` ; gestes testés en VM avec un pavé tactile simulé |
+| ✅ fait| **Ranger les fenêtres au clavier** : moitié, quart, tout l'écran, écran d'à côté, voir le bureau (Win + flèches, Win + D) | `plume-aimant` ; `Super + Ctrl + flèches`, `Super + m` |
+| ✅ fait| **Barre des tâches** pour qui vient de Windows | `plume-style`, **Paramètres** → Style du bureau |
+| ✅ fait| **Autonomie** : la barre se réveillait 30 fois par seconde et `plume-aimant` 16 fois, même sans rien faire | Ils dorment tant que rien ne bouge (environ 2 réveils par seconde chacun) |
 | ✅ fait| **Installer à côté de Windows** : l'installateur effaçait tout le disque | `install.sh`, installateur graphique, menu de démarrage |
 | ✅ fait| **Partager sa connexion** en wifi (point d'accès mobile, Partage Internet) | `plume-partage`, dans **Paramètres** ; pas encore essayé sur une vraie carte wifi |
 | ✅ fait| **Batterie presque vide** : le PC s'éteignait d'un coup, sans prévenir | Alertes, mode économie, puis veille (`plume-batterie --surveiller`) |
@@ -1113,7 +1142,7 @@ et environ 150 Mo de RAM pour le bureau.
 
 | Priorité | Tâche |
 |---|---|
-| 🟢 | **Mode « Windows » avec `Ctrl + 9`** : bascule le bureau vers une disposition familière pour qui vient de Windows (barre des tâches en bas, menu Démarrer, fenêtres flottantes avec boutons fermer/agrandir, raccourcis Windows), puis retour au mode Plume avec le même raccourci. À vérifier : `Ctrl + 9` est déjà utilisé par les navigateurs (aller au dernier onglet) |
+| ✅ fait | **Style « Windows »** (Plume Void) : barre des tâches en bas, menu, raccourcis de Windows, et retour au style Plume avec le même raccourci. `Super + Ctrl + 9`, car `Ctrl + 9` va au dernier onglet dans les navigateurs |
 
 ### Organisation du projet
 

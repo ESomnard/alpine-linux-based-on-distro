@@ -102,6 +102,7 @@ assistant() {
 		--field "Pack Jeux : Steam, Epic et GOG (Heroic), manettes:CHK" FALSE \
 		--field "Pack Émulation : consoles rétro (environ 1 Go):CHK" FALSE \
 		--field "Choisir ensuite le fond d'écran et la couleur:CHK" TRUE \
+		--field "Une barre des tâches en bas, comme sous Windows:CHK" "$([ "$(plume-style)" = windows ] && echo TRUE || echo FALSE)" \
 		--button "Ne plus afficher:2" --button "Plus tard:1" --button "C'est parti:0")
 	case $? in
 	0) ;;
@@ -116,6 +117,9 @@ assistant() {
 	[ "${4:-}" = TRUE ] && CH="$CH jeux"
 	[ "${5:-}" = TRUE ] && CH="$CH emulation"
 	[ "${6:-}" = TRUE ] && CH="$CH fonds"
+	S=plume
+	[ "${7:-}" = TRUE ] && S=windows
+	[ "$(plume-style)" = "$S" ] || plume-style "$S"
 	if [ -z "$CH" ]; then
 		mkdir -p "$(dirname "$FAIT")" && touch "$FAIT"
 		exit 0

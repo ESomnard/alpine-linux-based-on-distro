@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { J_STATUS = 1, J_GETVOL, J_SETVOL, J_MUTE, J_DEFAULT };
+enum { J_STATUS = 1, J_GETVOL, J_SETVOL, J_MUTE, J_DEFAULT, J_BARRE };
 
 static double refresh_at;
 static struct node fresh[MAX_NODES];
@@ -139,6 +139,12 @@ static void parse_status(char *s)
 	A.loaded = true;
 }
 
+/* la barre (plume-shell) ne relit le volume que quand on le lui dit, ou toutes les 10 s */
+static void prevenir_barre(void)
+{
+	run_push(J_BARRE, "", RUN_SKIP, "swaymsg", "-q", "-t", "send_tick", "plume-etat", NULL);
+}
+
 void run_done(int job, const char *tag, int rc, char *out)
 {
 	switch (job) {
@@ -162,11 +168,13 @@ void run_done(int job, const char *tag, int rc, char *out)
 	}
 	case J_SETVOL:
 	case J_MUTE:
+		prevenir_barre();
 		break;
 	case J_DEFAULT:
 		if (rc)
 			set_toast(true, "Impossible de changer d'appareil");
 		back_refresh(false);
+		prevenir_barre();
 		break;
 	}
 }

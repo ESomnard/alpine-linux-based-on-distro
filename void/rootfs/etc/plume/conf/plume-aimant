@@ -10,9 +10,20 @@ Glisser une fenêtre (par sa barre de titre) contre :
 Un aperçu transparent montre la place que prendra la fenêtre ; elle s'y range
 quand on lâche le bouton de la souris. L'éloigner lui rend sa taille d'avant.
 
+Au clavier (raccourcis de sway, reçus par « swaymsg -t send_tick plume-aimant-… ») :
+  - gauche, droite, haut, bas : moitié, quart, tout l'écran, taille d'avant, puis réduite,
+    comme Win + flèche sous Windows ; une fenêtre en grille garde les déplacements de sway ;
+  - ecran-gauche, ecran-droite, ecran-haut, ecran-bas : sur l'écran d'à côté ;
+  - bureau : toutes les fenêtres se réduisent, une 2e fois elles reviennent à leur place.
+
+Quand la place libre change (barre déplacée, clavier à l'écran, autre résolution), les fenêtres
+rangées reprennent leur moitié ou leur quart, et les autres restent entières à l'écran.
+
 Fonctionnement :
   - sway ne signale pas les déplacements à la souris : la position des fenêtres
-    flottantes est relue ~16 fois par seconde (socket de sway) ;
+    flottantes est relue ~16 fois par seconde (socket de sway) tant qu'une fenêtre
+    peut bouger — bouton tenu, doigt sur le pavé tactile, fenêtre ouverte à
+    l'instant — et deux fois par seconde le reste du temps, pour la batterie ;
   - le bouton gauche est lu directement sur les souris et pavés tactiles
     (/dev/input, groupe « input » ; les claviers ne sont jamais ouverts) ;
     sans cela (tap-glisser au pavé tactile…), la fenêtre se range quand elle
@@ -45,10 +56,12 @@ try:
 except (ValueError, ImportError):
     GtkLayerShell = None
 
-POLL_MS = 60
+POLL_MS = 60        # quand une fenêtre bouge, ou peut bouger
+REST_MS = 500       # le reste du temps
 SETTLE = 0.35       # sans bouton détecté : immobile depuis ce délai = lâché
 OVERFLOW = 20       # px au-delà du bord pour déclencher
 TITLE = 26          # hauteur de la barre de titre (sway : border normal)
+AREA_DELAY = 0.5    # place libre changée : stable depuis ce délai avant de ranger les fenêtres
 APP_ID = "plume-apercu"
 
 # ─────────────────────────── sway ───────────────────────────
@@ -73,12 +86,15 @@ class Sway:
             buf += chunk
         return buf
 
-    def call(self, kind, payload=""):
-        data = payload.encode()
-        self.s.sendall(self.MAGIC + struct.pack("<II", len(data), kind) + data)
+    def message(self):
         header = self._recv(14)
         length, _ = struct.unpack("<II", header[6:])
         return json.loads(self._recv(length))
+
+    def call(self, kind, payload=""):
+        data = payload.encode()
+        self.s.sendall(self.MAGIC + struct.pack("<II", len(data), kind) + data)
+        return self.message()
 
     def run(self, command):
         return self.call(0, command)
@@ -90,21 +106,24 @@ class Sway:
         return [o for o in self.call(3) if o.get("active")]
 
 
-def floating_windows(tree):
+def windows(tree):
+    """Toutes les fenêtres, de bas en haut : (nœud, bureau, écran, libre ?). Celles d'un bloc libre : le bloc."""
     found = []
 
-    def walk(node, output=None, ws=None):
-        if node.get("type") == "output":
+    def walk(node, output, ws, floating):
+        if node["type"] == "output":
             output = node
-        if node.get("type") == "workspace":
+        elif node["type"] == "workspace":
             ws = node
-        for c in node.get("floating_nodes", []):
-            if ws is not None and not ws.get("name", "").startswith("__") and c.get("app_id") != APP_ID:
-                found.append((c, ws, output["name"]))
+        elif ws is not None and (floating or not node.get("nodes")) and node.get("app_id") != APP_ID:
+            found.append((node, ws, output, floating))
+            return
         for c in node.get("nodes", []):
-            walk(c, output, ws)
+            walk(c, output, ws, False)
+        for c in node.get("floating_nodes", []):
+            walk(c, output, ws, True)
 
-    walk(tree)
+    walk(tree, None, None, False)
     return found
 
 
@@ -132,39 +151,69 @@ def fit_in_area(x, y, w, h, area):
     return nx, ny, nw, nh
 
 
-def snap_target(x, y, w, out, area):
-    """Place visée quand la fenêtre est à (x, y) de largeur w, ou None."""
-    ax, ay, aw, ah = area["x"], area["y"], area["width"], area["height"]
-    left_w, right_w = aw // 2, aw - aw // 2
-    top_h, bottom_h = ah // 2, ah - ah // 2
-    at_top = y < out["y"] + 5
-    at_bottom = y + TITLE >= out["y"] + out["height"] - 8
-    # Dépasse à gauche / à droite (y compris vers l'autre écran : coins du milieu).
-    over_left = x < out["x"] - OVERFLOW
-    over_right = x + w > out["x"] + out["width"] + OVERFLOW
-    if at_top and over_left:
-        return (ax, ay, left_w, top_h)
-    if at_top and over_right:
-        return (ax + left_w, ay, right_w, top_h)
-    if at_bottom and over_left:
-        return (ax, ay + top_h, left_w, bottom_h)
-    if at_bottom and over_right:
-        return (ax + left_w, ay + top_h, right_w, bottom_h)
-    if at_top:
-        return (ax, ay, aw, ah)
+def snap_state(x, y, w, out, area):
+    """Où ranger la fenêtre quand elle est à (x, y) de largeur w : un état (voir place), ou None."""
     # Bord commun entre deux écrans : la souris le traverse, alors on le simule ;
     # la fenêtre qui dépasse est rangée sur l'écran où est son centre.
-    if over_left:
-        return (ax, ay, left_w, ah)
-    if over_right:
-        return (ax + left_w, ay, right_w, ah)
-    return None
+    side = "g" if x < out["x"] - OVERFLOW else "d" if x + w > out["x"] + out["width"] + OVERFLOW else ""
+    if y < min(out["y"] + 5, area["y"] - 5):   # sur la barre ; sans barre en haut : hors de l'écran
+        return "h" + side if side else "max"
+    if side and y + TITLE >= out["y"] + out["height"] - 8:
+        return "b" + side
+    return side or None
+
+
+STATES = ("g", "d", "hg", "hd", "bg", "bd", "max")
+
+
+def place(state, area):
+    """Rectangle d'un état : moitié gauche ou droite (g, d), quart du haut ou du bas (hg, bd…), tout (max)."""
+    ax, ay, aw, ah = area["x"], area["y"], area["width"], area["height"]
+    x, w = {"g": (ax, aw // 2), "d": (ax + aw // 2, aw - aw // 2)}.get(state[-1], (ax, aw))
+    y, h = {"h": (ay, ah // 2), "b": (ay + ah // 2, ah - ah // 2)}.get(state[0], (ay, ah))
+    return x, y, w, h
+
+
+# clavier : état de la fenêtre → état suivant (« libre » : taille d'avant ; absent : l'écran d'à côté)
+NEXT = {
+    "gauche": {"libre": "g", "max": "g", "d": "libre", "hd": "hg", "bd": "bg"},
+    "droite": {"libre": "d", "max": "d", "g": "libre", "hg": "hd", "bg": "bd"},
+    "haut": {"libre": "max", "g": "hg", "d": "hd", "bg": "g", "bd": "d", "hg": "max", "hd": "max"},
+    "bas": {"max": "libre", "g": "bg", "d": "bd", "hg": "g", "hd": "d", "libre": "reduire", "bg": "reduire", "bd": "reduire"},
+}
+# fenêtre en grille (Super + Maj + Espace) : ce que faisaient ces raccourcis avec sway
+TILED = {"gauche": "layout splith, move left", "droite": "layout splith, move right", "haut": "fullscreen toggle",
+         "bas": "floating toggle"}
+MOVE = {"gauche": "left", "droite": "right", "haut": "up", "bas": "down"}
+
+
+def neighbour(outputs, out, way):
+    """L'écran le plus proche dans ce sens (gauche, droite, haut, bas), ou None."""
+    def centre(o):
+        r = o["rect"]
+        return r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
+    cx, cy = centre(out)
+    found = []
+    for o in outputs:
+        dx, dy = centre(o)[0] - cx, centre(o)[1] - cy
+        along, across = (dx, dy) if way in ("gauche", "droite") else (dy, dx)
+        if way in ("gauche", "haut"):
+            along = -along
+        if along > 0 and along >= abs(across):
+            found.append((along, o["name"], o))
+    return min(found)[2] if found else None
+
+
+def has_focus(node):
+    return node.get("focused") or any(has_focus(c) for c in node.get("nodes", []))
 
 
 # ─────────────────────────── bouton de la souris ───────────────────────────
 
 EV_KEY = 0x01
 BTN_LEFT = 0x110
+BTN_TOUCH = 0x14A   # un doigt sur le pavé tactile
+EVIOCSMASK = 0x40104593
 EVENT_SIZE = struct.calcsize("llHHi")
 
 
@@ -182,20 +231,35 @@ def has_left_button(fd):
     return bool(buf[BTN_LEFT // 8] & (1 << (BTN_LEFT % 8)))
 
 
-class Buttons:
-    """Suit l'état du bouton gauche sur toutes les souris et pavés tactiles."""
+def only_buttons(fd):
+    """Ne recevoir que les boutons : chaque déplacement de la souris nous réveillerait pour rien."""
+    types = array.array("B", [1 << EV_KEY] + [0] * 7)
+    try:
+        fcntl.ioctl(fd, EVIOCSMASK, struct.pack("IIQ", 0, len(types), types.buffer_info()[0]))
+    except OSError:
+        pass
 
-    def __init__(self, on_release):
-        self.on_release = on_release
+
+class Buttons:
+    """Suit l'état du bouton gauche sur toutes les souris et pavés tactiles, et les doigts posés sur ceux-ci."""
+
+    def __init__(self, on_press, on_release):
+        self.on_press, self.on_release = on_press, on_release
         self.devices = {}   # chemin → (fd, id de surveillance GLib)
         self.pressed = set()
+        self.touched = set()
         self.seen_press = False  # au moins une pression vue depuis le début du glissement
         self.rescan()
         GLib.timeout_add_seconds(5, self.rescan)
 
     @property
     def down(self):
-        return bool(self.pressed)
+        return bool(self.pressed or self.touched)
+
+    @property
+    def blind(self):
+        """Aucune souris lisible (compte hors du groupe « input »…) : un glissement ne s'annonce pas."""
+        return all(fd is None for fd, _ in self.devices.values())
 
     def rescan(self):
         for path in glob.glob("/dev/input/event*"):
@@ -209,6 +273,7 @@ class Buttons:
                 os.close(fd)
                 self.devices[path] = (None, None)  # ignoré (clavier…)
                 continue
+            only_buttons(fd)
             watch = GLib.unix_fd_add_full(GLib.PRIORITY_HIGH, fd, GLib.IOCondition.IN | GLib.IOCondition.HUP
                                           | GLib.IOCondition.ERR, self._read, path)
             self.devices[path] = (fd, watch)
@@ -217,30 +282,37 @@ class Buttons:
                 fd, watch = self.devices.pop(path)
                 if watch:
                     GLib.source_remove(watch)
-                if fd is not None:
-                    os.close(fd)
+                self.gone(path, fd)
         return True
+
+    def gone(self, path, fd):
+        self.devices.pop(path, None)
+        self.pressed.discard(path)
+        self.touched.discard(path)
+        if fd is not None:
+            os.close(fd)
 
     def _read(self, fd, cond, path):
         if cond & (GLib.IOCondition.HUP | GLib.IOCondition.ERR):
-            self.devices.pop(path, None)
-            self.pressed.discard(path)
-            os.close(fd)
+            self.gone(path, fd)
             return False
         try:
             data = os.read(fd, EVENT_SIZE * 64)
         except BlockingIOError:
             return True
         except OSError:
-            self.devices.pop(path, None)
-            os.close(fd)
+            self.gone(path, fd)
             return False
         for i in range(0, len(data) - EVENT_SIZE + 1, EVENT_SIZE):
             _, _, etype, code, value = struct.unpack_from("llHHi", data, i)
-            if etype == EV_KEY and code == BTN_LEFT:
+            if etype == EV_KEY and code == BTN_TOUCH:
+                (self.touched.add if value else self.touched.discard)(path)
+                self.on_press()
+            elif etype == EV_KEY and code == BTN_LEFT:
                 if value == 1:
                     self.pressed.add(path)
                     self.seen_press = True
+                    self.on_press()
                 elif value == 0 and path in self.pressed:
                     self.pressed.discard(path)
                     if not self.pressed:
@@ -336,32 +408,222 @@ class Aimant:
     def __init__(self):
         self.sway = Sway()
         self.preview = Preview()
-        self.buttons = Buttons(self.on_release)
+        self.awake_until, self.delay, self.timer = 0.0, POLL_MS, GLib.timeout_add(POLL_MS, self.tick)
+        self.buttons = Buttons(self.wake, self.on_release)
         self.last = {}        # id → [x, y, w, h, instant du dernier mouvement, en mouvement ?]
-        self.snapped = {}     # id → {"geom", "orig"}
+        self.snapped = {}     # id → {"state", "geom", "orig"} (orig : x, y, largeur, hauteur d'avant ; x None : à la souris)
         self.ignore_until = {}
-        self.pending = None   # (id, place visée, écran) pendant un glissement contre un bord
+        self.pending = None   # (id, état visé, place, écran) pendant un glissement contre un bord
         self.outputs = []
         self.outputs_at = 0.0
-        GLib.timeout_add(POLL_MS, self.tick)
+        self.areas = {}       # bureau → place libre où ses fenêtres sont rangées
+        self.new_areas = {}   # bureau → (nouvelle place, depuis quand)
+        self.fitted = {}      # id → (place d'avant, là où elle était, là où elle a été ramenée)
+        self.hidden = []      # fenêtres réduites toutes ensemble : (id, bureau, x, y, libre ?, plein écran ?)
+        self.events = Sway()
+        self.events.call(2, '["tick", "window"]')
+        GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, self.events.s.fileno(), GLib.IOCondition.IN | GLib.IOCondition.HUP,
+                              self.on_event)
 
-    def apply(self, wid, target):
+    def wake(self):
+        """Une fenêtre bouge, ou va peut-être bouger : relire les places souvent, au moins une seconde."""
+        self.awake_until = time.monotonic() + 1
+        if self.delay != POLL_MS:
+            GLib.source_remove(self.timer)
+            self.delay, self.timer = POLL_MS, GLib.timeout_add(POLL_MS, self.tick)
+
+    def awake(self):
+        return (time.monotonic() < self.awake_until or self.buttons.down or self.buttons.blind or self.pending
+                or self.new_areas or any(w[5] for w in self.last.values()))
+
+    def ours(self, wid, seconds=0.4):
+        """Nous venons de la déplacer : ce n'est pas un geste."""
+        self.ignore_until[wid] = time.monotonic() + seconds
+        self.wake()
+
+    def apply(self, wid, state, target, orig=None):
         tx, ty, tw, th = target
         prev = self.last.get(wid)
         self.sway.run(f"[con_id={wid}] resize set {tw} {th}, move absolute position {tx} {ty}")
-        orig = self.snapped.get(wid, {}).get("orig") or (prev and (prev[2], prev[3]))
-        self.snapped[wid] = {"geom": target, "orig": orig}
-        self.ignore_until[wid] = time.monotonic() + 0.4
+        orig = self.snapped.get(wid, {}).get("orig") or orig or (prev and (None, None, prev[2], prev[3]))
+        self.snapped[wid] = {"state": state, "geom": target, "orig": orig}
+        self.ours(wid)
         if prev:
             prev[5] = False
 
     def on_release(self):
         if self.pending:
-            wid, target, _ = self.pending
+            wid, state, target, _ = self.pending
             self.pending = None
             self.preview.hide()
-            self.apply(wid, target)
+            self.apply(wid, state, target)
         self.buttons.seen_press = False
+
+    # ---- clavier ----
+
+    def on_event(self, *_):
+        try:
+            event = self.events.message()
+            what = str(event.get("payload", ""))
+            if what.startswith("plume-aimant-"):
+                self.command(what[len("plume-aimant-"):])
+            elif event.get("change") in ("new", "move", "floating", "fullscreen_mode"):
+                self.wake()
+        except (ConnectionError, OSError):
+            Gtk.main_quit()
+            return False
+        return True
+
+    def command(self, what):
+        self.outputs = self.sway.outputs()
+        every = windows(self.sway.tree())
+        ids = {w[0]["id"] for w in every}
+        self.snapped = {k: v for k, v in self.snapped.items() if k in ids}
+        if what == "bureau":
+            self.show_desktop(every)
+            return
+        found = next((w for w in every if has_focus(w[0])), None)
+        way = what.rpartition("-")[2]
+        out = found and next((o for o in self.outputs if o["name"] == found[2]["name"]), None)
+        if way not in NEXT or not out:
+            return
+        win, ws, _, floating = found
+        if not floating:
+            self.sway.run(f"[con_id={win['id']}] " + (f"move {MOVE[way]}" if what != way else TILED[way]))
+        elif win.get("fullscreen_mode"):
+            if what == "bas":
+                self.sway.run(f"[con_id={win['id']}] fullscreen disable")
+        elif what == way:
+            self.snap(win, ws, out, way)
+        else:
+            self.to_output(win, ws, out, way)
+
+    def state_of(self, wid, geom, area):
+        """L'état d'une fenêtre : rangée par nous, ou pile à la place d'une moitié, d'un quart, de tout l'écran."""
+        if wid in self.snapped:
+            return self.snapped[wid]["state"]
+        return next((e for e in STATES if all(abs(a - b) <= 2 for a, b in zip(place(e, area), geom))), "libre")
+
+    def orig_of(self, wid, geom, state, area):
+        """Place et taille à lui rendre plus tard."""
+        s = self.snapped.get(wid)
+        if s and s["orig"]:
+            return s["orig"]
+        return geom if state == "libre" else (None, None, area["width"] * 3 // 5, area["height"] * 3 // 5)
+
+    def snap(self, win, ws, out, way):
+        wid, geom, a = win["id"], outer_geometry(win), ws["rect"]
+        state = self.state_of(wid, geom, a)
+        orig = self.orig_of(wid, geom, state, a)
+        new = NEXT[way].get(state)
+        if new is None:             # déjà contre ce bord : l'autre moitié de l'écran d'à côté
+            self.to_output(win, ws, out, way, state.translate({ord("g"): "d", ord("d"): "g"}))
+        elif new == "reduire":
+            self.sway.run(f"[con_id={wid}] move scratchpad")
+        elif new == "libre":
+            self.snapped.pop(wid, None)
+            ox, oy, ow, oh = orig
+            if ox is None:          # rangée à la souris : place d'avant inconnue, donc au milieu
+                ox, oy = a["x"] + (a["width"] - ow) // 2, a["y"] + (a["height"] - oh) // 2
+            ox, oy, ow, oh = fit_in_area(ox, oy, ow, oh, a) or (ox, oy, ow, oh)
+            self.sway.run(f"[con_id={wid}] resize set {ow} {oh}, move absolute position {ox} {oy}")
+            self.ours(wid)
+        else:
+            self.apply(wid, new, place(new, a), orig)
+
+    def to_output(self, win, ws, out, way, new=None):
+        """Sur l'écran d'à côté : même moitié ou même quart (ou l'état new), sinon à la même place."""
+        wid, geom, a = win["id"], outer_geometry(win), ws["rect"]
+        state = self.state_of(wid, geom, a)
+        other = neighbour(self.outputs, out, way)
+        if not other:
+            if state == "libre":
+                self.sway.run(f"[con_id={wid}] move {MOVE[way]}")
+            return
+        area = self.area_of(other)
+        if state != "libre":        # la place d'avant était sur l'autre écran : seule la taille compte
+            orig = (None, None) + tuple(self.orig_of(wid, geom, state, a)[2:])
+            self.snapped.pop(wid, None)
+            self.apply(wid, new or state, place(new or state, area), orig)
+            return
+        x, y, w, h = geom
+        w, h = min(w, area["width"]), min(h, area["height"])
+        nx = area["x"] + (x - a["x"]) * (area["width"] - w) // max(1, a["width"] - w)
+        ny = area["y"] + (y - a["y"]) * (area["height"] - h) // max(1, a["height"] - h)
+        nx, ny, w, h = fit_in_area(nx, ny, w, h, area) or (nx, ny, w, h)
+        self.sway.run(f"[con_id={wid}] resize set {w} {h}, move absolute position {nx} {ny}")
+        self.ours(wid)
+
+    def area_of(self, out):
+        """Place libre d'un écran : son bureau affiché, sinon l'écran entier."""
+        for ws in self.sway.call(1):   # get_workspaces
+            if ws["output"] == out["name"] and ws["visible"]:
+                return ws["rect"]
+        return out["rect"]
+
+    def show_desktop(self, every):
+        shown = {o["name"]: o.get("current_workspace") for o in self.outputs}
+        visible = [w for w in every if shown.get(w[2]["name"]) == w[1]["name"]]
+        if visible:
+            visible.sort(key=lambda w: bool(has_focus(w[0])))   # l'active en dernier : elle revient devant
+            still = {w[0]["id"] for w in every if w[2]["name"] == "__i3"}
+            self.hidden = [h for h in self.hidden if h[0] in still]
+            for win, ws, _, floating in visible:
+                r = win["rect"]
+                self.hidden.append((win["id"], ws["name"], r["x"], r["y"], floating, win.get("fullscreen_mode")))
+                self.sway.run(f"[con_id={win['id']}] move scratchpad")
+            return
+        still = {w[0]["id"] for w in every if w[2]["name"] == "__i3"}
+        for wid, ws, x, y, floating, full in self.hidden:
+            if wid not in still:
+                continue
+            self.sway.run(f"[con_id={wid}] focus, move container to workspace \"{ws}\", move absolute position {x} {y}")
+            if not floating:
+                self.sway.run(f"[con_id={wid}] floating disable")
+            if full:
+                self.sway.run(f"[con_id={wid}] fullscreen enable")
+            self.ours(wid)
+        if self.hidden:
+            self.sway.run(f"[con_id={self.hidden[-1][0]}] focus")
+        self.hidden = []
+
+    # ---- place libre changée ----
+
+    def settle_area(self, ws, now):
+        """Faux tant que la place libre de ce bureau change ; quand elle est stable, y range ses fenêtres."""
+        a = {k: ws["rect"][k] for k in ("x", "y", "width", "height")}
+        old = self.areas.setdefault(ws["id"], a)
+        if a == old or a["width"] <= 0 or a["height"] <= 0:
+            self.new_areas.pop(ws["id"], None)
+            return True
+        seen, since = self.new_areas.get(ws["id"], (None, 0))
+        if seen != a:
+            self.new_areas[ws["id"]] = (a, now)   # la barre redémarre peut-être : on attend un peu
+            return False
+        if now - since < AREA_DELAY:
+            return False
+        self.areas[ws["id"]] = a
+        del self.new_areas[ws["id"]]
+        for win in ws.get("floating_nodes", []):
+            wid, geom = win["id"], outer_geometry(win)
+            if win.get("fullscreen_mode") or win.get("app_id") == APP_ID:
+                continue
+            state = self.state_of(wid, geom, old)
+            back = self.fitted.pop(wid, None)
+            if state != "libre":
+                self.apply(wid, state, place(state, a), self.orig_of(wid, geom, state, a))
+                continue
+            if back and back[0] == a and back[2] == geom:
+                target = back[1]                   # comme avant (clavier à l'écran refermé…)
+            else:
+                target = fit_in_area(*geom, a)
+                if target:
+                    self.fitted[wid] = (old, geom, target)
+            if target:
+                x, y, w, h = target
+                self.sway.run(f"[con_id={wid}] resize set {w} {h}, move absolute position {x} {y}")
+                self.ours(wid)
+        return True
 
     def tick(self):
         try:
@@ -369,7 +631,11 @@ class Aimant:
         except (ConnectionError, BrokenPipeError):
             Gtk.main_quit()
             return False
-        return True
+        delay = POLL_MS if self.awake() else REST_MS
+        if delay == self.delay:
+            return True
+        self.delay, self.timer = delay, GLib.timeout_add(delay, self.tick)
+        return False
 
     def _tick(self):
         now = time.monotonic()
@@ -381,19 +647,29 @@ class Aimant:
         by_name = {o["name"]: o for o in self.outputs}
 
         seen = set()
-        for win, ws, out_name in floating_windows(self.sway.tree()):
-            wid = win["id"]
+        stable = {}   # bureau → sa place libre ne change pas
+        for win, ws, out, floating in windows(self.sway.tree()):
+            if not floating or ws["name"].startswith("__"):   # en grille, ou réduite
+                continue
+            wid, out_name = win["id"], out["name"]
             seen.add(wid)
+            if ws["id"] not in stable:
+                stable[ws["id"]] = self.settle_area(ws, now)
             if win.get("fullscreen_mode"):
                 continue
             x, y, w, h = outer_geometry(win)
             prev = self.last.get(wid)
+            if prev is not None and not stable[ws["id"]]:
+                self.last[wid] = [x, y, w, h, now, False]   # sway a pu la déplacer : pas un glissement
+                continue
             if prev is None:
+                if self.snapped.get(wid, {"geom": (x, y)})["geom"][:2] != (x, y):
+                    del self.snapped[wid]   # réduite puis revenue ailleurs
                 fit = fit_in_area(x, y, w, h, ws["rect"])
                 if fit:
                     fx, fy, fw, fh = fit
                     self.sway.run(f"[con_id={wid}] resize set {fw} {fh}, move absolute position {fx} {fy}")
-                    self.ignore_until[wid] = now + 0.4
+                    self.ours(wid)
                     x, y, w, h = fit
                 self.last[wid] = [x, y, w, h, now, False]
                 continue
@@ -401,7 +677,7 @@ class Aimant:
             moved = (x, y) != (px, py)
 
             if now < self.ignore_until.get(wid, 0):
-                self.last[wid] = [x, y, w, h, now if moved else moved_at, moving or moved]
+                self.last[wid] = [x, y, w, h, now if moved else moved_at, moving]
                 continue
             if (w, h) != (pw, ph):
                 # Redimensionnée à la main : plus aimantée.
@@ -412,9 +688,9 @@ class Aimant:
             if moved:
                 s = self.snapped.pop(wid, None)
                 if s and (x, y) != tuple(s["geom"][:2]) and s["orig"]:
-                    ow, oh = s["orig"]
+                    ow, oh = s["orig"][2:]
                     self.sway.run(f"[con_id={wid}] resize set {ow} {oh}")
-                    self.ignore_until[wid] = now + 0.3
+                    self.ours(wid, 0.3)
                     self.last[wid] = [x, y, ow, oh, now, True]
                     continue
                 self.last[wid] = [x, y, w, h, now, True]
@@ -425,9 +701,10 @@ class Aimant:
             out = by_name.get(out_name)
             if out is None:
                 continue
-            target = snap_target(x, y, w, out["rect"], ws["rect"])
-            if target:
-                self.pending = (wid, target, out_name)
+            state = snap_state(x, y, w, out["rect"], ws["rect"])
+            if state:
+                target = place(state, ws["rect"])
+                self.pending = (wid, state, target, out_name)
                 self.preview.show(target, out)
             elif self.pending and self.pending[0] == wid:
                 self.pending = None
@@ -451,8 +728,8 @@ class Aimant:
         for wid in list(self.last):
             if wid not in seen:
                 self.last.pop(wid, None)
-                self.snapped.pop(wid, None)
                 self.ignore_until.pop(wid, None)
+                self.fitted.pop(wid, None)
                 if self.pending and self.pending[0] == wid:
                     self.pending = None
                     self.preview.hide()

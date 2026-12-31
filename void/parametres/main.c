@@ -48,6 +48,7 @@ static const struct entry E[] = {
 	{ "Réseau", "Partage de connexion", "Internet du PC pour ton téléphone", "plume-partage", "plume-systeme partage", "point d'accès borne hotspot wifi téléphone internet partager" },
 	{ "Écran et apparence", "Écrans", "Résolution, plusieurs écrans, HDR", "plume-ecrans", "plume-ecrans", "moniteur résolution hdr taille" },
 	{ "Écran et apparence", "Apparence", "Fond d'écran, couleur du thème", "plume-fonds", "plume-fonds", "fond thème couleur wallpaper" },
+	{ "Écran et apparence", "Style du bureau", "Barre et dock, ou barre des tâches", "plume-style", "plume-systeme bureau", "barre des tâches windows mac dock menu démarrer disposition raccourcis" },
 	{ "Écran et apparence", "Lumière du soir", "Moins de lumière bleue le soir", "plume-nuit", "plume-nuit", "nuit soir bleu yeux" },
 	{ "Son et notifications", "Son", "Volume, haut-parleurs, micro", "plume-son", "plume-son", "audio volume micro haut-parleur" },
 	{ "Son et notifications", "Notifications", "Reçues, ne pas déranger", "plume-notifications", "plume-notifications", "alertes messages historique silence déranger centre de contrôle" },
