@@ -62,7 +62,7 @@ ok &= vm.check("paquets en ordre", "R=$(sudo xbps-pkgdb -a 2>&1 | grep -viE 'plu
 vm.fin("reboot")
 
 step("Phase 3 : après la mise à jour")
-vm = VM(MACHINE)
+vm = VM(f"{MACHINE} -device qemu-xhci -drive if=none,id=cle,format=raw,file=/tmp/usb.img -device usb-storage,drive=cle,removable=on")
 vm.login("Test.Plume", PW)
 vm.sudo_durable()
 for s in ("dbus", "seatd", "greetd", "nftables", "iwd", "socklog-unix", "nanoklogd", "earlyoom", "plume-entretien", "plume-temps"):
@@ -74,6 +74,8 @@ ok &= vm.check("accueil des consoles : celui de Plume, plus celui de la clé de 
 ok &= vm.check("pays du wifi réglé", "grep Country /etc/iwd/main.conf", r"Country=")
 ok &= vm.check("pare-feu toujours actif", "plume-parefeu", r"\bACTIF")
 ok &= vm.session()
+ok &= vm.check("clé USB ouverte toute seule dans la session",
+               "for i in $(seq 40); do mountpoint -q /run/media/$(id -un)/PLUMEUSB && break; sleep 0.5; done; cat /run/media/$(id -un)/PLUMEUSB/bonjour.txt", r"cle-usb-lue", 60)
 ok &= vm.check("réglages de l'utilisateur gardés", "cmp ~/avant.conf ~/.config/sway/config && . ~/.config/plume/veille.conf && echo verrou=$VERROU", r"verrou=15")
 ok &= vm.check("configuration sway acceptée, sans avertissement", "swaymsg reload; sleep 3; pgrep -x swaynag || echo sans-avertissement", r"sans-avertissement")
 ok &= vm.check("nouveautés lancées dans la session (presse-papiers, alarmes, batterie, mots de passe)",
@@ -100,6 +102,7 @@ with open(f"{RESULTATS}/session.png", "wb") as f:
     subprocess.run(["pnmtopng", "/tmp/session.ppm"], stdout=f, stderr=subprocess.DEVNULL)
 vm.run("swaymsg exit; sleep 6")
 ok &= vm.check("déconnexion : retour à l'écran de connexion", "pgrep -af 'plume-hud --greeter'", r"plume-hud", 60)
+ok &= vm.check("clé USB refermée à la déconnexion, pour le compte suivant", "findmnt -rno TARGET | grep /run/media/ || echo cle-rendue", r"cle-rendue")
 step("SUCCES : tous les tests sont passés" if ok else "ECHEC : au moins un test a échoué")
 vm.fin()
 sys.exit(0 if ok else 1)

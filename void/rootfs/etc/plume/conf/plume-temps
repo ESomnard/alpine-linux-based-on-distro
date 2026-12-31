@@ -75,6 +75,7 @@ fermer() { # déconnexion normale, puis de force si elle traîne
 	n=0; while [ $n -lt 10 ] && pgrep -u "$1" >/dev/null; do sleep 1; n=$((n + 1)); done
 	loginctl terminate-user "$1" >/dev/null 2>&1
 	pkill -KILL -u "$1"
+	/usr/lib/plume/fin-session "$1" # ses clés USB, si PAM n'a pas pu le faire
 }
 filtrer() { # les demandes DNS de ces comptes vont à un DNS qui filtre, quel que soit celui du réseau
 	uids=$(for n in $(comptes); do ! grep -qx "filtre=oui" "$REGLES/$n" || id -u "$n"; done | paste -sd, -)

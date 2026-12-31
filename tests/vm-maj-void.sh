@@ -23,6 +23,8 @@ docker run --rm $KVM --platform linux/amd64 --name plume-maj-test -e PLUME_TEST_
 		set -e
 		cd /tmp && xorriso -osirrox on -indev /ancienne.iso -extract /boot /tmp/isoboot >/dev/null 2>&1
 		[ \"\${PLUME_TEST_PHASE2:-}\" = 1 ] || qemu-img create -q -f qcow2 /o/test-maj/ancien.qcow2 32G
+		truncate -s 512M /tmp/usb.img && mkfs.vfat -n PLUMEUSB /tmp/usb.img >/dev/null
+		echo cle-usb-lue > /tmp/bonjour.txt && mcopy -i /tmp/usb.img /tmp/bonjour.txt ::/bonjour.txt
 		(cd /o/depot-void/x86_64 && exec python3 -I -m http.server 8000 >/dev/null 2>&1) &
 		python3 -u -I /tests/vm-maj-void.py /ancienne.iso
 	" || CODE=$?

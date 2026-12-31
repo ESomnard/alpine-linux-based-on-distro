@@ -1,0 +1,39 @@
+#!/bin/sh
+# Plume (Void) — fin d'une session du bureau : les clés USB et les disques que ce compte avait ouverts sont
+# refermés, comme sous macOS. Sinon ils resteraient à son nom, et le compte suivant ne les verrait pas.
+#   fin-session            lancé par PAM (/etc/pam.d/system-login), en administrateur
+#   fin-session COMPTE     lancé par plume-temps, quand il a fallu fermer la session de force
+# Ce qui sert encore (copie en cours…) n'est pas coupé.
+PATH=/usr/bin:/usr/sbin; export PATH
+compte=${1:-}
+if [ -z "$compte" ]; then
+	[ "${PAM_SERVICE:-}" = greetd ] && [ "${PAM_TYPE:-}" = close_session ] || exit 0
+	compte=${PAM_USER:-}
+fi
+[ -n "$compte" ] || exit 0
+
+# seulement /run/media/COMPTE/NOM, que seul udisks peut créer : plus profond, dans la clé elle-même, n'importe qui
+# peut monter un faux système de fichiers qui porte le nom d'un autre disque
+ouverts() { findmnt -rvno SOURCE,TARGET | awk -v d="/run/media/$compte/" 'index($2, d) == 1 && substr($2, length(d) + 1) !~ "/" && !vu[$1]++ { print $1 }'; }
+[ -n "$(ouverts)" ] || exit 0
+
+fermer() { # essayé pendant 20 secondes : les applis de la session finissent de se fermer
+	n=0
+	while [ $n -lt 40 ]; do
+		for d in $(ouverts); do
+			bloc=$(readlink -f "$d")
+			udisksctl unmount --no-user-interaction -b "$d" || continue
+			# disque chiffré : reverrouillé, sinon le compte suivant l'ouvrirait sans le mot de passe
+			for s in /sys/class/block/"${bloc##*/}"/slaves/*; do
+				[ ! -e "$s" ] || udisksctl lock --no-user-interaction -b "/dev/${s##*/}"
+			done
+		done
+		[ -n "$(ouverts)" ] || break
+		sleep 0.5; n=$((n + 1))
+	done
+}
+fermer >/dev/null 2>&1 </dev/null &
+# l'écran de connexion attend 5 secondes au plus ; une grosse copie finit de s'écrire derrière lui
+n=0
+while [ $n -lt 25 ] && kill -0 $! 2>/dev/null; do sleep 0.2; n=$((n + 1)); done
+exit 0

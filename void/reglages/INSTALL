@@ -41,6 +41,10 @@ post)
 	if [ -f etc/pam.d/system-login ] && ! grep -q 'sv check dbus' etc/pam.d/system-login; then
 		sed -i '/^-\{0,1\}session.*pam_elogind\.so/i session    optional   pam_exec.so quiet /usr/bin/sv check dbus' etc/pam.d/system-login
 	fi
+	# fin de session : les clés USB du compte qui part sont refermées, le compte suivant peut les ouvrir
+	if [ -f etc/pam.d/system-login ] && ! grep -q plume/fin-session etc/pam.d/system-login; then
+		echo 'session    optional   pam_exec.so quiet type=close_session /usr/lib/plume/fin-session' >> etc/pam.d/system-login
+	fi
 	# profils AppArmor de Plume : pris en compte tout de suite
 	if command -v apparmor_parser >/dev/null 2>&1 && [ -d sys/kernel/security/apparmor ]; then
 		for p in etc/apparmor.d/plume-*; do apparmor_parser -r -W "/$p" 2>/dev/null; done

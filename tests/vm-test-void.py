@@ -229,10 +229,15 @@ ok &= vm.check("contrôle parental : limites posées", f"sudo {A} temps lea 1 00
 ok &= vm.check("contrôle parental : Léa peut encore se connecter, elle est prévenue",
                OUVRIR + "; for i in $(seq 55); do sudo test -s /run/plume-temps/lea && break; sleep 1; done; pgrep -u lea -x sway && echo \"prevenue : $(sudo cat /run/plume-temps/lea) min\"",
                r"success[\s\S]*prevenue : 1 min", 90)
+ok &= vm.check("clé USB ouverte toute seule dans la session de Léa",
+               "for i in $(seq 40); do findmnt -rno TARGET | grep /run/media/lea/ && break; sleep 0.5; done", r"/run/media/lea/PLUMEUSB")
 ok &= vm.check("contrôle parental : session fermée à la fin du temps",
                "for i in $(seq 110); do pgrep -u lea -x sway >/dev/null || break; sleep 1; done; ! pgrep -u lea -x sway && plume-temps lea; "
                "for i in $(seq 20); do pgrep -f 'plume-hud --greeter' >/dev/null && break; sleep 1; done; pgrep -af 'plume-hud --greeter'",
                r"Temps d'écran fini pour aujourd'hui[\s\S]*plume-hud", 150)
+ok &= vm.check("clé USB refermée avec la session de Léa (elle resterait à son nom, invisible pour les autres)",
+               "for i in $(seq 20); do findmnt -rno TARGET | grep -q /run/media/lea/ || break; sleep 0.5; done; findmnt -rno TARGET | grep /run/media/lea/ || echo cle-rendue; "
+               "grep -c 'close_session /usr/lib/plume/fin-session$' /etc/pam.d/system-login", r"cle-rendue\s+1\s")
 ok &= vm.check("contrôle parental : connexion refusée, avec la raison", OUVRIR + "; cat /var/lib/plume/temps/lea.refus", r"error[\s\S]*Temps d'écran fini", 60)
 ok &= vm.check("contrôle parental : encore 15 minutes", "sudo plume-temps ajouter lea 15 && ! grep -q lea /var/lib/plume/temps/refuses && echo accordees", r"Encore 15 min[\s\S]*accordees")
 ok &= vm.check("contrôle parental : sites pour adultes bloqués pour Léa seulement",
@@ -261,7 +266,7 @@ ok &= vm.check("mot de passe changé : le trousseau ne s'ouvre plus avec l'ancie
                r"ferme : \(<true>,\)\s+ferme : \(<false>,\)\s+secret-essai[\s\S]*remis\s+ferme : \(<false>,\)", 90)
 vm.run("grim -g '0,0 64x64' /tmp/petite.png; wl-copy -t image/png < /tmp/petite.png; sleep 1; printf copie-de-texte | wl-copy; sleep 1")
 ok &= vm.check("historique du presse-papiers : textes et images", "cliphist -db-path $XDG_RUNTIME_DIR/plume-presse-papiers.db list", r"copie-de-texte[\s\S]*binary data[^\n]*png")
-# touches spéciales (vraies touches du clavier virtuel), clé USB (déjà ouverte par la session sans écran, plus haut)
+# touches spéciales (vraies touches du clavier virtuel), clé USB (branchée depuis le démarrage, rendue par la session de Léa)
 vm.run("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.50")
 for touche, attendu in (("volumeup", "Volume  55 %"), ("audiomute", "Son coupé"), ("audioplay", "Aucune musique")):
     vm.moniteur(f"sendkey {touche}")
