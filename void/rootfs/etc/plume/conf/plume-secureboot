@@ -23,6 +23,7 @@ STUB=/usr/lib/systemd/boot/efi/linuxx64.efi.stub
 MENU=/usr/lib/systemd/boot/efi/systemd-bootx64.efi
 
 uefi() { [ -n "${PLUME_SB_TEST:-}" ] || [ -d /sys/firmware/efi ]; }
+sb_connu() { [ -n "${PLUME_SB_TEST:-}" ] || ls /sys/firmware/efi/efivars/SecureBoot-* >/dev/null 2>&1; }
 sb_on() {
 	f=$(ls /sys/firmware/efi/efivars/SecureBoot-* 2>/dev/null | head -1)
 	[ -n "$f" ] && [ "$(od -An -t u1 -j4 -N1 "$f" 2>/dev/null | tr -d ' ')" = 1 ]
@@ -42,6 +43,7 @@ statut() {
 		return 0
 	fi
 	echo "Démarrage : UEFI"
+	sb_connu || { echo "Secure Boot : ce PC ne le propose pas, il n'y a rien à régler."; return 0; }
 	sb_on && echo "Secure Boot : ACTIF" || echo "Secure Boot : inactif"
 	setup_mode && echo "Firmware : en mode configuration (prêt à recevoir tes clés)" \
 		|| echo "Firmware : clés déjà en place (mode utilisateur)"
@@ -147,7 +149,7 @@ case "${1:-statut}" in
 statut) statut ;;
 preparer)
 	root preparer
-	uefi || { statut; exit 1; }
+	uefi && sb_connu || { statut; exit 1; }
 	preparer
 	echo
 	echo "Prêt. Il reste à inscrire tes clés : mets le firmware en « mode configuration »"
@@ -156,7 +158,7 @@ preparer)
 	;;
 activer)
 	root activer
-	uefi || { statut; exit 1; }
+	uefi && sb_connu || { statut; exit 1; }
 	if ! setup_mode; then
 		cat <<'INFO'
 Le firmware n'est pas en « mode configuration » : il refuse de nouvelles clés.

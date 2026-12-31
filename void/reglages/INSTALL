@@ -30,6 +30,8 @@ post)
 	if [ -f etc/pam.d/passwd ] && ! grep -q pam_gnome_keyring etc/pam.d/passwd; then
 		echo '-password	optional	pam_gnome_keyring.so' >> etc/pam.d/passwd
 	fi
+	# consoles texte (Ctrl + Alt + F2) : les PC installés gardaient l'accueil de la clé USB de Void
+	if grep -qs 'Void Linux Live system' etc/issue; then printf 'Plume Linux, noyau \\r (\\n) (\\l)\n\n' > etc/issue; fi
 	# contrôle parental (plume-temps) : un compte dont le temps est fini ne peut pas se connecter
 	if [ -f etc/pam.d/system-login ] && ! grep -q plume/temps etc/pam.d/system-login; then
 		echo 'account    required   pam_listfile.so item=user sense=deny file=/var/lib/plume/temps/refuses onerr=succeed quiet' >> etc/pam.d/system-login

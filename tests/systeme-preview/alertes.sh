@@ -27,6 +27,14 @@ att 5 alerte || ko "pas d'alerte"
 sleep 0.5; h=$(hauteur); [ "$h" -gt 110 ] && ok "long message affiché en entier ($h px de haut)" || ko "long message coupé ($h px de haut)"
 photo long
 run "makoctl dismiss --all"; att 5 cachee || ko "alerte toujours là"
+# disque en fin de vie : un vrai clic sur l'alerte ouvre la sauvegarde
+install -m755 $S/rootfs/etc/plume/conf/plume-sauvegarde /usr/bin/plume-sauvegarde
+echo 'sda|Disque d’essai|danger|Il annonce lui-même une panne prochaine.' > /tmp/disques
+run "PLUME_DISQUES=/tmp/disques plume-sauvegarde --auto > /tmp/sauvegarde.log 2>&1 &"
+att 8 alerte || ko "pas d'alerte pour le disque"
+clic 1100 60; att 6 pgrep -x fuzzel >/dev/null && ok "clic sur l'alerte du disque : la sauvegarde s'ouvre" || { ko "clic sans effet"; cat /tmp/sauvegarde.log; }
+att 3 cachee || ko "alerte toujours là après le clic"
+run "wtype -k Escape"; pkill -f 'plume-sauvegarde --auto' || true
 
 run "mpv --really-quiet --vo=wlshm --idle --force-window --fs > /tmp/mpv.log 2>&1 &"
 att 15 plein mpv || { ko "mpv n'est pas en plein écran"; cat /tmp/mpv.log; }

@@ -258,6 +258,8 @@ rm -f "$MNT/etc/sudoers.d/99-void-live" "$MNT/etc/default/live.conf" \
 rm -rf "$MNT/etc/plume/install.sh" "$MNT/etc/plume/install-auto.conf" \
 	"$MNT/etc/plume/installer-graphique.sh" "$MNT/usr/share/applications/plume-installer.desktop"
 sed -i '/Installation sur disque/d' "$MNT/etc/motd"
+install -m644 "$MNT/etc/plume/conf/greetd.toml" "$MNT/etc/greetd/config.toml"   # écran de connexion, pas de session ouverte toute seule
+printf 'Plume Linux, noyau \\r (\\n) (\\l)\n\n' > "$MNT/etc/issue"               # consoles texte
 sed -i 's/-a [^ ]* //' "$MNT/etc/sv/agetty-tty1/conf" 2>/dev/null || true
 
 echo "$MACHINE" > "$MNT/etc/hostname"

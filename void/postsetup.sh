@@ -40,6 +40,8 @@ cat > "$R/etc/skel/.bash_profile" <<'B'
 [ -f ~/.bashrc ] && . ~/.bashrc
 B
 grep -q ashrc "$R/etc/skel/.bashrc" 2>/dev/null || echo '[ -f ~/.ashrc ] && . ~/.ashrc   # Plume : invite, alias, fiche système' >> "$R/etc/skel/.bashrc"
+# consoles texte (Ctrl + Alt + F2) : l'accueil du live de Void annonce des comptes et un installateur qui ne sont pas ici
+printf 'Plume Linux, noyau \\r (\\n) (\\l)\nClé USB d’essai : compte « plume », mot de passe « voidlinux »\n\n' > "$R/etc/issue"
 # dossiers personnels habituels
 for d in Bureau Documents Téléchargements Images Musique Vidéos; do mkdir -p "$R/etc/skel/$d"; done
 # PipeWire : pas de pipewire-launcher sur Void, pipewire lance wireplumber et pipewire-pulse

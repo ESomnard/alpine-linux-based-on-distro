@@ -18,8 +18,10 @@ MONITEUR = "/tmp/moniteur.sock"
 MEMOIRE = os.environ.get("PLUME_TEST_RAM") or "3072"   # Mo ; 2048 si le PC est chargé
 QEMU = (f"qemu-system-x86_64 -accel {'kvm' if KVM else 'tcg,thread=multi'} -cpu max -m {MEMOIRE} -smp 4 -nographic "
         f"-monitor unix:{MONITEUR},server,nowait")
-UEFI = ("-machine q35 -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd "
-        "-drive if=pflash,format=raw,file=/tmp/vars.fd")
+# Secure Boot : depuis edk2 202611, Alpine le met dans un micrologiciel à part, qui demande « smm=on »
+SB = ".secboot" if os.path.exists("/usr/share/OVMF/OVMF_CODE.secboot.fd") else ""
+UEFI = (f"-machine q35{',smm=on -global driver=cfi.pflash01,property=secure,value=on' if SB else ''} "
+        f"-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE{SB}.fd -drive if=pflash,format=raw,file=/tmp/vars.fd")
 # PLUME_TEST_DEPOT=1 : scripts du dépôt (/tmp/depot.img) à la place de ceux de l'ISO, pour corriger sans la refaire
 DEPOT = os.environ.get("PLUME_TEST_DEPOT") == "1"
 RESULTATS = os.environ.get("PLUME_TEST_DOSSIER", "/o/test-void")
@@ -44,7 +46,7 @@ counter = 0
 
 def uefi_neuf():
     """mémoire UEFI vierge (les entrées de démarrage y sont gardées d'une VM à l'autre)"""
-    shutil.copyfile("/usr/share/OVMF/OVMF_VARS.fd", "/tmp/vars.fd")
+    shutil.copyfile(f"/usr/share/OVMF/OVMF_VARS{SB}.fd", "/tmp/vars.fd")
 
 
 def live(args):

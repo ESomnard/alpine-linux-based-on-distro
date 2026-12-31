@@ -26,6 +26,13 @@ if not PHASE2:
     vm = live(f"-drive file={DISK},if=virtio,cache=unsafe")
     step("Live OK")
     vm.check("utilisateur live plume (groupes du bureau)", "id plume", r"_seatd")
+    ok = vm.check("clé d'essai : la session s'ouvre toute seule",
+                  "for i in $(seq 60); do pgrep -u plume -x plume-shell >/dev/null && break; sleep 1; done; pgrep -u plume -x sway && pgrep -u plume -x plume-shell && echo session-ouverte", r"session-ouverte", 90)
+    ok &= vm.check("clé d'essai : ni verrou ni veille pendant l'installation", "for i in $(seq 20); do pgrep -u plume -x swayidle >/dev/null && break; sleep 1; done; pgrep -u plume -a swayidle",
+                   r"swayidle -w before-sleep")
+    ok &= vm.check("clé d'essai : les consoles texte disent le mot de passe", "cat /etc/issue", r"Plume Linux[\s\S]*plume[\s\S]*voidlinux")
+    vm.run("sleep 12; S=$(ls -d /run/user/$(id -u plume)/wayland-1 /tmp/$(id -u plume)-runtime-dir/wayland-1 2>/dev/null | head -1); "
+           "su plume -s /bin/sh -c \"XDG_RUNTIME_DIR=${S%/*} WAYLAND_DISPLAY=wayland-1 grim /tmp/l.png\"; echo ===B64START live===; base64 /tmp/l.png; echo ===B64END===", 120)
     vm.run("modprobe test_power")   # fausse batterie du noyau : l'installateur se croit sur un portable
     vm.check("paquets Plume dans le live", "xbps-query plume-bureau", r"pkgver: plume-bureau")
     conf = (f'DISQUE=/dev/vda\nUTILISATEUR=Test.Plume\nNOM_COMPLET="Élève Test"\nMOT_DE_PASSE={PW}\nREDEMARRER=non\nNOYAU_EXTRA="console=ttyS0,115200"\n')
@@ -54,7 +61,10 @@ vm = VM(f"-no-reboot -drive file={DISK},if=virtio,cache=unsafe -nic user,model=v
 vm.phrase()
 vm.login("Test.Plume", PW)
 step("Connexion de l'utilisateur OK")
-ok = True
+ok = PHASE2 or ok
+ok &= vm.check("rien du live sur le PC installé : session, compte, accueil des consoles",
+               "cat /etc/issue; grep -c initial_session /etc/greetd/config.toml; getent passwd plume || echo compte-absent; [ -e /etc/default/live.conf ] || echo live-absent",
+               r"^(?![\s\S]*voidlinux)[\s\S]*Plume Linux[\s\S]*\n0\s[\s\S]*compte-absent\s+live-absent")
 ok &= vm.check("glibc", "ldd --version | head -1", r"GNU libc|GLIBC")
 ok &= vm.check("partage d'écran : le portail livré par Plume (ou plus récent)",
                "xbps-uhelper cmpver \"$(xbps-query -p pkgver xdg-desktop-portal-wlr)\" xdg-desktop-portal-wlr-0.9.0_1; echo \"portail:$?\"; plume-visio --etat",

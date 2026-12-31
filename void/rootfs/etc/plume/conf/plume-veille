@@ -16,6 +16,8 @@ DIR="${XDG_CONFIG_HOME:-$HOME/.config}/plume"
 CONF="$DIR/veille.conf"
 LOCK='plume-hud -f || swaylock -f -c 1e1e2e'
 VERROU=5 ECRAN=10 DODO=20
+# clé USB d'essai : jamais, l'installation dure plus de 5 minutes et le mot de passe n'est pas le sien
+[ ! -f /etc/default/live.conf ] || VERROU=0 ECRAN=0 DODO=0
 [ -r "$CONF" ] && . "$CONF"
 
 note() { command -v notify-send >/dev/null && notify-send -a Plume "Veille" "$1" || true; }

@@ -233,7 +233,8 @@ Les deux ISO sont sur la page **Releases** du dépôt GitHub :
 https://github.com/ESomnard/alpine-linux-based-on-distro/releases/latest
 
 - `plume-alpine-…-x86_64.iso` : connexion `root` (sans mot de passe), puis `sh /etc/plume/install.sh` ;
-- `plume-void-…-x86_64.iso` : session live `plume` / `voidlinux`, à essayer sans rien installer ; puis
+- `plume-void-…-x86_64.iso` : le bureau s'ouvre tout seul, à essayer sans rien installer (compte `plume`,
+  mot de passe `voidlinux`, s'il est demandé) ; puis
   **Installer Plume** dans les applications (ou, dans un terminal, `sudo sh /etc/plume/install.sh`) ;
 - `SHA256SUMS` : `sha256sum -c SHA256SUMS` pour vérifier le téléchargement.
 

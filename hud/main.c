@@ -58,7 +58,10 @@ void hud_set_msg(struct hud *h, int kind, const char *fmt, ...)
 
 static void default_msg(void)
 {
-	if (H.mode == MODE_GREETER)
+	if (access("/etc/default/live.conf", F_OK) == 0) /* clé USB d'essai de Plume Void : le même mot de passe pour tous */
+		hud_set_msg(&H, MSG_NORMAL, H.mode == MODE_GREETER ? "Clé USB d'essai : compte « plume », mot de passe « voidlinux »"
+								     : "Clé USB d'essai : le mot de passe est « voidlinux »");
+	else if (H.mode == MODE_GREETER)
 		hud_set_msg(&H, MSG_NORMAL, "Identifiez-vous pour ouvrir une session");
 	else
 		hud_set_msg(&H, MSG_NORMAL, H.doigt ? "Mot de passe, ou doigt sur le lecteur" : "Entrez votre mot de passe pour continuer");

@@ -39,7 +39,7 @@ docker run --rm $KVM --platform linux/amd64 --name plume-void-test -e PLUME_TEST
 		[ \"\${PLUME_TEST_PHASE2:-}\" = 1 ] || qemu-img create -q -f qcow2 /o/test-void/disk.qcow2 32G   # (place vraiment prise : ce qui est écrit)
 		python3 -u -I /tests/vm-test-void.py /o/$(basename "$ISO")
 	" || CODE=$?
-for name in greeter session; do
+for name in live greeter windows session; do
 	tr -d '\r' < out/test-void/vm.log | sed -n "/===B64START $name===\$/,/^===B64END===\$/p" \
 		| sed '1d;$d' | base64 -d > "out/test-void/$name.png" 2>/dev/null || true
 	[ -s "out/test-void/$name.png" ] && echo "Capture : out/test-void/$name.png" || rm -f "out/test-void/$name.png"

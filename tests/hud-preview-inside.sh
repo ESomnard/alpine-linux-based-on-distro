@@ -37,6 +37,12 @@ sleep 3.5
 if pgrep -f 'plume-hud --lock' >/dev/null; then echo "ECHEC : toujours verrouillé"; else echo "OK : déverrouillé"; fi
 cat /tmp/lock.log
 
+echo "== clé USB d'essai de Plume Void : le mot de passe est rappelé"
+mkdir -p /etc/default && echo USERNAME=plume > /etc/default/live.conf
+run "plume-hud --lock > /tmp/live.log 2>&1 &"; sleep 2.5; run "grim /out/7-cle-essai.png"
+run "wtype -s 500 plume123 -k Return &"; sleep 3
+rm /etc/default/live.conf
+
 echo "== mode greeter (faux greetd)"
 python3 /tests/fake-greetd.py /tmp/greetd.sock &
 sleep 1
